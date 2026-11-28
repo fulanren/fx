@@ -232,7 +232,36 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 数学公式与符号：</b><br>点击 <code>∑</code> 调出 KaTeX 公式面板，支持搜索、预览和收藏。插入的公式双击可重新编辑。工具栏集成了常用标点符号和外置快捷输入组。</div>
   `));
 
-  container.appendChild(createSection('🔄 13. 如何安全更新至最新版本（保证数据不丢失）', `
+  container.appendChild(createSection('🛠️ 13. 卡片的基本信息 - 全功能工具栏详解', `
+    <div style="margin-bottom: 8px; color: var(--text-2);">在「文字解释」输入框上方，集成了极其强大的富文本编辑工具。从左到右依次为：</div>
+    
+    <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px;">
+      <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 80px;">按钮图标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">功能说明与使用技巧</th></tr></thead>
+      <tbody>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后弹出选项，支持<b>纯文本复制</b>和<b>带格式复制</b>。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持<b>带格式粘贴</b>和<b>纯文本粘贴</b>。遇到浏览器无法读取剪贴板的情况时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">✂️ 剪切</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字剪切到系统剪贴板，并从输入框中移除。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🖌️ 格式刷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>神仙功能。</b>先选中一段带有颜色/字号/加粗的文字，点击格式刷，再去划选另一段文字，瞬间让其保持完全相同的样式。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">❝ 引用块</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">把选中的文字变成带左侧竖线的引用样式。点击后弹出面板，支持批量管理（全选/删除等），<b>且严格区分“内容区”和“解释区”</b>的引用。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">⬛ 挖空/遮挡</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字变成带底色的遮挡块（类似刮刮乐）。<b>点击正文遮挡块可来回显隐文字</b>。支持自定义颜色、多选批量管理（分内容/解释两区），<b>背诵神器。</b></td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">∑ 公式库</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持 LaTeX 语法的 KaTeX 公式面板。内置各学科常用公式，支持实时预览与收藏。已使用的公式会自动归类到内容/解释两区，双击正文公式可重新编辑。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">T 字号</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">调整选中文字的字号。支持快捷增减、输入自定义数字。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">三 行距</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">调整段落行距，让大段文字排版更舒适。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">左 对齐</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后可选择左对齐、居中、右对齐、两端对齐。<b>两端对齐</b>可强制字与字之间拉开间隙铺满整行。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🎨 主题</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">改变当前输入框的背景色、边框色和透明度，甚至支持上传图片作为背景，并可将常用背景收藏。适合区分不同重要程度的笔记。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">B I U</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">基础格式：<b>加粗</b>、<i>斜体</i>、<u>下划线</u>。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🎨 色板</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">文字颜色与荧光笔高亮。支持收藏常用颜色。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">↶ ↷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">撤销与重做（包含文字内容与样式的撤销）。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🗑 清空</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>红色垃圾桶图标。</b>只清除选中文字的格式（变成无格式黑字）。旁边红色的垃圾桶是<b>“清空全部”</b>，会删掉框里所有文字和样式，请谨慎点击。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🔗 链接</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">插入双向链接（长按正文链接可重置/删除/跳转）。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">右侧状态区</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">实时显示光标所在处的<b>字号、行距、对齐方式</b>，并显示你剪贴板当前的状态和字数。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">收起</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击可把整排工具栏折叠起来，节省屏幕空间。</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top: 8px; color: var(--danger); font-size: 12px; font-weight: bold;">💡 小提示：所有的格式操作，系统都会自动记住当前正在操作的是「内容区」还是「解释区」，绝对不会串台。</div>
+  `));
+
+  container.appendChild(createSection('🔄 14. 如何安全更新至最新版本（保证数据不丢失）', `
     <div style="margin-bottom: 10px;"><b>核心结论：</b><br>你的任务树、章节、卡片全部存在浏览器的 <b>localStorage</b>（<code>kg_tasks</code>、<code>kg_chapters</code> 等键）里；而 <code>resourceOverview.js</code>、<code>help.js</code> 只是逻辑代码。<b>换代码 = 只换“怎么读数据”，不动“数据本身”</b>，所以正常更新不会丢数据。</div>
     <div style="margin-bottom: 8px; color: var(--danger);"><b>⚠️ 真正会丢数据的是这几件事，更新时务必绕开：</b></div>
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px;">

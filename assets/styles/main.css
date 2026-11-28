@@ -1,5 +1,5 @@
 ﻿/* ============================================================
-   资料复习系统 · 主样式表
+   资料复习系统 · 主样式表 
    ============================================================ */
 
 /* ================= 核心变量 ================= */
@@ -7,6 +7,7 @@
   --bg: #FAFAFB;
   --card: #FFFFFF;
   --text: #2B2D42;
+  --text-1: #2B2D42; /* 补充主文字色 */
   --text-2: #8D99AE;
   --primary: #8ECAE6;
   --primary-dark: #5FA8C7;
@@ -206,6 +207,11 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 .section-head:active { background: rgba(0, 0, 0, .02); }
 .section-body { padding: 0 16px 16px; }
 
+/* 专属极限紧凑样式，无视上面的 52px */
+.section.is-compact { margin-bottom: 6px; border-radius: 6px; }
+.section.is-compact .section-head { padding: 4px 10px; min-height: auto; height: auto; font-size: 12px; font-weight: 500; background: rgba(142,202,230,0.08); }
+.section.is-compact .section-body { padding: 4px 10px 8px; }
+
 /* 保存状态 */
 .save-status { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 4px; }
 .save-status.saving { color: var(--warn); }
@@ -233,7 +239,7 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 .banner { padding: 10px 16px; border-radius: 10px; font-size: 13px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .banner-warn { background: #FFF4D6; color: #8A6D1B; }
 
-/* ================= 批量工具栏 (终极自适应) ================= */
+/* ================= 批量工具栏 ================= */
 .batch-bar {
   display: flex; align-items: center; gap: 8px; padding: 10px 12px;
   background: var(--card); border-radius: 10px; box-shadow: var(--shadow);
@@ -255,7 +261,6 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 }
 .batch-bar-actions::-webkit-scrollbar { display: none; }
 
-/* 平板下的批量按钮缩小 */
 @media (max-width: 1024px) {
   .batch-bar-actions button {
     font-size: 11px !important;
@@ -326,6 +331,7 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
   --bg: #1a1a1f;
   --card: #25252b;
   --text: #e8e8ed;
+  --text-1: #e8e8ed;
   --text-2: #8a8a95;
   --shadow: 0 2px 8px rgba(0, 0, 0, .3);
   --shadow-lg: 0 8px 24px rgba(0, 0, 0, .5);
@@ -365,8 +371,6 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 }
 
 /* ================= 原生颜色选择器统一样式 ================= */
-/* 彻底重置原生取色器的外观，确保色块精准缩小、无原生边框 */
-/* ================= 原生颜色选择器统一样式 ================= */
 input[type="color"].color-swatch-btn {
   -webkit-appearance: none;
   appearance: none;
@@ -375,8 +379,8 @@ input[type="color"].color-swatch-btn {
   background: none;
   cursor: pointer;
   box-sizing: border-box;
-  width: 14px !important;  /* 强制锁定宽度 */
-  height: 14px !important; /* 强制锁定高度，如果觉得小可以统一改 16px */
+  width: 14px !important;
+  height: 14px !important;
   overflow: hidden;
 }
 
@@ -395,4 +399,171 @@ input[type="color"].color-swatch-btn::-moz-color-swatch {
   border: 1px solid rgba(0,0,0,.15);
   border-radius: 3px;
   box-sizing: border-box;
+}
+
+/* ==================== 强制修复列表预览与编辑区不一致 ==================== */
+span.editor-link,
+span.editor-link * {
+  color: #5C6BC0 !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  line-height: inherit !important;
+  text-decoration: none !important;
+  cursor: pointer;
+  display: inline !important;
+}
+
+/* ==================== 终极清理：彻底消除解释区雾感与灰底 ==================== */
+
+/* 1. 彻底摧毁卡片内部可能残留的灰底、阴影、边框 */
+#point-list .card,
+#point-list .card * {
+    background-color: transparent !important;
+    box-shadow: none !important;
+    border-color: transparent !important;
+}
+
+/* 2. 保证解释区的文字排版与编辑区一致，不产生空隙 */
+.point-card-content .rich-text-content,
+.point-card-content .rich-text-content * {
+    white-space: normal !important; 
+    word-break: break-word !important;
+    line-height: 1.6 !important;
+    color: var(--text-1) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+/* 3. 给底部操作栏留出合理的边距，不至于贴边 */
+.point-card-content > div:last-child {
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+}
+
+#point-list .card {
+  display: block !important; /* 或者是 flex, 只要不是 inline-block */
+  width: 100% !important;
+  max-width: 100% !important;
+  background: var(--card) !important; /* 恢复卡片底色 */
+}
+
+/* ===== 标签弹窗紧凑化 ===== */
+.tag-modal,
+.card-tag-manager {
+  width: 520px !important;
+  max-width: 92vw !important;
+  padding: 12px 14px !important;
+  border-radius: 10px !important;
+}
+
+/* 标题 */
+.tag-modal .modal-title,
+.card-tag-manager > div:first-child {
+  font-size: 15px !important;
+  margin-bottom: 8px !important;
+  padding-bottom: 6px !important;
+}
+
+/* 工具行：常用字 / ? / B / I / 提示语 */
+.tag-modal .toolbar,
+.card-tag-manager .tag-toolbar {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  height: 28px !important;
+  margin-bottom: 6px !important;
+  font-size: 13px !important;
+}
+.tag-modal .toolbar .hint,
+.card-tag-manager .tag-toolbar .hint {
+  margin-left: auto !important;
+  font-size: 12px !important;
+  color: #999 !important;
+}
+
+/* 编辑区 */
+.tag-modal .tag-editor,
+.card-tag-manager [contenteditable="true"] {
+  min-height: 48px !important;
+  max-height: 96px !important;
+  padding: 8px 10px !important;
+  font-size: 14px !important;
+  line-height: 1.5 !important;
+  margin-bottom: 8px !important;
+  overflow-y: auto !important;
+}
+
+/* 添加标签按钮 */
+.tag-modal .btn-add-tag,
+.card-tag-manager .add-tag-btn {
+  height: 32px !important;
+  font-size: 13px !important;
+  border-radius: 6px !important;
+  margin-bottom: 8px !important;
+}
+
+/* 文字/背景/边框 tab 行 + 收藏当前颜色 + 当前色预览 */
+.tag-modal .color-type-row,
+.card-tag-manager .color-type-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  height: 28px !important;
+  margin: 6px 0 !important;
+  font-size: 13px !important;
+}
+.tag-modal .color-type-row .tab-btn,
+.card-tag-manager .color-type-row .tab-btn {
+  padding: 3px 10px !important;
+  font-size: 12px !important;
+  border-radius: 4px !important;
+}
+
+/* 色块网格 */
+.tag-modal .color-grid,
+.card-tag-manager .color-grid {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  margin: 6px 0 8px !important;
+}
+.tag-modal .color-grid .color-swatch,
+.card-tag-manager .color-grid .color-swatch {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 50% !important;
+}
+
+/* 折叠分组：收藏颜色 / 当前卡片标签 */
+.tag-modal .collapse-header,
+.card-tag-manager .collapse-header {
+  height: 30px !important;
+  padding: 0 8px !important;
+  font-size: 13px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+.tag-modal .collapse-body,
+.card-tag-manager .collapse-body {
+  padding: 4px 8px 8px !important;
+  max-height: 120px !important;
+  overflow-y: auto !important;
+}
+
+/* 底部按钮 */
+.tag-modal .modal-footer,
+.card-tag-manager .modal-footer {
+  margin-top: 10px !important;
+  padding-top: 8px !important;
+  display: flex !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+}
+.tag-modal .modal-footer button,
+.card-tag-manager .modal-footer button {
+  height: 30px !important;
+  padding: 0 16px !important;
+  font-size: 13px !important;
+  border-radius: 6px !important;
 }

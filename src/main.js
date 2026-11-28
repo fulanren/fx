@@ -639,7 +639,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (view) view.addEventListener('scroll', updateBackToTopVisibility, { passive: true });
 });
 
-// ============ 全局路由切换清理（最终修复版） ============
+// ============ 全局路由切换清理============
 window.addEventListener('hashchange', () => {
   const topbar = document.getElementById('topbar');
   if (topbar) topbar.style.display = '';
@@ -956,7 +956,7 @@ function autoSnapshot() {
   const lastSnap = localStorage.getItem('kg_last_snapshot');
 
   if (lastSnap !== today) {
-        try {
+    try {
       const snapshotData = {
         tasks: JSON.parse(localStorage.getItem('kg_tasks') || '[]'),
         chapters: JSON.parse(localStorage.getItem('kg_chapters') || '[]'),

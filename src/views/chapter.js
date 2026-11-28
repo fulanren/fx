@@ -1,3 +1,5 @@
+
+
 import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
@@ -15,39 +17,42 @@ import { renderFAB } from '../main.js';
 function parseLinks(html) {
   if (!html) return html;
 
-  // 1. 处理双向链接（保留你之前的逻辑）
-  const regex = /<span class="editor-link"[^>]*data-link="(\[\[(?:folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\])"[^>]*>(.*?)<\/span>|\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]/g;
+  let resultHtml = html;
 
-  //一定要有 resultHtml 这个变量，并赋初始值
-  let resultHtml = html.replace(regex, (match, dataLink, id1, name1, type2, id2, name2, spanText) => {
-    const type = type2 || (id1 ? dataLink.split(':')[0].replace('[[', '') : 'point');
-    const id = id2 || id1;
+  // 1. 处理已经是 <span class="editor-link"> 的富文本（优先处理）
+  const spanRegex = /<span class="editor-link"[^>]*data-link="\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]"[^>]*>(.*?)<\/span>/g;
 
-    let displayName = "";
-    if (spanText !== undefined) {
+  resultHtml = resultHtml.replace(spanRegex, (match, type, id, name, spanText) => {
+    // spanText 就是里面包裹的你划中的字
+    let displayName = spanText;
+
+    // 如果 span 里面还有嵌套的 HTML 标签（比如 <b>），把它洗干净
+    if (displayName.includes('<')) {
       const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = spanText;
+      tempDiv.innerHTML = displayName;
       displayName = tempDiv.textContent || tempDiv.innerText || spanText;
-    } else {
-      displayName = name1 || name2;
     }
 
-    if (!displayName || !displayName.trim()) return '';
+    if (!displayName || !displayName.trim()) return name; // 如果洗出来是空的，兜底用 name
 
     const route = type === 'folder' ? `#/chapter/${id}` : `#/edit-point/${id}`;
-    return `<span class="knowledge-link" data-link-url="${route}" data-link-id="${id}" style="
-      color: #5C6BC0; cursor: pointer; font-size: inherit; font-weight: inherit; border-bottom: none;
-    ">${displayName}</span>`;
+    return `<span class="knowledge-link" data-link-url="${route}" data-link-id="${id}" style="color: #5C6BC0; cursor: pointer; font-size: inherit; font-weight: inherit; border-bottom: none;">${displayName}</span>`;
   });
 
-  // 2. 处理数学公式（渲染 $ ... $）
+  // 2. 处理纯文本的 [[folder:xxx:名字]] （用来兜底还没变成 span 的纯文本链接）
+  const rawRegex = /\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]/g;
+  resultHtml = resultHtml.replace(rawRegex, (match, type, id, name) => {
+    const route = type === 'folder' ? `#/chapter/${id}` : `#/edit-point/${id}`;
+    return `<span class="knowledge-link" data-link-url="${route}" data-link-id="${id}" style="color: #5C6BC0; cursor: pointer; font-size: inherit; font-weight: inherit; border-bottom: none;">${name}</span>`;
+  });
+
+  // 3. 处理数学公式（渲染 $ ... $）
   if (window.katex) {
     resultHtml = resultHtml.replace(/\$([^\$]+)\$/g, (match, formula) => {
       try {
-        // 渲染公式，并且为了不让长公式撑破卡片，套一层 inline-block
         return `<span class="math-rendered" style="display:inline-block; vertical-align:middle; margin: 0 2px;">${window.katex.renderToString(formula, { throwOnError: false })}</span>`;
       } catch (e) {
-        return match; // 如果语法错误，就原样返回
+        return match;
       }
     });
   }
@@ -704,18 +709,33 @@ function pointCard(p, folderId) {
 
   const allPts = JSON.parse(localStorage.getItem('kg_points') || '[]');
   const freshP = allPts.find(x => x.id === p.id) || p;
-  const cardTags = freshP.tags || [];
 
+  const _sp = (typeof store !== 'undefined' && store.getPoint) ? (store.getPoint(p.id) || {}) : {};
+  const cardTags =
+    (p.tags && p.tags.length) ? p.tags :
+      (freshP.tags && freshP.tags.length) ? freshP.tags :
+        (_sp.tags && _sp.tags.length) ? _sp.tags : [];
+
+  // 干掉虚线和顶部留白，完全透明
   const contentBox = el('div', {
-    style: { display: 'none', marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed rgba(0,0,0,.1)' }
+    style: { display: 'none', marginTop: '4px', paddingTop: '4px', borderTop: 'none' }
   });
 
   const card = el('div', {
     class: 'card point-card-content' + (isSelected ? ' selected' : ''),
     style: {
-      cursor: 'pointer', padding: '4px 8px', transition: 'all 0.2s', background: 'var(--card)',
-      borderRadius: '6px', display: 'flex', flexDirection: 'column', justifyContent: 'center',
-      minHeight: 'auto', marginBottom: '2px'
+      cursor: 'pointer',
+      // 强行用负边距把卡片往上顶，抵消父级留白
+      padding: '4px 8px',
+      marginTop: '-4px',
+      transition: 'all 0.2s',
+      background: 'transparent',
+      borderRadius: '6px',
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'center',
+      minHeight: 'auto',
+      marginBottom: '0px'
     }
   });
 
@@ -732,18 +752,42 @@ function pointCard(p, folderId) {
     },
     style: { display: 'flex', flexDirection: 'column', gap: '0px' }
   }, [
+    // ================= 1. 标签渲染区 =================
     cardTags.length > 0 ? el('div', {
-      style: { display: 'flex', flexWrap: 'wrap', gap: '2px', margin: '0', padding: '0' }
-    }, cardTags.map(tag => el('span', {
-      style: {
-        color: tag.color || '#ff4757', backgroundColor: tag.bgColor || 'transparent',
-        border: tag.borderColor !== 'transparent' ? `1px solid ${tag.borderColor}` : 'none',
-        padding: '0px 4px', borderRadius: '2px', fontSize: '11px', fontWeight: 'bold', lineHeight: '1', margin: '0'
-      },
-      innerHTML: tag.html || tag.text
-    }))) : null,
+      style: { display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '0 0 4px 0', padding: '0' }
+    }, cardTags.map(tag => {
+      // 强行给一个带有透明度的浅红底色，并用 !important 杀穿全局 CSS
+      const hasBg = tag.bgColor && tag.bgColor !== 'transparent';
+      const bgColor = hasBg ? tag.bgColor : 'rgba(239, 71, 111, 0.1)'; // 没选背景就给个 10% 透明度的浅红
 
-    el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', justifyContent: 'space-between', marginTop: cardTags.length > 0 ? '2px' : '0' } }, [
+      return el('span', {
+        style: {
+          color: tag.color || '#ff4757',
+          backgroundColor: `${bgColor} !important`, // 强行打底色
+          border: (tag.borderColor && tag.borderColor !== 'transparent') ? `1px solid ${tag.borderColor}` : '1px solid rgba(239, 71, 111, 0.2)',
+          padding: '1px 6px',
+          borderRadius: '4px',
+          fontSize: '11px',
+          fontWeight: 'bold',
+          lineHeight: '1.2',
+          margin: '0',
+          display: 'inline-block'
+        },
+        innerHTML: tag.html || tag.text || '未知标签'
+      });
+    })) : null,
+
+    // ================= 2. 标题与操作区 =================
+    el('div', {
+      style: {
+        display: 'flex',
+        gap: '4px',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        // 如果上面有标签，把间距压到极小甚至负数，让它们贴紧
+        marginTop: cardTags.length > 0 ? '-2px' : '0'
+      }
+    }, [
       el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '1' } }, [
         ptMulti ? el('input', {
           type: 'checkbox', checked: isSelected, style: { margin: 0, flexShrink: '0' },
@@ -788,28 +832,51 @@ function pointCard(p, folderId) {
   ]);
 
   if (p.explanation) {
-    const bgStyle = p.themeBg || 'rgba(0,0,0,0.02)';
     contentBox.appendChild(el('div', {
-      style: { fontSize: '14px', color: 'var(--text-2)', marginBottom: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: bgStyle, padding: '12px', borderRadius: '8px', lineHeight: '1.6' },
+      style: {
+        fontSize: '14px',
+        color: 'var(--text-1)',
+        marginBottom: '4px',
+        whiteSpace: 'normal',
+        wordBreak: 'break-word',
+        background: 'transparent',
+        padding: '0',
+        lineHeight: '1.6'
+      },
       innerHTML: typeof parseLinks === 'function' ? parseLinks(p.explanation) : p.explanation
     }));
   }
 
+  // ====== 底部操作栏 ======
   const footerRow = el('div', {
-    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap', gap: '4px' }
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      //放弃 justify-content 两端对齐，改用绝对占位，防止父级宽度塌陷
+      marginTop: '4px',
+      width: '100%',
+      position: 'relative'
+    }
   });
 
-  if (p.imageIds && p.imageIds.length > 0) {
-    footerRow.appendChild(el('div', { style: { fontSize: '11px', color: 'var(--text-2)', fontWeight: 'normal' }, text: `🖼 包含 ${p.imageIds.length} 张图文附件` }));
-  } else {
-    footerRow.appendChild(el('div'));
-  }
+  // 左侧信息
+  footerRow.appendChild(el('div', {
+    style: { fontSize: '11px', color: 'var(--text-2)', flex: '1' }, // 让它吃掉所有空白
+    text: (p.imageIds && p.imageIds.length > 0) ? `🖼 包含 ${p.imageIds.length} 张图文附件` : ''
+  }));
 
-  const actions = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
-    el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', onClick: (e) => { e.stopPropagation(); navigate(`#/edit-point/${p.id}`); } }),
-    el('button', { class: 'btn btn-sm btn-danger', text: '🗑 删除', onClick: async (e) => { e.stopPropagation(); if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已移入回收站'); renderFolderDetail({ params: { taskId: folderId } }); } } }),
-    el('button', { class: 'btn btn-sm btn-ghost', text: '⬆️', title: '上移', onClick: (e) => { e.stopPropagation(); store.movePoint(p.id, 'up'); renderFolderDetail({ params: { taskId: folderId } }); } }),
-    el('button', { class: 'btn btn-sm btn-ghost', text: '⬇️', title: '下移', onClick: (e) => { e.stopPropagation(); store.movePoint(p.id, 'down'); renderFolderDetail({ params: { taskId: folderId } }); } })
+  // 右侧按钮组
+  const actions = el('div', {
+    style: {
+      display: 'flex',
+      gap: '6px',
+      flexShrink: 0
+    }
+  }, [
+    el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); navigate(`#/edit-point/${p.id}`); } }),
+    el('button', { class: 'btn btn-sm btn-danger', text: '🗑 删除', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: async (e) => { e.stopPropagation(); if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已移入回收站'); renderFolderDetail({ params: { taskId: folderId } }); } } }),
+    el('button', { class: 'btn btn-sm btn-ghost', text: '⬆️', title: '上移', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); store.movePoint(p.id, 'up'); renderFolderDetail({ params: { taskId: folderId } }); } }),
+    el('button', { class: 'btn btn-sm btn-ghost', text: '⬇️', title: '下移', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); store.movePoint(p.id, 'down'); renderFolderDetail({ params: { taskId: folderId } }); } })
   ]);
 
   footerRow.appendChild(actions);
@@ -821,8 +888,8 @@ function pointCard(p, folderId) {
   const container = el('div', {
     class: 'point-card-container',
     style: {
-      marginTop: '0px',    // 强制清除顶部间距
-      marginBottom: '0px', // 强制清除底部间距
+      marginTop: '0px',
+      marginBottom: '0px',
       position: 'relative',
       overflow: 'hidden',
       borderRadius: '0px',
@@ -831,7 +898,13 @@ function pointCard(p, folderId) {
   }, [
     card,
     el('div', {
-      style: { position: 'absolute', bottom: '0', left: '0', width: '100%', height: '4px', background: '#8ECAE6', opacity: '0.6' }
+      style: {
+        width: '100%',
+        height: '1px',
+        background: '#8ECAE6',
+        opacity: '0.6',
+        flexShrink: '0'
+      }
     })
   ]);
 
@@ -935,7 +1008,32 @@ export function showCardTagManager(pointId) {
 
   const renderContent = (initialContent = null) => {
     clear(box);
-    box.appendChild(el('h3', { text: '🏷️ 管理卡片标签', style: { marginTop: 0, marginBottom: '12px' } }));
+    // 顶部：标题 + 右上角的极小取消/保存
+    box.appendChild(el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }
+    }, [
+      el('h3', { text: '🏷️ 管理卡片标签', style: { margin: 0, fontSize: '16px' } }),
+      el('div', { style: { display: 'flex', gap: '4px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '取消',
+          style: { padding: '2px 8px', height: '24px', minHeight: 'auto', fontSize: '12px' },
+          onClick: () => mask.remove()
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-primary', text: '保存',
+          style: { padding: '2px 8px', height: '24px', minHeight: 'auto', fontSize: '12px' },
+          onClick: () => {
+            // 把保存逻辑放这里
+            forceSaveTags(currentTags);
+            toastSuccess('卡片标签已更新');
+            mask.remove();
+            const _fid = point.taskId || point.chapterId;
+            if (typeof renderFolderDetail === 'function' && _fid) renderFolderDetail({ params: { taskId: _fid } });
+            else if (window.renderFolderGlobal) window.renderFolderGlobal();
+          }
+        })
+      ])
+    ]));
 
     // ================= 输入区（完全复刻 showStatusTagManager） =================
     const currentExternalChars = JSON.parse(localStorage.getItem('kg_external_chars')) || [];
@@ -1226,10 +1324,12 @@ export function showCardTagManager(pointId) {
     const editor = el('div', {
       id: 'card-tag-editor', contentEditable: true,
       style: {
-        width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '6px',
-        border: '1px solid rgba(0,0,0,0.15)', backgroundColor: 'var(--bg)',
-        outline: 'none', minHeight: '60px', maxHeight: '120px', overflowY: 'auto',
-        fontSize: '14px', fontWeight: 'bold', transition: 'border-color 0.2s'
+        width: '100%', boxSizing: 'border-box', padding: '6px 10px', // 缩小 padding
+        borderRadius: '6px', border: '1px solid rgba(0,0,0,0.15)',
+        backgroundColor: 'var(--bg)', outline: 'none',
+        minHeight: '40px',
+        maxHeight: '80px',
+        overflowY: 'auto', fontSize: '14px', fontWeight: 'bold'
       },
       onFocus: (e) => { e.target.style.borderColor = 'var(--primary)'; },
       onBlur: (e) => { e.target.style.borderColor = 'rgba(0,0,0,0.15)'; },
@@ -1298,7 +1398,7 @@ export function showCardTagManager(pointId) {
     }
 
     // ================= 2. 添加/保存按钮 =================
-    const actions = el('div', { style: { display: 'flex', gap: '8px', marginTop: '8px' } }, [
+    const actions = el('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, [
       el('button', {
         class: 'btn btn-sm btn-primary', text: editingIndex === -1 ? '添加标签' : '保存修改', style: { flex: '1' },
         onClick: () => {
@@ -1323,7 +1423,7 @@ export function showCardTagManager(pointId) {
           }
 
           //立刻把 currentTags 存到 localStorage 里！
-          store.updateTask(task.id, { statusTags: currentTags });
+          store.updatePoint(pointId, { tags: currentTags });
 
           currentHtmlContent = '';
           selectedBgColor = 'transparent';
@@ -1336,7 +1436,7 @@ export function showCardTagManager(pointId) {
     box.appendChild(actions);
 
     // ================= 3. 颜色配置区 =================
-    const colorContainer = el('div', { style: { marginTop: '16px' } });
+    const colorContainer = el('div', { style: { marginTop: '10px' } });
     box.appendChild(colorContainer);
 
     const typeRow = el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px', alignItems: 'center' } }, [
@@ -1633,20 +1733,6 @@ export function showCardTagManager(pointId) {
 
     box.appendChild(listHeader);
     box.appendChild(listContainer);
-
-    // ================= 6. 底部保存 =================
-    box.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', paddingTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } }, [
-      el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
-      el('button', {
-        class: 'btn btn-primary', text: '保存',
-        onClick: () => {
-          //  必须是 updatePoint，而不是 updateTask
-          store.updatePoint(pointId, { tags: currentTags });
-          toastSuccess('卡片标签已更新');
-          mask.remove();
-          renderChapterDetail({ params: { id: point.chapterId } });
-        }
-      })]));
   };
 
   renderContent(null);
@@ -1681,7 +1767,7 @@ function startReviewMode(points, chapterId) {
       class: 'btn btn-sm btn-ghost', text: '✕ 退出', onClick: () => {
         mask.remove();
         window.onkeydown = null;
-        document.body.style.overflow = ''; // 恢复滚动
+        document.body.style.overflow = '';
       }
     })
   ]);
@@ -1691,8 +1777,8 @@ function startReviewMode(points, chapterId) {
   const cardArea = el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '20px', maxWidth: '800px', margin: '0 auto', width: '100%' } });
   mask.appendChild(cardArea);
 
-  // 底部悬浮触控栏（平板专属）
-  let isBarExpanded = false; //  控制是否展开
+  // 底部悬浮触控栏
+  let isBarExpanded = false;
 
   const renderTouchBar = () => {
     const oldBar = document.getElementById('review-touch-bar');
@@ -1702,7 +1788,6 @@ function startReviewMode(points, chapterId) {
       id: 'review-touch-bar',
       style: { position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', background: 'rgba(43, 45, 66, 0.9)', backdropFilter: 'blur(10px)', padding: '6px 12px', borderRadius: '30px', display: 'flex', gap: '8px', zIndex: 100000, boxShadow: '0 4px 12px rgba(0,0,0,0.3)', alignItems: 'center', maxWidth: '95vw', overflowX: 'auto' }
     }, [
-      // 跳转输入框（始终显示，可以直接跳到某题）
       el('input', {
         type: 'number', min: 1, max: points.length, placeholder: `${currentIndex + 1}/${points.length}`,
         style: { width: '60px', height: '28px', padding: '2px 6px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
@@ -1713,8 +1798,8 @@ function startReviewMode(points, chapterId) {
               currentIndex = val - 1;
               isExpanded = false;
               renderCard();
-              e.target.value = ''; // 清空
-              e.target.blur(); // 收起键盘
+              e.target.value = '';
+              e.target.blur();
             } else {
               toastError('超出范围');
             }
@@ -1722,25 +1807,20 @@ function startReviewMode(points, chapterId) {
         }
       }),
 
-      // 翻转（始终显示）
       el('button', {
         class: 'btn btn-sm btn-primary', style: { fontSize: '14px', padding: '6px 16px', borderRadius: '20px' }, text: '翻转',
         onClick: () => { isExpanded = !isExpanded; renderCard(); }
       }),
 
-      // 展开/收起按钮
       el('button', {
         class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '14px', padding: '4px 8px', fontWeight: 'bold' }, text: isBarExpanded ? '收起' : '展开',
         onClick: () => { isBarExpanded = !isBarExpanded; renderTouchBar(); }
       }),
 
-      // 展开后的按钮组
       ...(isBarExpanded ? [
         el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
 
-        // 上一个
         el('button', { class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '18px', padding: '4px 8px' }, text: '⬆️', title: '上一个', onClick: () => { if (currentIndex > 0) { currentIndex--; isExpanded = false; renderCard(); } } }),
-        // 下一个
         el('button', { class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '18px', padding: '4px 8px' }, text: '⬇️', title: '下一个', onClick: () => { if (currentIndex < points.length - 1) { currentIndex++; isExpanded = false; renderCard(); } } }),
 
         el('button', { class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '16px', padding: '4px 8px' }, text: '🖼', title: '图片', onClick: () => { const p = points[currentIndex]; if (p.imageIds?.length) openQuickImages(p.imageIds); else toastSuccess('当前无图片'); } }),
@@ -1748,7 +1828,6 @@ function startReviewMode(points, chapterId) {
 
         el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
 
-        // 打分按钮
         el('button', { class: 'btn btn-sm btn-danger', style: { padding: '4px 8px', fontSize: '13px' }, text: '忘了', onClick: () => ratePoint('forgot') }),
         el('button', { class: 'btn btn-sm btn-warning', style: { padding: '4px 8px', fontSize: '13px' }, text: '模糊', onClick: () => ratePoint('vague') }),
         el('button', { class: 'btn btn-sm btn-success', style: { padding: '4px 8px', fontSize: '13px' }, text: '记得', onClick: () => ratePoint('remember') })
@@ -1758,33 +1837,28 @@ function startReviewMode(points, chapterId) {
     document.body.appendChild(touchBar);
   };
 
-  renderTouchBar(); // 初始化
+  renderTouchBar();
 
   document.body.appendChild(mask);
-  document.body.style.overflow = 'hidden'; // 防止背景滚动
+  document.body.style.overflow = 'hidden';
 
-  // ============ 渲染卡片逻辑 ============
   function renderCard() {
     const p = points[currentIndex];
     progressFill.style.width = `${((currentIndex + 1) / points.length) * 100}%`;
     cardArea.innerHTML = '';
 
-    // 主卡片
     const card = el('div', {
       class: 'card',
       style: { padding: '32px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer', position: 'relative' },
       onClick: (e) => {
-        // 点击空白处也能翻转
         if (e.target.tagName === 'BUTTON' || e.target.closest('button') || e.target.closest('.hidden')) return;
         isExpanded = !isExpanded;
         renderCard();
       }
     });
 
-    // 卡片内容
     card.appendChild(el('div', { style: { fontSize: '22px', fontWeight: '600', textAlign: 'center', lineHeight: '1.6', whiteSpace: 'pre-wrap' }, innerHTML: parseLinks(p.content) }));
 
-    // 判断是否显示提示
     const freshP = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
 
     const tagBox = el('div', { style: { display: 'flex', gap: '8px', marginTop: '16px', justifyContent: 'center' } });
@@ -1804,17 +1878,14 @@ function startReviewMode(points, chapterId) {
       }));
     }
 
-    // 如果标签框里有东西，才添加到卡片里
     if (tagBox.children.length > 0) {
       card.appendChild(tagBox);
     }
 
-    // 展开后的内容
     if (isExpanded) {
       const expandBox = el('div', { style: { width: '100%', marginTop: '24px', paddingTop: '24px', borderTop: '1px dashed rgba(0,0,0,0.1)' } });
 
       if (p.explanation) {
-        // 这里使用的 parseLinks 就是点击展开后看到的文字
         expandBox.appendChild(el('div', {
           style: {
             fontSize: '14px',
@@ -1830,10 +1901,8 @@ function startReviewMode(points, chapterId) {
         }));
       }
 
-      // 附件快捷入口
       const btnRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '16px' } });
 
-      // 1. 查看图片按钮
       if (p.imageIds && p.imageIds.length > 0) {
         btnRow.appendChild(el('button', {
           class: 'btn btn-sm btn-ghost', text: '🖼 查看图片',
@@ -1841,25 +1910,22 @@ function startReviewMode(points, chapterId) {
         }));
       }
 
-      //2. 打开 PDF 按钮
       if (p.pdfFiles && p.pdfFiles.length > 0) {
         btnRow.appendChild(el('button', {
           class: 'btn btn-sm btn-ghost', text: '📄 打开 PDF',
           onClick: () => {
-            // 如果有多个 PDF，默认打开第一个
             window.location.hash = `#/pdf-viewer/${p.pdfFiles[0].id}?pointId=${p.id}`;
             mask.remove();
             window.onkeydown = null;
-            document.body.style.overflow = ''; // 退出复习模式，进入 PDF 页面
+            document.body.style.overflow = '';
           }
         }));
       }
 
       if (btnRow.children.length > 0) expandBox.appendChild(btnRow);
 
-      // 自评按钮（带次数统计）
-      const freshP = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
-      const history = freshP.reviewHistory || [];
+      const freshP2 = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
+      const history = freshP2.reviewHistory || [];
       const forgotC = history.filter(h => h.rating === 'forgot').length;
       const vagueC = history.filter(h => h.rating === 'vague').length;
       const rememberC = history.filter(h => h.rating === 'remember').length;
@@ -1876,7 +1942,6 @@ function startReviewMode(points, chapterId) {
     cardArea.appendChild(card);
   }
 
-  // 评分并切下一题
   function ratePoint(rating) {
     const p = points[currentIndex];
     store.ratePoint(p.id, rating);
@@ -1886,16 +1951,14 @@ function startReviewMode(points, chapterId) {
       isExpanded = false;
       renderCard();
     } else {
-      // 复习到最后一张时，询问是否循环
       if (confirm('太棒了，该文件夹已复习完毕！\n点击“确定”从头循环复习，点击“取消”退出。')) {
         currentIndex = 0;
         isExpanded = false;
         renderCard();
       } else {
-        mask.remove(); // 沉浸式退出
+        mask.remove();
         window.onkeydown = null;
         document.body.style.overflow = '';
-        // 改为调用新的文件夹渲染函数
         if (typeof renderFolderDetail === 'function') {
           renderFolderDetail({ params: { taskId: chapterId } });
         } else {
@@ -1905,9 +1968,7 @@ function startReviewMode(points, chapterId) {
     }
   }
 
-  // 图片预览弹窗
   async function openQuickImages(imageIds) {
-    //暂停复习快捷键，防止按 ESC 时直接退出复习
     const oldKeyDown = window.onkeydown;
     window.onkeydown = null;
 
@@ -1927,14 +1988,13 @@ function startReviewMode(points, chapterId) {
 
     const closeMask = () => {
       imgMask.remove();
-      window.onkeydown = oldKeyDown; // 恢复复习快捷键
+      window.onkeydown = oldKeyDown;
     };
 
     const closeBtn = el('button', { class: 'btn btn-primary', text: '关闭 (Esc)', style: { position: 'fixed', bottom: '30px', left: '50%', transform: 'translateX(-50%)' }, onClick: closeMask });
     imgMask.appendChild(closeBtn);
     document.body.appendChild(imgMask);
 
-    //加入 ESC 监听
     window.onkeydown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1943,7 +2003,6 @@ function startReviewMode(points, chapterId) {
     };
   }
 
-  // ============ 键盘快捷键拦截 ============
   window.onkeydown = (e) => {
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
 
@@ -1971,7 +2030,6 @@ function startReviewMode(points, chapterId) {
       e.preventDefault();
       if (!isExpanded) { isExpanded = true; renderCard(); return; }
 
-      // 智能读取 PDF
       const p = points[currentIndex];
       const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
       const realPoint = allPoints.find(x => x.id === p.id) || p;
@@ -1986,7 +2044,6 @@ function startReviewMode(points, chapterId) {
     }
   };
 
-  // 初始化渲染第一张
   renderCard();
 }
 
@@ -2714,7 +2771,16 @@ function showStatusTagManager(task) {
   let editorRef = null;
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '460px', width: '95%', padding: '20px', maxHeight: '90vh', overflowY: 'auto' } });
+  const box = el('div', {
+    class: 'confirm-box',
+    style: {
+      maxWidth: '420px', // 稍微收窄一点
+      width: '95%',
+      padding: '12px 16px', // 缩小内边距
+      maxHeight: '85vh',
+      overflowY: 'auto'
+    }
+  });
 
   const saveSelection = () => {
     const sel = window.getSelection();
@@ -2738,9 +2804,34 @@ function showStatusTagManager(task) {
   //接收一个回显内容参数
   const renderContent = (initialContent = null) => {
     clear(box);
-
-    // 1. 顶部：仅标题
-    box.appendChild(el('h3', { text: '🏷️ 状态标签管理', style: { marginTop: 0, marginBottom: '12px' } }));
+    // 顶部：标题 + 右上角的极小取消/保存
+    box.appendChild(el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }
+    }, [
+      el('h3', { text: '🏷️ 状态标签管理', style: { margin: 0, fontSize: '16px' } }),
+      el('div', { style: { display: 'flex', gap: '4px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '取消',
+          style: { padding: '2px 8px', height: '24px', minHeight: 'auto', fontSize: '12px' },
+          onClick: () => mask.remove()
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-primary', text: '保存',
+          style: { padding: '2px 8px', height: '24px', minHeight: 'auto', fontSize: '12px' },
+          onClick: () => {
+            // 把你原本“保存全部”里的逻辑放在这里
+            const ownTagsToSave = currentTags.filter(t => !t.isCardTag && !t.isSubTag).map(t => {
+              const { isCardTag, isSubTag, ...rest } = t;
+              return rest;
+            });
+            store.updateTask(taskId || task?.id, { statusTags: ownTagsToSave });
+            toastSuccess('标签已更新');
+            if (typeof renderHome === 'function') renderHome();
+            mask.remove();
+          }
+        })
+      ])
+    ]));
 
     // ================= 2. 中部：输入区 =================
     //在最外层声明，避免弹窗内外作用域冲突
@@ -2779,8 +2870,7 @@ function showStatusTagManager(task) {
             let externalChars = JSON.parse(localStorage.getItem('kg_external_chars')) || []; // 弹窗内单独的副本
 
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
-
+            const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '95%', padding: '12px 16px', maxHeight: '85vh', overflowY: 'auto' } });
             const insertChar = (w) => {
               mask.remove(); // 关闭弹窗
 
@@ -3142,12 +3232,20 @@ function showStatusTagManager(task) {
     box.appendChild(toolbar);
 
     const editor = el('div', {
-      id: 'tag-editor', contentEditable: true,
+      id: 'tag-editor', contentEditable: true, // 注意：如果你用的是卡片标签弹窗，这里可能是 card-tag-editor，请保持你的原 id 不变
       style: {
-        width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '6px',
-        border: '1px solid rgba(0,0,0,0.15)', backgroundColor: 'var(--bg)',
-        outline: 'none', minHeight: '60px', maxHeight: '120px', overflowY: 'auto',
-        fontSize: '14px', fontWeight: 'bold', transition: 'border-color 0.2s'
+        width: '100%', boxSizing: 'border-box',
+        padding: '6px 10px', // 缩小内边距
+        borderRadius: '6px',
+        border: '1px solid rgba(0,0,0,0.15)',
+        backgroundColor: 'var(--bg)',
+        outline: 'none',
+        minHeight: '40px', // 从 60px 压到 40px，直接砍半
+        maxHeight: '80px', // 从 120px 压到 80px
+        overflowY: 'auto',
+        fontSize: '14px',
+        fontWeight: 'bold',
+        transition: 'border-color 0.2s'
       },
       onFocus: (e) => { e.target.style.borderColor = 'var(--primary)'; },
       onBlur: (e) => { e.target.style.borderColor = 'rgba(0,0,0,0.15)'; },
@@ -3225,7 +3323,7 @@ function showStatusTagManager(task) {
     }
 
     // 3. 添加标签按钮（加入全局防报错兜底）
-    const actions = el('div', { style: { display: 'flex', gap: '8px', marginTop: '8px' } }, [
+    const actions = el('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, [
       el('button', {
         class: 'btn btn-sm btn-primary',
         text: editingIndex === -1 ? '添加标签' : '保存修改',
@@ -3372,26 +3470,6 @@ function showStatusTagManager(task) {
 
     box.appendChild(listHeader);
     box.appendChild(listContainer);
-
-    // 6. 保存/取消
-    box.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', paddingTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } }, [
-      el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
-      el('button', {
-        class: 'btn btn-primary', text: '保存全部',
-        onClick: () => {
-          //  过滤掉卡片和子文件夹的标签
-          const ownTagsToSave = currentTags.filter(t => !t.isCardTag && !t.isSubTag).map(t => {
-            const { isCardTag, isSubTag, ...rest } = t;
-            return rest;
-          });
-
-          store.updateTask(task.id, { statusTags: ownTagsToSave });
-          toastSuccess('标签已更新');
-          if (typeof renderHome === 'function') renderHome();
-          mask.remove();
-        }
-      })
-    ]));
   };
 
   // ================= 颜色配置区渲染 =================
@@ -3857,7 +3935,7 @@ function openSortManager(currentFolderId) {
           onClick: () => { activePresetIndex = idx; renderPanel(); }
         }, [
           el('span', { text: `${fmt.icon} ${fmt.name}`, style: { fontSize: '11px', color: isSelected ? 'var(--primary-dark)' : 'var(--text-2)' } }),
-          el('span', { text: fmt.p(0).trim(), style: { fontSize: '12px', fontWeight: 'bold', color: isSelected ? 'var(--primary)' : 'var(--text)' } }) // 👈 只展示一个示例，省去两个拼接的宽度
+          el('span', { text: fmt.p(0).trim(), style: { fontSize: '12px', fontWeight: 'bold', color: isSelected ? 'var(--primary)' : 'var(--text)' } }) // 只展示一个示例，省去两个拼接的宽度
         ]));
       });
       box.appendChild(grid);

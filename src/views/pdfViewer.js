@@ -8,6 +8,24 @@ import { ensurePdfJs, missingLibMsg, ocrRecognize, checkLib } from '../utils/dep
 window.dbPut = dbPut;
 window.uuid = uuid;
 
+// 原生 IndexedDB 简易查询，绕开 dbAll 未定义的问题
+async function getPlaceholderQuality(pdfId) {
+    return new Promise((resolve) => {
+        const req = indexedDB.open('kaogong_db');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            const tx = db.transaction('images', 'readonly');
+            const store = tx.objectStore('images');
+            const getAll = store.getAll();
+            getAll.onsuccess = () => {
+                const match = getAll.result.find(i => i.type === 'pdf_placeholder' && i.pdfId === pdfId);
+                resolve(match ? Number(match.pdfQuality) : 1.5);
+            };
+        };
+        req.onerror = () => resolve(1.5);
+    });
+}
+
 // 全局 PDF 渲染缩放比例
 export let pdfRenderScale = parseFloat(localStorage.getItem('kg_pdf_render_scale') || '1.3');
 
@@ -93,6 +111,30 @@ export async function renderPdfViewer({ params, query }) {
             if (!pdfRecord.blob || !pdfRecord.blob.size) {
                 container.innerHTML = '<div style="padding:20px;text-align:center;color:#B3261E;">这份 PDF 的数据体是空的（导入时没落库），删掉重新导入即可。</div>';
                 return;
+            }
+
+            try {
+                const allImages = await new Promise((resolve) => {
+                    const req = indexedDB.open('kaogong_db');
+                    req.onsuccess = (e) => {
+                        const db = e.target.result;
+                        const tx = db.transaction('images', 'readonly');
+                        const store = tx.objectStore('images');
+                        const getAll = store.getAll();
+                        getAll.onsuccess = () => resolve(getAll.result);
+                    };
+                });
+                const placeholder = allImages.find(img => img.type === 'pdf_placeholder' && img.pdfId === id);
+                if (placeholder && placeholder.pdfQuality) {
+                    window.currentPdfQuality = Number(placeholder.pdfQuality);
+                    console.log("✅ 成功读取清晰度:", window.currentPdfQuality);
+                } else {
+                    window.currentPdfQuality = 1.5;
+                    console.log("⚠️ 未找到占位图，使用默认清晰度 1.5");
+                }
+            } catch (e) {
+                window.currentPdfQuality = 1.5;
+                console.warn("读取清晰度失败，使用默认 1.5", e);
             }
 
             // 确保 Worker 指向本地文件；引擎缺失时给中文提示，不再静默空白
@@ -1913,8 +1955,25 @@ export async function renderPdfViewer({ params, query }) {
 
     async function renderPage(num, parent, renderMode) {
         const page = await pdfDoc.getPage(num);
-        // 使用全局配置的缩放比例
-        const vp = page.getViewport({ scale: pdfRenderScale });
+        let currentQuality = 1.5; // 默认清晰度
+
+        try {
+            // 方式1：尝试通过 window 全局变量读取（最稳）
+            if (window.currentPdfQuality) {
+                currentQuality = Number(window.currentPdfQuality);
+            } else {
+                const allPlaceholders = await dbAll('images'); // 如果你有 dbAll 函数
+                // 或者如果你知道具体的 imageId，直接用 dbGet('images', imageId)
+                const placeholder = allPlaceholders.find(img => img.type === 'pdf_placeholder' && img.pdfId === pdfId);
+                if (placeholder && placeholder.pdfQuality) {
+                    currentQuality = Number(placeholder.pdfQuality);
+                }
+            }
+        } catch (e) {
+            console.warn('读取清晰度失败，使用默认 1.5', e);
+        }
+
+        const vp = page.getViewport({ scale: currentQuality });
 
         let widthStyle = '92%', marginStyle = '0 auto', boxShadowStyle = '0 4px 12px rgba(0,0,0,0.08)', borderRadiusStyle = '6px';
         if (renderMode === 'scroll-single') { widthStyle = '100%'; marginStyle = '0 auto'; boxShadowStyle = 'none'; borderRadiusStyle = '0'; }
@@ -1939,10 +1998,9 @@ export async function renderPdfViewer({ params, query }) {
 
         //直接读取完整的预览图（无蓝框，带文字）
         const c = document.createElement('canvas');
-        // 高清渲染倍率：canvas 位图尺寸必须与渲染用的 viewport 同源，否则画面被拉伸/裁切
-        const hiRatio = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
-            * (parseFloat(localStorage.getItem('kg_pdf_hi') || '1.5'));
-        const hiVp = page.getViewport({ scale: pdfRenderScale * hiRatio });   // ← 原来这个变量根本没定义
+        // 1. 读取当前该 PDF 的清晰度（默认1.0，只有真正设置了才用它）
+        const finalScale = window.currentPdfQuality || 1.0;
+        const hiVp = page.getViewport({ scale: finalScale });
         c.width = Math.floor(hiVp.width); c.height = Math.floor(hiVp.height);
         c.style.display = 'block'; c.style.width = '100%'; c.style.height = 'auto';
 
@@ -2598,15 +2656,15 @@ export async function renderPdfViewer({ params, query }) {
             const blob = await new Promise(r => c.toBlob(r, 'image/png'));
             const imageId = uuid();
             await dbPut('images', {
-                id: newImgId,
+                id: imageId,
                 originalBlob: blob,
-                annotatedBlob: null, //初始不带笔迹，只存干净原图
-                strokeBlob: null,    //确保初始笔迹为空
-                width: canvas.width,
-                height: canvas.height,
+                annotatedBlob: null,
+                strokeBlob: null,
+                width: c.width,
+                height: c.height,
                 dpr: window.devicePixelRatio || 1,
-                source: pageTag,
-                name: pageTag,
+                source: pageTag || `pdf_${pdfId}_page_${pageNum}`,
+                name: pageTag || `PDF第${pageNum}页`,
                 createdAt: new Date().toISOString()
             });
             store.addImageToPoint(pointId, imageId);

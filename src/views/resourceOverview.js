@@ -29,7 +29,7 @@ export async function renderResourceOverview() {
     const allPdfs = await dbAll('pdfs');
     const imgMap = new Map(allImages.map(i => [i.id, i]));
     const pdfMap = new Map(allPdfs.map(p => [p.id, p]));
-    // —— 修复：原逻辑只遍历「任务→章节→知识点」，会漏掉直接挂在任务下、
+    // —— 原逻辑只遍历「任务→章节→知识点」，会漏掉直接挂在任务下、
     //    没有章节的知识点（你的卡片正是这种情况，导致列表为空）。
     //    改为直接读全量知识点，再用 taskId / chapterId 反查归属。——
     const tasks = store.getTasks();

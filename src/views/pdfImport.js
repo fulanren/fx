@@ -1,4 +1,3 @@
-
 import { el } from '../utils/dom.js';
 import * as store from '../store.js';
 import { dbPut, putImageCached } from '../db.js';
@@ -8,25 +7,40 @@ import { ensurePdfJs } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 
 export async function pdfImportModal(pointId, options = {}) {
-    const { skipPagePicker = false, wholeBook = false } = options;
+    const { skipPagePicker = false, wholeBook = false, files: passedFiles } = options;
 
-    // 选文件
-    const files = await choosePdfFiles();
-    if (!files.length) return;
-
-    // 如果跳过选页，直接整本导入
-    if (skipPagePicker || wholeBook) {
-        await importWholePdf(files, pointId);  // 你需要实现这个函数
-        return;
+    let files = passedFiles;
+    // 如果没有传文件，弹窗让用户选
+    if (!files || files.length === 0) {
+        files = await new Promise((resolve) => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.pdf, application/pdf';
+            input.multiple = true;
+            input.onchange = (e) => resolve(Array.from(e.target.files));
+            input.click();
+        });
     }
 
-    // 否则走原来的选页流程
-    const pages = await showPagePicker(files);
-    await importSelectedPages(pages, pointId);
+    if (!files || files.length === 0) return;
+
+    for (const file of files) {
+        if (skipPagePicker || wholeBook) {
+            await importWholePdf(file, pointId);
+        } else {
+            await handleFile(file, pointId, null, false);
+        }
+    }
 }
 
-async function handleFile(file, pointId, resolve) {
-    if (!window.pdfjsLib) { toastError('PDF.js 未加载'); resolve(false); return; }
+// ==================== 核心导入逻辑 ====================
+
+async function importWholePdf(file, pointId) {
+    await handleFile(file, pointId, null, true);
+}
+
+async function handleFile(file, pointId, resolve, isWholeBook = false) {
+    if (!window.pdfjsLib) { toastError('PDF.js 未加载'); if (resolve) resolve(false); return; }
 
     try {
         // 1. 存下整个 PDF 文件
@@ -37,12 +51,11 @@ async function handleFile(file, pointId, resolve) {
 
         // 2. 解析 PDF
         const buf = await file.arrayBuffer();
-        if (!ensurePdfJs()) { toastError('PDF.js 未加载（缺少 vendor/pdfjs/）'); resolve(false); return; }
+        if (!ensurePdfJs()) { toastError('PDF.js 未加载'); if (resolve) resolve(false); return; }
         const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
 
-        // 3. 保存为附件占位图（让列表里能看到它）
+        // 3. 保存为附件占位图
         const fakeImageId = uuid();
-        // 生成第一页封面
         let coverUrl = '';
         try {
             const page1 = await pdf.getPage(1);
@@ -62,31 +75,33 @@ async function handleFile(file, pointId, resolve) {
             pdfId: pdfId,
             pdfName: file.name,
             pdfPages: pdf.numPages,
-            coverUrl: coverUrl, //存入封面数据
+            coverUrl: coverUrl,
             createdAt: new Date().toISOString()
         });
 
         // 4. 写入知识点
         store.addImageToPoint(pointId, fakeImageId);
 
-        // 5. 弹出选页框！
-        showPagePicker(pdf, pointId, resolve);
+        // 5. 如果是选页模式，弹窗；否则提示成功
+        if (!isWholeBook) {
+            showPagePicker(pdf, pointId, resolve);
+        } else {
+            toastSuccess(`已成功添加 PDF：${file.name}`);
+            if (resolve) resolve(true);
+        }
 
     } catch (err) {
         console.error(err);
         toastError('PDF 解析失败');
-        resolve(false);
+        if (resolve) resolve(false);
     }
 }
 
-function showPagePicker(pdf, pointId) {
+function showPagePicker(pdf, pointId, resolve) {
     const selected = new Set();
-
-    // ===== 画质区：统一走 pdfQuality.js 的档位表（避免两处漂移）=====
     const picker = buildQualityPicker({ el, collapsed: true });
     const qualityBox = picker.box;
 
-    // ===== 选页列表（列表形式，非网格）=====
     const countLabel = el('span', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '已选 0 页' });
     const listBox = el('div', {
         style: { maxHeight: '46vh', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }
@@ -102,6 +117,7 @@ function showPagePicker(pdf, pointId) {
             style: { width: '44px', height: '58px', border: '1px solid var(--border)', borderRadius: '4px', flexShrink: '0', backgroundSize: 'cover', backgroundPosition: 'center' }
         });
         if (thumbUrl) thumb.style.backgroundImage = `url(${thumbUrl})`;
+
         checkbox.addEventListener('change', () => {
             if (checkbox.checked) selected.add(n); else selected.delete(n);
             row.style.background = checkbox.checked ? 'var(--primary-light, #e8f0fe)' : '';
@@ -149,7 +165,7 @@ function showPagePicker(pdf, pointId) {
             ]),
             listBox,
             el('div', { class: 'confirm-actions', style: { marginTop: '12px' } }, [
-                el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => { mask.remove(); history.back(); } }),
+                el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => { mask.remove(); if (resolve) resolve(false); } }),
                 el('button', {
                     class: 'btn btn-primary', text: '导入选中页',
                     onClick: async () => {
@@ -165,8 +181,8 @@ function showPagePicker(pdf, pointId) {
                                 ok++;
                             } catch (e) { console.error(`第 ${n} 页导入失败`, e); }
                         }
-                        if (ok > 0) { toastSuccess(`已导入 ${ok} 页`); history.back(); }
-                        else { toastError('没有成功导入任何页'); history.back(); }
+                        if (ok > 0) { toastSuccess(`已导入 ${ok} 页`); if (resolve) resolve(true); }
+                        else { toastError('没有成功导入任何页'); if (resolve) resolve(false); }
                     },
                 }),
             ]),
@@ -198,14 +214,12 @@ function showPagePicker(pdf, pointId) {
     })();
 }
 
-// 注意这里加了 scale 参数
 async function renderPageToImage(page, pageNum, pointId, scale = 2) {
-    const vp = page.getViewport({ scale: scale }); // 使用传入的比例
+    const vp = page.getViewport({ scale: scale });
     const c = document.createElement('canvas');
     c.width = vp.width; c.height = vp.height;
     await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
 
-    // 如果是低画质，可以顺便转成 JPEG 压缩体积
     const mimeType = scale <= 1.0 ? 'image/jpeg' : 'image/png';
     const quality = scale <= 1.0 ? 0.85 : undefined;
 

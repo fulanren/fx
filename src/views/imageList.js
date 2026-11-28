@@ -1,6 +1,6 @@
 import { el } from '../utils/dom.js';
 import * as store from '../store.js';
-import { dbGet, dbPut, dbDelete } from '../db.js';
+import { dbGet, dbPut, dbDelete, putImageCached } from '../db.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { uuid } from '../utils/id.js';
 import { ocrRecognize, checkLib, ensurePdfJs, ensurePdfJsAsync } from '../utils/deps.js';
@@ -1426,7 +1426,7 @@ function toggleSelectByScope(selected, onRefresh) {
   onRefresh();
 }
 
-// ===== 加 PDF：直接整本导入，不选页（选页功能在「挑选PDF」里）=====
+// ===== 加 PDF：保留原文件，但按清晰度控制渲染 =====
 async function pickPdfImport(point, onRefresh) {
   const input = document.createElement('input');
   input.type = 'file';
@@ -1437,31 +1437,113 @@ async function pickPdfImport(point, onRefresh) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
-    // 直接调用导入函数，不经过选页框
-    // 你需要确认 pdfImport.js 里有没有类似 importPdfDirectly 的函数
-    // 如果没有，就临时用现有的 pdfImportModal，但传一个标记让它跳过选页
-    const { pdfImportModal } = await import('../views/pdfImport.js');
-    await pdfImportModal(point.id, { wholeBook: true });  // 传个标记
+    try {
+      const { dbGet, dbPut, putImageCached } = await import('../db.js');
+      const storeModule = await import('../store.js');
+      const { uuid } = await import('../utils/id.js');
+      const { toastSuccess, toastError } = await import('../ui/toast.js');
+      const { buildQualityPicker } = await import('../utils/pdfQuality.js');
 
-    onRefresh();
-  };
+      for (const file of files) {
+        if (!window.pdfjsLib) { toastError('PDF.js 未加载'); continue; }
 
-  input.click();
-}
+        // 解析 PDF
+        const buf = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
 
-function choosePdfFiles(cb) {
-  const input = document.createElement('input');
-  input.type = 'file'; input.accept = 'application/pdf'; input.multiple = true;
-  input.onchange = (e) => {
-    input.onchange = null;
-    const files = Array.from(e.target.files || []);
-    if (files.length) cb(files);
+        // 防重名机制
+        const pt = storeModule.getPoint(point.id);
+        if (!pt) continue;
+
+        const existingRecs = await Promise.all((pt.imageIds || []).map(id => dbGet('images', id)));
+        const usedNames = new Set(existingRecs.map(r => r && r.name).filter(Boolean));
+
+        let baseName = file.name.replace(/\.pdf$/i, '') || '未命名文档';
+        let finalName = `${baseName}.pdf`;
+        let counter = 1;
+        while (usedNames.has(finalName)) {
+          finalName = `${baseName} (${counter}).pdf`;
+          counter++;
+        }
+
+        // =============== 极简清晰度弹窗 ===============
+        const picker = buildQualityPicker({ collapsed: false });
+
+        const mask = document.createElement('div');
+        mask.className = 'confirm-mask';
+        mask.innerHTML = `<div class="confirm-box" style="max-width:400px; padding: 20px;">
+            <h3 style="margin-top:0; margin-bottom:12px;">导入设置</h3>
+            <p style="font-size:13px; color:var(--text-2); margin-bottom:12px;">📄 ${finalName}</p>
+            <p style="font-size:11px; color:var(--text-3); margin-bottom:12px;">* 提示：选择越低的清晰度，阅读器初始渲染越流畅，但原文件体积不变。</p>
+            <div id="quality-wrap"></div>
+            <div class="confirm-actions" style="margin-top:16px;">
+                <button id="btn-cancel" class="btn btn-ghost">取消</button>
+                <button id="btn-import" class="btn btn-primary">确认导入整本</button>
+            </div>
+        </div>`;
+
+        mask.querySelector('#quality-wrap').appendChild(picker.box);
+        mask.querySelector('#btn-cancel').onclick = () => mask.remove();
+
+        // 确认导入：保留原文件！
+        mask.querySelector('#btn-import').onclick = async () => {
+          const scale = picker.getScale();
+          mask.remove();
+
+          try {
+            // 1. 存储完整的原版 PDF 到 pdfs 表
+            const pdfId = uuid();
+            await dbPut('pdfs', { id: pdfId, blob: file, name: finalName, createdAt: new Date().toISOString() });
+
+            // 2. 按照你选择的清晰度，生成封面图
+            let coverUrl = '';
+            try {
+              const page1 = await pdf.getPage(1);
+              // 这里使用你选的 scale 来渲染封面
+              const vp = page1.getViewport({ scale: scale * 0.4 });
+              const c = document.createElement('canvas');
+              c.width = vp.width; c.height = vp.height;
+              await page1.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+              coverUrl = c.toDataURL('image/jpeg', 0.8);
+            } catch (err) { }
+
+            // 3. 存入占位图，记录你选择的清晰度到 pdfQuality
+            const fakeImageId = uuid();
+            await putImageCached({
+              id: fakeImageId, type: 'pdf_placeholder',
+              name: finalName,
+              originalBlob: new Blob([], { type: 'text/plain' }),
+              annotatedBlob: new Blob([], { type: 'text/plain' }),
+              width: 0, height: 0, dpr: 1,
+              pdfId: pdfId,
+              pdfName: finalName,
+              pdfPages: pdf.numPages,
+              pdfQuality: scale, // 记录选择的清晰度，供阅读器读取
+              coverUrl: coverUrl,
+              createdAt: new Date().toISOString()
+            });
+
+            // 4. 挂载到卡片
+            storeModule.addImageToPoint(point.id, fakeImageId);
+            toastSuccess(`成功导入：${finalName}`);
+            onRefresh();
+          } catch (err) {
+            console.error(err);
+            toastError('导入失败');
+          }
+        };
+
+        document.body.appendChild(mask);
+      }
+    } catch (err) {
+      console.error('导入失败:', err);
+      alert('导入失败: ' + err.message);
+    }
   };
   input.click();
 }
 
 // ============ 原 PDF 导入（整份入库，进阅读器翻看） ============
-// 说明：本函数体 = 原 imageList.js 132-203 行，去掉 input.onchange 外壳，files 改为入参；
 async function importPdfRaw(files, point, onRefresh) {
   if (!files || !files.length) return;
   toastSuccess(`正在导入 ${files.length} 个 PDF...`);

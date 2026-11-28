@@ -90,23 +90,35 @@ export function renderHome() {
   const tasks = store.getTasks();
   const scatteredPoints = store.getPoints(null).filter(p => !p.chapterId);
 
-  // ================== 如果是管理模式 ==================
+    // ================== 如果是管理模式 ==================
   if (multiSelectMode) {
-    // 渲染顶部批量操作栏
-    view.appendChild(el('div', {
-      style: { display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '12px', background: 'rgba(239,71,111,0.08)', borderRadius: '10px', marginBottom: '12px', border: '1px solid rgba(239,71,111,0.2)' }
+    // 渲染顶部批量操作栏（超紧凑版，去除退出按钮）
+        view.appendChild(el('div', {
+      style: { 
+        display: 'flex', flexWrap: 'wrap', gap: '6px', 
+        padding: '6px 10px', 
+        background: 'rgba(239,71,111,0.08)', 
+        borderRadius: '8px', 
+        marginBottom: '8px', 
+        border: '1px solid rgba(239,71,111,0.2)',
+        alignItems: 'center'
+      }
     }, [
-      el('div', { style: { width: '100%', fontSize: '13px', fontWeight: '600', color: 'var(--danger)', marginBottom: '4px' } }, [
-        `已选中 ${selectedIds.size} 个文件夹`
-      ]),
-      el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { tasks.forEach(t => selectedIds.add(t.id)); renderHome(); } }),
-      el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', onClick: () => { selectedIds.clear(); renderHome(); } }),
+      // 1. 选中状态提示
+      el('div', { 
+        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', marginRight: '4px' } 
+      }, [`已选中 ${selectedIds.size} 个`]),
+
+      // 2. 其他操作按钮（全选、复制、移动等）
+      el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { tasks.forEach(t => selectedIds.add(t.id)); renderHome(); } }),
+      el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { selectedIds.clear(); renderHome(); } }),
+      
+      el('div', { style: { width: '1px', height: '14px', background: 'rgba(239,71,111,0.3)', margin: '0 2px' } }),
+
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '✖ 退出管理',
-        onClick: () => { multiSelectMode = false; selectedIds.clear(); window.multiSelectMode = false; renderHome(); }
-      }),
-      el('button', {
-        class: 'btn btn-sm btn-ghost', text: '📋 复制', onClick: () => {
+        class: 'btn btn-sm btn-ghost', text: '📋 复制', 
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: () => {
           if (selectedIds.size === 0) return toastError('请先勾选文件夹');
           const items = tasks.filter(t => selectedIds.has(t.id));
           localStorage.setItem('kg_clipboard_folders', JSON.stringify(items));
@@ -114,7 +126,9 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '📥 粘贴', onClick: () => {
+        class: 'btn btn-sm btn-ghost', text: '📥 粘贴', 
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: () => {
           const raw = localStorage.getItem('kg_clipboard_folders');
           if (!raw) return toastError('剪贴板里没有文件夹');
           import('./importDoc.js').then(({ showPasteOptionsModal }) => {
@@ -128,7 +142,9 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '🚚 移动', onClick: () => {
+        class: 'btn btn-sm btn-ghost', text: '🚚 移动', 
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: () => {
           if (selectedIds.size === 0) return toastError('请先勾选文件夹');
           import('./importDoc.js').then(({ showPasteOptionsModal }) => {
             showPasteOptionsModal((finalChapterId, finalTaskId, targetName) => {
@@ -143,13 +159,28 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-danger', text: '🗑 删除', onClick: async () => {
+        class: 'btn btn-sm btn-danger', text: '🗑 删除', 
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: async () => {
           if (selectedIds.size === 0) return toastError('请先勾选');
           if (await confirmBox({ title: '删除文件夹', message: `确定删除选中的 ${selectedIds.size} 个文件夹吗？` })) {
             selectedIds.forEach(id => store.deleteTask(id));
             selectedIds.clear(); renderHome(); toastSuccess('已删除');
           }
         }
+      }),
+
+      // 3. 唯一的“退出管理”按钮，用 marginLeft: auto 强行推到最右边
+      el('button', { 
+        class: 'btn btn-sm btn-danger', 
+        text: '✖ 退出管理', 
+        style: { marginLeft: 'auto', padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: () => { 
+          multiSelectMode = false; 
+          selectedIds.clear(); 
+          window.multiSelectMode = false; 
+          renderHome(); 
+        } 
       })
     ]));
 
@@ -333,10 +364,18 @@ export function renderHome() {
   if (tasks.length > 0) {
     view.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '12px 0 6px' } }, [
       el('div', { style: { fontSize: '14px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
+      
+      // 同一按钮实现“管理”与“退出管理”的切换
       el('button', {
         class: `btn btn-sm ${multiSelectMode ? 'btn-danger' : 'btn-ghost'}`,
         text: multiSelectMode ? '✖ 退出管理' : '⚙️ 管理',
-        onClick: () => { multiSelectMode = !multiSelectMode; selectedIds.clear(); renderHome(); }
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, // 这里也加上了紧凑样式
+        onClick: () => { 
+          multiSelectMode = !multiSelectMode; 
+          selectedIds.clear(); 
+          window.multiSelectMode = multiSelectMode;
+          renderHome(); 
+        }
       })
     ]));
 
@@ -492,10 +531,18 @@ export function renderSidebar() {
       if (isExpanded && hasExplanation) {
         folderContainer.appendChild(el('div', {
           style: {
-            paddingLeft: (depth * 16 + 40) + 'px', paddingRight: '8px',
-            paddingTop: '4px', paddingBottom: '8px', fontSize: '11px', color: 'var(--text-2)',
-            lineHeight: '1.4', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-            background: 'rgba(0,0,0,0.02)', borderRadius: '4px', marginBottom: '4px'
+            paddingLeft: (depth * 16 + 40) + 'px',
+            paddingRight: '12px',
+            // 彻底移除背景和内边距，只保留文字样式
+            paddingTop: '0',
+            paddingBottom: '0',
+            fontSize: '14px',
+            color: 'var(--text-1)',
+            lineHeight: '1.6',
+            whiteSpace: 'normal',
+            wordBreak: 'break-word',
+            background: 'none', // 强行清空
+            marginBottom: '4px'
           },
           innerHTML: p.explanation // 保留富文本格式
         }));

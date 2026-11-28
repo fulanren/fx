@@ -502,7 +502,7 @@ async function syncWebDAV(action) {
   }
 }
 
-// ============ 导出弹窗（修复版） ============
+// ============ 导出弹窗============
 export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   let currentFormat = 'pdf';
   let onlyError = false;
@@ -738,7 +738,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     }
   }
 
-  // 2. 修复：全选/反选阻止事件冒泡
+  // 2. 全选/反选阻止事件冒泡
   const toggleAllModules = (e) => {
     e.preventDefault();
     e.stopPropagation(); // 阻止 details 折叠

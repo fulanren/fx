@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 
 /**
- * 终极修复脚本：全量遍历匹配，补全回收站历史数据的 folderName 和 pointName
+ * 全量遍历匹配，补全回收站历史数据的 folderName 和 pointName
  */
 export function fixRecycleData() {
   const bin = store.getRecycleBin();

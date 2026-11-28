@@ -295,7 +295,7 @@ export function createTask(patch) {
   return t;
 }
 
-// 终极版：包含兜底逻辑 + 附件字段
+// 包含兜底逻辑 + 附件字段
 export function createChapter(patch) {
   const tasks = getTasks();
 
