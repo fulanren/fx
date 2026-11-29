@@ -1421,9 +1421,9 @@ export function renderEditPoint({ params, query }) {
   const toolbarWrapper = tb.wrapper;
   const explainOcrBtn = tb.explainOcrBtn;
 
-  // 【本轮】让工具栏融入「基本信息」标题行：可换行、去边框背景、占据标题右侧剩余宽度
+  // 工具栏作为独立一行放在「基本信息」板块底部（带顶部分隔线）
   if (toolbarWrapper) {
-    toolbarWrapper.style.cssText += 'flex:1 1 320px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;padding:0;border:none;background:transparent;transform:translateY(-1px);';
+    toolbarWrapper.style.cssText += 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;margin-top:12px;border-top:1px solid #eee;padding-top:8px;background:transparent;';
   }
 
   // 最终组装
@@ -1711,33 +1711,44 @@ export function renderEditPoint({ params, query }) {
   view.appendChild(folderSection);
 
 
-  const basicSection = el('div', { class: 'section' });
+  const basicSection = el('div', { style: { border: '1px solid rgba(0,0,0,0.05)', borderRadius: '6px', marginBottom: '4px', overflow: 'hidden' } });
   function renderBasicSection() {
     basicSection.innerHTML = '';
 
-    // 把头部简化为：标题 + 折叠箭头
+    // 外层容器：与下方各板块一致的圆角卡片
+    basicSection.style.cssText = 'border:1px solid rgba(0,0,0,0.05);border-radius:6px;margin-bottom:4px;overflow:hidden;';
+
+    // 头部：标题 + 折叠箭头（与图文附件等板块样式一致）
     basicSection.appendChild(el('div', {
-      class: 'section-head',
-      style: { cursor: 'pointer', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '2px 0', margin: 0, lineHeight: '1' },
+      style: {
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '6px 12px',
+        fontSize: '13px',
+        fontWeight: '600',
+        background: 'var(--card)',
+        borderBottom: isInfoCollapsed ? 'none' : '1px solid rgba(0,0,0,0.05)'
+      },
       onClick: (e) => {
         if (e.target.tagName === 'BUTTON' || e.target.closest('button')) return;
         isInfoCollapsed = !isInfoCollapsed;
         renderBasicSection();
       }
     }, [
-      el('span', { text: '基本信息', style: { fontWeight: '600', fontSize: '15px', lineHeight: '28px', flexShrink: '0' } }),
-      // 【本轮】全部工具按钮内联到「基本信息」字样右侧（同一行），放不下时自动换行
-      ...(toolbarWrapper ? [toolbarWrapper] : []),
-      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto', flexShrink: '0' } }, [
-        el('span', { text: isInfoCollapsed ? '▸' : '▾', style: { color: 'var(--text-2)' } })
-      ])
+      el('span', { text: '\u57fa\u672c\u4fe1\u606f' }),
+      el('span', { text: isInfoCollapsed ? '\u25b8' : '\u25be', style: { fontSize: '10px', color: 'var(--text-2)' } })
     ]));
 
     if (!isInfoCollapsed) {
-      basicSection.appendChild(el('div', { class: 'section-body' }, [
+      const bodyChildren = [
         el('div', { class: 'field' }, [el('label', { text: '内容' }), contentRow]),
         el('div', { class: 'field' }, [el('label', { text: '文字解释' }), explainRow]),
-      ]));
+      ];
+      // 工具栏紧贴「文字解释」字段下方（仍在展开区域内，折叠时随内容一起隐藏）
+      if (toolbarWrapper) bodyChildren.push(toolbarWrapper);
+      basicSection.appendChild(el('div', { class: 'section-body' }, bodyChildren));
     }
   }
 
