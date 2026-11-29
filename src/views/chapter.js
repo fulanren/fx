@@ -832,6 +832,9 @@ function pointCard(p, folderId) {
   ]);
 
   if (p.explanation) {
+    // 读取编辑卡片时存的背景色，如果没有就用透明
+    const bgStyle = p.themeBg || 'transparent';
+    
     contentBox.appendChild(el('div', {
       style: {
         fontSize: '14px',
@@ -839,8 +842,9 @@ function pointCard(p, folderId) {
         marginBottom: '4px',
         whiteSpace: 'normal',
         wordBreak: 'break-word',
-        background: 'transparent',
-        padding: '0',
+        background: bgStyle,  // 恢复背景色
+        borderRadius: '6px',  // 给背景加个圆角，显得好看
+        padding: bgStyle !== 'transparent' ? '8px 12px' : '0', // 如果有背景，加点内边距
         lineHeight: '1.6'
       },
       innerHTML: typeof parseLinks === 'function' ? parseLinks(p.explanation) : p.explanation

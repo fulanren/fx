@@ -65,23 +65,47 @@ export function renderHome() {
   window.selectedIds = selectedIds;
   window.renderHomeGlobal = renderHome;
 
-  // 1. 今日待复习
+    // 1. 今日待复习
   const due = store.getDuePoints();
   if (!multiSelectMode && due.length > 0) {
     const isDueHidden = localStorage.getItem('kg_hide_due_banner') === 'true';
     if (!isDueHidden) {
-      view.appendChild(el('div', { class: 'banner banner-warn', style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' } }, [
-        el('span', { text: `📌 今日待复习 ${due.length} 个知识点`, style: { flex: '1', minWidth: '120px' } }),
-        el('button', { class: 'btn btn-sm btn-primary', text: '待复习管理', onClick: () => navigate('#/review') }),
-        el('button', { class: 'btn btn-sm btn-ghost', text: '快速设置', onClick: () => openDueManager(due) }),
-        el('button', {
-          class: 'btn btn-sm btn-ghost', text: '✕', title: '隐藏提示',
-          style: { padding: '2px 8px', color: 'var(--text-2)' },
-          onClick: () => {
-            localStorage.setItem('kg_hide_due_banner', 'true');
-            renderHome();
-          }
-        }),
+      view.appendChild(el('div', { 
+        class: 'banner banner-warn', 
+        style: { 
+          display: 'flex', 
+          alignItems: 'center', 
+          flexWrap: 'nowrap', // 不允许换行
+          gap: '6px',         // 间隙缩小
+          padding: '4px 10px', // 把原本的巨大内边距压到 4px
+          marginBottom: '8px', // 底部留白减小
+          borderRadius: '6px'  // 圆角稍微小一点更精致
+        } 
+      }, [
+        // 左侧文字，占据剩余空间
+        el('span', { text: `📌 今日待复习 ${due.length} 个知识点`, style: { flex: '1', fontSize: '12px', color: '#8A6D1B', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }),
+        
+        // 右侧按钮组（全部强制变矮变小）
+        el('div', { style: { display: 'flex', gap: '4px', flexShrink: 0 } }, [
+          el('button', { 
+            class: 'btn btn-sm btn-primary', text: '待复习管理', 
+            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, 
+            onClick: () => navigate('#/review') 
+          }),
+          el('button', { 
+            class: 'btn btn-sm btn-ghost', text: '快速设置', 
+            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, 
+            onClick: () => openDueManager(due) 
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '✕', title: '隐藏提示',
+            style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '12px', color: 'var(--text-2)' },
+            onClick: () => {
+              localStorage.setItem('kg_hide_due_banner', 'true');
+              renderHome();
+            }
+          }),
+        ])
       ]));
     }
   }

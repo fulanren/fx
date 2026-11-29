@@ -1,4 +1,5 @@
 
+
 import { el, clear, debounce } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
@@ -19,11 +20,57 @@ import { dbPut, dbAll, getImageCached } from '../db.js';
 // 作用域中的可变状态(getter/setter)与函数, 保证闭包不丢失。
 // ===================================================================
 
-export function buildTextToolbar(ctx) {
+export function buildTextToolbar(ctx, extraButtons = []) {
   const { explainInput, contentInput, docSignal, entityId, queueSave, saveExplainRange, syncActiveForm, showImageSourceSheet } = ctx;
-  // 可变状态 activeEditor/currentColor/savedRange/isPanelOpen/form 已在代码中以 ctx.xxx 读写
 
-  // ==================== 文字格式工具栏（重写精简版） ====================
+  // 统一图标库
+  const icons = {
+    fontSize: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path></svg>`,
+    lineHeight: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="12" x2="3" y2="12"></line><line x1="21" y1="18" x2="3" y2="18"></line><polyline points="7 10 3 14 7 18"></polyline><polyline points="17 10 21 14 17 18"></polyline></svg>`,
+    theme: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--primary-dark)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"></path></svg>`,
+    bold: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path></svg>`,
+    italic: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"></line><line x1="14" y1="20" x2="5" y2="20"></line><line x1="15" y1="4" x2="9" y2="20"></line></svg>`,
+    underline: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v7a6 6 0 0 0 6 6 6 6 0 0 0 6-6V3"></path><line x1="4" y1="21" x2="20" y2="21"></line></svg>`,
+    color: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--primary-dark)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10c1.1 0 2-.9 2-2 0-.33-.08-.66-.22-.97-.14-.3-.22-.62-.22-.97 0-.83.67-1.5 1.5-1.5h3.5c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8z"></path><circle cx="6.5" cy="11.5" r="1.5"></circle><circle cx="9.5" cy="7.5" r="1.5"></circle><circle cx="14.5" cy="7.5" r="1.5"></circle><circle cx="17.5" cy="11.5" r="1.5"></circle></svg>`,
+    highlight: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="#FFD166" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"></path></svg>`,
+    undo: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"></path><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path></svg>`,
+    redo: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"></path><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"></path></svg>`,
+    clear: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--danger)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`,
+    eraseAll: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--danger)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`
+  };
+
+  // ==================== 按钮生成器 ====================
+  const createToolBtn = (svg, title, onClick) => {
+    let pressTimer = null;
+    let tooltipEl = null;
+    let isLongPressed = false;
+    const showTooltip = () => {
+      if (tooltipEl) return;
+      const rect = b.getBoundingClientRect();
+      tooltipEl = document.createElement('div');
+      tooltipEl.style.cssText = `position: fixed; left: ${rect.left + rect.width / 2}px; top: ${rect.bottom + 8}px; transform: translateX(-50%); background: rgba(43,45,66,.95); color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 12px; white-space: nowrap; pointer-events: none; z-index: 999999; box-shadow: 0 4px 12px rgba(0,0,0,0.3);`;
+      tooltipEl.textContent = title;
+      document.body.appendChild(tooltipEl);
+      if (navigator.vibrate) navigator.vibrate(30);
+    };
+    const hideTooltip = () => { if (tooltipEl) { tooltipEl.remove(); tooltipEl = null; } };
+    const b = el('button', {
+      class: 'btn btn-sm btn-ghost',
+      style: { padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '32px', height: '32px', touchAction: 'manipulation' },
+      title: title,
+      onPointerdown: (e) => { e.preventDefault(); isLongPressed = false; pressTimer = setTimeout(() => { isLongPressed = true; showTooltip(); }, 400); },
+      onPointerup: (e) => { clearTimeout(pressTimer); if (navigator.vibrate) navigator.vibrate(0); setTimeout(hideTooltip, 1000); },
+      onPointerleave: () => { clearTimeout(pressTimer); hideTooltip(); },
+      onPointermove: (e) => { clearTimeout(pressTimer); hideTooltip(); },
+      onClick: (e) => { clearTimeout(pressTimer); hideTooltip(); if (isLongPressed) { isLongPressed = false; return; } onClick(); }
+    });
+    b.innerHTML = svg;
+    b.style.webkitTouchCallout = 'none';
+    b.style.userSelect = 'none';
+    return b;
+  };
+
+  // ==================== 文字格式工具栏 ====================
   const toolbarWrapper = el('div', {
     style: {
       display: 'flex', flexDirection: 'column', width: '100%',
@@ -37,33 +84,24 @@ export function buildTextToolbar(ctx) {
 
   let isToolbarExpanded = true;
 
-  // ================== 先创建排在最前面的 4 个新按钮 ==================
+  // ================== 1. 复制按钮 ==================
   const copyBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📋',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
     title: '复制',
     onMousedown: (e) => e.preventDefault(),
     onClick: () => {
-      // 1. 创建选择弹窗
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', width: '90%', padding: '20px', textAlign: 'center' } }, [
         el('h3', { text: '选择复制格式', style: { marginBottom: '16px', fontSize: '16px' } }),
         el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center' } }, [
-          //纯文本复制
-          //纯文本复制
           el('button', {
             class: 'btn btn-ghost', text: '纯文本',
             style: { flex: '1', padding: '12px' },
             onClick: () => {
-              // 在执行复制前，先恢复选区
               ctx.activeEditor.focus();
               const sel = window.getSelection();
-              if (ctx.savedRange) {
-                sel.removeAllRanges();
-                sel.addRange(ctx.savedRange);
-              }
-
-              // 判断有没有选中内容，有就只复制选中的，没有就全复制
+              if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
               let plainText = '';
               if (sel.rangeCount > 0 && !sel.isCollapsed) {
                 const tempDiv = document.createElement('div');
@@ -72,371 +110,206 @@ export function buildTextToolbar(ctx) {
               } else {
                 plainText = ctx.activeEditor.innerText || '';
               }
-
-              navigator.clipboard.writeText(plainText)
-                .then(() => {
-                  toastSuccess(sel.isCollapsed ? '全框已复制' : '选中文字已复制');
-                  localStorage.setItem('kg_clipboard_text', plainText);
-                  if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
-                })
-                .catch(() => toastError('复制失败'));
+              navigator.clipboard.writeText(plainText).then(() => {
+                toastSuccess(sel.isCollapsed ? '全框已复制' : '选中文字已复制');
+                localStorage.setItem('kg_clipboard_text', plainText);
+              }).catch(() => toastError('复制失败'));
               mask.remove();
             }
           }),
-
-          //带格式复制
           el('button', {
             class: 'btn btn-primary', text: '带格式文本',
             style: { flex: '1', padding: '12px' },
             onClick: () => {
-              // 先恢复选区
               ctx.activeEditor.focus();
               const sel = window.getSelection();
-              if (ctx.savedRange) {
-                sel.removeAllRanges();
-                sel.addRange(ctx.savedRange);
-              }
-
+              if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
               try {
                 if (sel.rangeCount > 0 && !sel.isCollapsed) {
-                  // 只复制选中的部分
-                  const range = sel.getRangeAt(0);
                   const tempDiv = document.createElement('div');
-                  tempDiv.appendChild(range.cloneContents());
-
+                  tempDiv.appendChild(sel.getRangeAt(0).cloneContents());
                   const tempWrapper = document.createElement('div');
                   tempWrapper.appendChild(tempDiv);
-                  tempWrapper.style.position = 'fixed';
-                  tempWrapper.style.left = '-9999px';
+                  tempWrapper.style.position = 'fixed'; tempWrapper.style.left = '-9999px';
                   document.body.appendChild(tempWrapper);
-
                   const rangeToCopy = document.createRange();
                   rangeToCopy.selectNodeContents(tempDiv);
-                  sel.removeAllRanges();
-                  sel.addRange(rangeToCopy);
-
+                  sel.removeAllRanges(); sel.addRange(rangeToCopy);
                   const success = document.execCommand('copy');
-
-                  sel.removeAllRanges();
-                  document.body.removeChild(tempWrapper);
-
-                  if (success) {
-                    toastSuccess('选中的带格式文本已复制');
-                    localStorage.setItem('kg_clipboard_text', tempDiv.innerText);
-                  } else {
-                    toastError('复制失败');
-                  }
+                  sel.removeAllRanges(); document.body.removeChild(tempWrapper);
+                  if (success) toastSuccess('选中的带格式文本已复制');
+                  else toastError('复制失败');
                 } else {
-                  // 没选中，走全框复制
                   const tempDiv = document.createElement('div');
                   tempDiv.innerHTML = ctx.activeEditor.innerHTML;
-                  tempDiv.style.position = 'fixed';
-                  tempDiv.style.left = '-9999px';
+                  tempDiv.style.position = 'fixed'; tempDiv.style.left = '-9999px';
                   document.body.appendChild(tempDiv);
-
                   const range = document.createRange();
                   range.selectNodeContents(tempDiv);
-                  sel.removeAllRanges();
-                  sel.addRange(range);
-
+                  sel.removeAllRanges(); sel.addRange(range);
                   const success = document.execCommand('copy');
-
-                  sel.removeAllRanges();
-                  document.body.removeChild(tempDiv);
-
-                  if (success) {
-                    toastSuccess('全框带格式文本已复制');
-                    localStorage.setItem('kg_clipboard_text', tempDiv.innerText);
-                  } else {
-                    toastError('复制失败');
-                  }
+                  sel.removeAllRanges(); document.body.removeChild(tempDiv);
+                  if (success) toastSuccess('全框带格式文本已复制');
+                  else toastError('复制失败');
                 }
-                if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
-              } catch (err) {
-                toastError('复制失败');
-                console.error(err);
-              }
+              } catch (err) { toastError('复制失败'); }
               mask.remove();
             }
           })
         ]),
         el('button', {
-          class: 'btn btn-sm btn-ghost', text: '取消',
-          style: { marginTop: '16px', width: '100%' },
-          onClick: () => mask.remove()
+          class: 'btn btn-sm btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%' }, onClick: () => mask.remove()
         })
       ]);
-      mask.appendChild(box);
-      document.body.appendChild(mask);
+      mask.appendChild(box); document.body.appendChild(mask);
     }
   });
 
-  // ================== 粘贴按钮 ==================
+  // ================== 2. 粘贴按钮 ==================
   const pasteBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📥',
-    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
-    title: '粘贴',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '粘贴',
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
-      // 弹出格式选择面板
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '20px', textAlign: 'center' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
-
-        // 上方：两个大按钮（粘贴选项）
         el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center' } }, [
           el('button', {
-            class: 'btn btn-primary', text: '带格式粘贴',
-            style: { flex: '1', padding: '12px 0', fontSize: '14px' },
+            class: 'btn btn-primary', text: '带格式粘贴', style: { flex: '1', padding: '12px 0', fontSize: '14px' },
             onClick: async () => {
               mask.remove();
               try {
                 const items = await navigator.clipboard.read();
-                let hasHtml = false;
                 for (const item of items) {
                   if (item.types.includes('text/html')) {
                     const blob = await item.getType('text/html');
                     const html = await blob.text();
-
-                    // 使用 activeEditor
                     ctx.activeEditor.focus();
                     const sel = window.getSelection();
                     if (!sel.rangeCount || !ctx.activeEditor.contains(sel.anchorNode)) {
                       if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
-                      else {
-                        const range = document.createRange(); range.selectNodeContents(ctx.activeEditor); range.collapse(false);
-                        sel.removeAllRanges(); sel.addRange(range);
-                      }
                     }
                     document.execCommand('insertHTML', false, html);
-                    syncActiveForm();
-                    saveExplainRange();
-                    queueSave();
-                    toastSuccess('已带格式粘贴');
-                    hasHtml = true;
-                    break;
+                    syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已带格式粘贴');
+                    return;
                   }
                 }
-                if (!hasHtml) toastError('剪贴板中没有带格式的内容');
-              } catch (err) {
-                toastError('当前浏览器不支持读取剪贴板，请按 Ctrl+V 粘贴');
-              }
+                toastError('剪贴板中没有带格式的内容');
+              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
             }
           }),
           el('button', {
-            class: 'btn btn-ghost', text: '纯文本粘贴',
-            style: { flex: '1', padding: '12px 0', fontSize: '14px' },
+            class: 'btn btn-ghost', text: '纯文本粘贴', style: { flex: '1', padding: '12px 0', fontSize: '14px' },
             onClick: async () => {
               mask.remove();
               try {
                 const text = await navigator.clipboard.readText();
                 if (!text) return toastError('剪贴板为空');
-
-                // 使用 activeEditor
                 ctx.activeEditor.focus();
-                const sel = window.getSelection();
-                if (!sel.rangeCount || !ctx.activeEditor.contains(sel.anchorNode)) {
-                  if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
-                }
                 document.execCommand('insertText', false, text);
-                syncActiveForm();
-                saveExplainRange();
-                queueSave();
-                toastSuccess('已粘贴纯文本');
-              } catch (err) {
-                toastError('当前浏览器不支持读取剪贴板，请按 Ctrl+V 粘贴');
-              }
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本');
+              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
             }
           })
         ]),
-
-        // 全选 和 取消 并排
         el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '16px' } }, [
           el('button', {
-            class: 'btn btn-ghost',
-            text: '全选',
-            style: { flex: '1', padding: '10px', fontSize: '14px', color: 'var(--primary-dark)' },
+            class: 'btn btn-ghost', text: '全选', style: { flex: '1', padding: '10px', fontSize: '14px' },
             onClick: () => {
-              mask.remove();
-              // 全选 activeEditor
-              ctx.activeEditor.focus();
-              const range = document.createRange();
-              range.selectNodeContents(ctx.activeEditor);
-              const sel = window.getSelection();
-              sel.removeAllRanges();
-              sel.addRange(range);
-              saveExplainRange();
-              toastSuccess('已全选内容');
+              mask.remove(); ctx.activeEditor.focus();
+              const range = document.createRange(); range.selectNodeContents(ctx.activeEditor);
+              const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+              saveExplainRange(); toastSuccess('已全选内容');
             }
           }),
-          el('button', {
-            class: 'btn btn-ghost',
-            text: '取消',
-            style: { flex: '1', padding: '10px', fontSize: '14px', color: 'var(--text-2)' },
-            onClick: () => mask.remove()
-          })
+          el('button', { class: 'btn btn-ghost', text: '取消', style: { flex: '1', padding: '10px', fontSize: '14px' }, onClick: () => mask.remove() })
         ])
       ]);
-      mask.appendChild(box);
-      document.body.appendChild(mask);
+      mask.appendChild(box); document.body.appendChild(mask);
     }
   });
 
-  // ================== 剪切按钮 ==================
+  // ================== 3. 剪切按钮 ==================
   const cutBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '✂️',
-    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
-    title: '剪切',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '剪切',
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
-      // 获取当前激活编辑器的选区
       const sel = window.getSelection();
-      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) {
-        return toastError('请先选中要剪切的内容');
-      }
-
+      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) return toastError('请先选中要剪切的内容');
       try {
-        // 1. 复制到剪贴板
         const range = sel.getRangeAt(0);
-        const div = document.createElement('div');
-        div.appendChild(range.cloneContents());
-
+        const div = document.createElement('div'); div.appendChild(range.cloneContents());
         await navigator.clipboard.writeText(div.innerText);
-
         if (navigator.clipboard.write) {
           const blob = new Blob([div.innerHTML], { type: 'text/html' });
-          await navigator.clipboard.write([
-            new ClipboardItem({
-              'text/html': blob,
-              'text/plain': new Blob([div.innerText], { type: 'text/plain' })
-            })
-          ]);
+          await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob, 'text/plain': new Blob([div.innerText], { type: 'text/plain' }) })]);
         }
-
-        // 2. 从编辑器中删除选区
         range.deleteContents();
-
-        // 3. 同步保存
-        syncActiveForm();
-        queueSave();
-        toastSuccess('已剪切到剪贴板');
-
-        localStorage.setItem('kg_clipboard_text', div.innerText);
-        if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
-      } catch (err) {
-        console.error(err);
-        toastError('剪切失败：' + err.message);
-      }
+        syncActiveForm(); queueSave(); toastSuccess('已剪切到剪贴板');
+      } catch (err) { toastError('剪切失败：' + err.message); }
     }
   });
 
-  // ================== 格式刷按钮 ==================
+  // ================== 4. 格式刷 ==================
   const formatPainterBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '🖌️',
-    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
-    title: '格式刷',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '格式刷',
     onMousedown: (e) => e.preventDefault(),
     onClick: () => {
       const sel = window.getSelection();
-      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) {
-        return toastError('请先选中带有格式的文字，再点击格式刷');
-      }
-
-      // 1. 精准提取样式
+      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) return toastError('请先选中带有格式的文字');
       const sourceRange = sel.getRangeAt(0);
       let sourceEl = sourceRange.startContainer;
-      // 如果选中的只是文本节点，向上找它的父元素（比如 span）
-      if (sourceEl.nodeType === 3) {
-        sourceEl = sourceEl.parentNode;
-      }
-
-      // 直接获取真实被选中元素的样式，而不是克隆出来的假元素
+      if (sourceEl.nodeType === 3) sourceEl = sourceEl.parentNode;
       const computed = window.getComputedStyle(sourceEl);
       const clonedStyles = {
-        color: computed.color,
-        backgroundColor: computed.backgroundColor,
-        fontSize: computed.fontSize,
-        fontWeight: computed.fontWeight,
-        fontStyle: computed.fontStyle,
-        textDecoration: computed.textDecoration,
-        fontFamily: computed.fontFamily,
+        color: computed.color, backgroundColor: computed.backgroundColor, fontSize: computed.fontSize,
+        fontWeight: computed.fontWeight, fontStyle: computed.fontStyle, textDecoration: computed.textDecoration,
       };
-
       toastSuccess('格式已复制，请划选要应用格式的文字');
-
-      // 按钮高亮，提示用户处于“格式刷模式”
-      formatPainterBtn.style.background = 'rgba(142, 202, 230, 0.4)';
-      formatPainterBtn.style.border = '1px solid var(--primary)';
-
-      // 2. 监听应用事件
+      formatPainterBtn.style.background = 'rgba(142, 202, 230, 0.4)'; formatPainterBtn.style.border = '1px solid var(--primary)';
       const applyHandler = (e) => {
         if (formatPainterBtn.contains(e.target)) return;
-
         setTimeout(() => {
           const currentSel = window.getSelection();
-
           if (currentSel.rangeCount && !currentSel.isCollapsed && ctx.activeEditor.contains(currentSel.anchorNode)) {
             const targetRange = currentSel.getRangeAt(0);
-
-            // 提取目标文本，保留里面的文字和图片，但把乱七八糟的 span 全部转换掉
             let extractedNodes = targetRange.extractContents();
-
-            // 剥离原有的样式标签（把 span、font 等内联标签变成纯文本，防止颜色套娃）
             const walker = document.createTreeWalker(extractedNodes, NodeFilter.SHOW_ELEMENT);
             const elementsToUnwrap = [];
             let node;
             while (node = walker.nextNode()) {
-              if (['SPAN', 'FONT', 'B', 'I', 'U', 'STRIKE'].includes(node.tagName)) {
-                elementsToUnwrap.push(node);
-              }
+              if (['SPAN', 'FONT', 'B', 'I', 'U', 'STRIKE'].includes(node.tagName)) elementsToUnwrap.push(node);
             }
             elementsToUnwrap.forEach(el => {
-              // 把有样式标签剥皮，只留里面的文本
               if (el.parentNode) {
-                while (el.firstChild) {
-                  el.parentNode.insertBefore(el.firstChild, el);
-                }
+                while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
                 el.parentNode.removeChild(el);
               }
             });
-
-            // 创建干净的外壳
             const newSpan = document.createElement('span');
             newSpan.style.setProperty('color', clonedStyles.color, 'important');
-            if (clonedStyles.backgroundColor !== 'rgba(0, 0, 0, 0)' && clonedStyles.backgroundColor !== 'transparent') {
-              newSpan.style.setProperty('background-color', clonedStyles.backgroundColor, 'important');
-            }
+            if (clonedStyles.backgroundColor !== 'rgba(0, 0, 0, 0)') newSpan.style.setProperty('background-color', clonedStyles.backgroundColor, 'important');
             newSpan.style.setProperty('font-size', clonedStyles.fontSize, 'important');
             newSpan.style.setProperty('font-weight', clonedStyles.fontWeight, 'important');
             newSpan.style.setProperty('font-style', clonedStyles.fontStyle, 'important');
             newSpan.style.setProperty('text-decoration', clonedStyles.textDecoration, 'important');
-            newSpan.style.setProperty('font-family', clonedStyles.fontFamily, 'important');
-
-            // 把清理好的内容放进去，插入文档
             newSpan.appendChild(extractedNodes);
             targetRange.insertNode(newSpan);
-
             currentSel.removeAllRanges();
-
-            // 触发保存
             ctx.activeEditor.dispatchEvent(new Event('input', { bubbles: true }));
             if (typeof syncActiveForm === 'function') syncActiveForm();
             if (typeof queueSave === 'function') queueSave();
-
             toastSuccess('格式已应用');
           }
-
-          formatPainterBtn.style.background = '';
-          formatPainterBtn.style.border = '';
+          formatPainterBtn.style.background = ''; formatPainterBtn.style.border = '';
           document.removeEventListener('mouseup', applyHandler);
           document.removeEventListener('touchend', applyHandler);
         }, 50);
       };
-
-      setTimeout(() => {
-        document.addEventListener('mouseup', applyHandler);
-        document.addEventListener('touchend', applyHandler);
-      }, 200);
+      setTimeout(() => { document.addEventListener('mouseup', applyHandler); document.addEventListener('touchend', applyHandler); }, 200);
     }
   });
 
@@ -1194,13 +1067,10 @@ export function buildTextToolbar(ctx) {
   // 把复制按钮放在最前面
   toolbarInner.insertBefore(copyBtn, toolbarInner.firstChild);
 
-  // 分隔线
-  toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
-
   // 收起按钮
   const toggleToolbarBtn = el('button', {
     class: 'btn btn-sm btn-ghost',
-    style: { padding: '0 8px', fontSize: '12px', color: 'var(--text-2)', flexShrink: '0', marginLeft: '4px', whiteSpace: 'nowrap' },
+    style: { padding: '0 8px', fontSize: '12px', color: 'var(--text-2)', flexShrink: '0', marginLeft: 'auto', whiteSpace: 'nowrap' }, // 👈 改成 marginLeft: 'auto' 强制推到最右侧
     text: '收起',
     onClick: (e) => {
       isToolbarExpanded = !isToolbarExpanded;
@@ -1212,157 +1082,43 @@ export function buildTextToolbar(ctx) {
   // ================== 组装 Header ==================
   // 1. 把包含（复制、引用、挖空、公式、加粗...等）的 toolbarInner 塞进去
   toolbarHeader.appendChild(toolbarInner);
-
   // 3. 把收起按钮固定在最右侧
   toolbarHeader.appendChild(toggleToolbarBtn);
-
   toolbarWrapper.appendChild(toolbarHeader);
 
-  // 统一图标库
-  const icons = {
-    fontSize: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path></svg>`,
-    lineHeight: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="12" x2="3" y2="12"></line><line x1="21" y1="18" x2="3" y2="18"></line><polyline points="7 10 3 14 7 18"></polyline><polyline points="17 10 21 14 17 18"></polyline></svg>`,
-    theme: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--primary-dark)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"></path></svg>`,
-    bold: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path></svg>`,
-    italic: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"></line><line x1="14" y1="20" x2="5" y2="20"></line><line x1="15" y1="4" x2="9" y2="20"></line></svg>`,
-    underline: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v7a6 6 0 0 0 6 6 6 6 0 0 0 6-6V3"></path><line x1="4" y1="21" x2="20" y2="21"></line></svg>`,
-    color: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--primary-dark)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10c1.1 0 2-.9 2-2 0-.33-.08-.66-.22-.97-.14-.3-.22-.62-.22-.97 0-.83.67-1.5 1.5-1.5h3.5c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8z"></path><circle cx="6.5" cy="11.5" r="1.5"></circle><circle cx="9.5" cy="7.5" r="1.5"></circle><circle cx="14.5" cy="7.5" r="1.5"></circle><circle cx="17.5" cy="11.5" r="1.5"></circle></svg>`,
-    highlight: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="#FFD166" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"></path></svg>`,
-    undo: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"></path><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path></svg>`,
-    redo: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"></path><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"></path></svg>`,
-    clear: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--danger)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`,
-    eraseAll: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="var(--danger)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`
-  };
 
-  // ==================== 按钮生成器（带平板防误触长按提示） ====================
-  const createToolBtn = (svg, title, onClick) => {
-    let pressTimer = null;
-    let tooltipEl = null;
-    let isLongPressed = false; // 用来区分是“长按”还是“点击”
-
-    // 显示提示气泡
-    const showTooltip = () => {
-      if (tooltipEl) return;
-      const rect = b.getBoundingClientRect();
-      tooltipEl = document.createElement('div');
-      tooltipEl.style.cssText = `
-        position: fixed; left: ${rect.left + rect.width / 2}px; top: ${rect.bottom + 8}px; 
-        transform: translateX(-50%); background: rgba(43,45,66,.95); color: #fff; 
-        padding: 6px 12px; border-radius: 6px; font-size: 12px; white-space: nowrap; 
-        pointer-events: none; z-index: 999999; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      `;
-      tooltipEl.textContent = title;
-      document.body.appendChild(tooltipEl);
-      if (navigator.vibrate) navigator.vibrate(30); // 平板震动反馈
-    };
-
-    // 隐藏提示气泡
-    const hideTooltip = () => {
-      if (tooltipEl) {
-        tooltipEl.remove();
-        tooltipEl = null;
-      }
-    };
-
-    const b = el('button', {
-      class: 'btn btn-sm btn-ghost',
-      style: { padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '32px', height: '32px', touchAction: 'manipulation' },
-      title: title, // 电脑端悬停原生提示
-
-      onPointerdown: (e) => {
-        // 阻止焦点丢失
-        e.preventDefault();
-        isLongPressed = false; // 重置状态
-
-        // 400ms 后触发长按气泡
-        pressTimer = setTimeout(() => {
-          isLongPressed = true;
-          showTooltip();
-        }, 400);
-      },
-
-      onPointerup: (e) => {
-        clearTimeout(pressTimer);
-        if (navigator.vibrate) navigator.vibrate(0);
-        setTimeout(hideTooltip, 1000); // 抬起后延迟 1 秒消失
-      },
-
-      onPointerleave: () => {
-        clearTimeout(pressTimer);
-        hideTooltip();
-      },
-
-      onPointermove: (e) => {
-        // 如果滑动超过一定距离，取消长按
-        clearTimeout(pressTimer);
-        hideTooltip();
-      },
-
-      onClick: (e) => {
-        clearTimeout(pressTimer);
-        hideTooltip();
-
-        // 如果是长按触发的，就不要执行功能了
-        if (isLongPressed) {
-          isLongPressed = false;
-          return;
-        }
-
-        onClick(); // 执行真正的点击逻辑
-      }
-    });
-
-    b.innerHTML = svg;
-
-    // CSS 强杀系统菜单
-    b.style.webkitTouchCallout = 'none';
-    b.style.userSelect = 'none';
-
-    return b;
-  };
-
-  // ==================== 3.1 历史占位守卫(放模块顶层, 只跑一次的注册)====================
-  let _panelPushed = false;     // 当前是否已压入占位层
-  let _skipNextPop = false;     // 主动 close 退占位产生的那次 popstate, 跳过处理
-
+  // ==================== 历史占位守卫 ====================
+  let _panelPushed = false;
+  let _skipNextPop = false;
   function pushPanelGuard() {
-    if (_panelPushed) return;          // 连续开多个面板只压一层
+    if (_panelPushed) return;
     _panelPushed = true;
     try { history.pushState({ __panelGuard: true }, ''); } catch (e) { }
   }
   function releasePanelGuard() {
     if (!_panelPushed) return;
     _panelPushed = false;
-    _skipNextPop = true;               // 这次 back 产生的 popstate 自己吃掉
+    _skipNextPop = true;
     try { history.back(); } catch (e) { }
   }
   window.addEventListener('popstate', function () {
-    if (_skipNextPop) { _skipNextPop = false; return; }   // 主动关面板的回退, 忽略
-    if (ctx.isPanelOpen) {
-      closePanels();                   // 关浮层(内部会 releasePanelGuard 退占位)
-    }
+    if (_skipNextPop) { _skipNextPop = false; return; }
+    if (ctx.isPanelOpen) { closePanels(); }
   });
-  // ==================== 3.2 closePanels 覆盖版(末尾加一行 releasePanelGuard)====================
-  const closePanels = () => {
+
+  function closePanels() {
     if (fontSizePanel) fontSizePanel.style.display = 'none';
     if (lineHeightPanel) lineHeightPanel.style.display = 'none';
     if (themePanel) themePanel.style.display = 'none';
     if (typeof alignmentPanel !== 'undefined' && alignmentPanel) alignmentPanel.style.display = 'none';
     if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
     ctx.isPanelOpen = false;
-
-    releasePanelGuard();               // 退掉占位层, 保持历史栈对称
-
+    releasePanelGuard();
     requestAnimationFrame(() => {
-      try {
-        if (typeof updateFormatStatus === 'function' && formatStatus && formatStatus.isConnected) {
-          updateFormatStatus();
-        }
-      } catch (e) { }
+      try { if (typeof updateFormatStatus === 'function' && formatStatus && formatStatus.isConnected) updateFormatStatus(); } catch (e) { }
     });
   };
 
-  // 面板挂载到 body，绝对不受父级干扰
   const fontSizePanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '200px', gap: '8px', border: '1px solid rgba(0,0,0,.1)' } });
   document.body.appendChild(fontSizePanel);
   const lineHeightPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '200px', gap: '8px', border: '1px solid rgba(0,0,0,.1)' } });
@@ -1370,53 +1126,28 @@ export function buildTextToolbar(ctx) {
   const themePanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '12px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '220px', gap: '10px', border: '1px solid rgba(0,0,0,.1)' } });
   document.body.appendChild(themePanel);
 
-
-  // ==================== 3.3 showPanelAtBtn 覆盖版(两处显示分支各加一行 pushPanelGuard)====================
   const showPanelAtBtn = (panel, btn, htmlBuilder) => {
     const isHidden = panel.style.display === 'none';
-
     if (isHidden && panel.dataset.lastTop && panel.dataset.lastLeft) {
-      panel.style.display = 'flex';
-      panel.style.top = panel.dataset.lastTop;
-      panel.style.left = panel.dataset.lastLeft;
-      panel.innerHTML = '';
-      htmlBuilder(panel);
-      ctx.isPanelOpen = true;
-      pushPanelGuard();                // 压一层占位, 侧滑先关浮层
-      return;
+      panel.style.display = 'flex'; panel.style.top = panel.dataset.lastTop; panel.style.left = panel.dataset.lastLeft;
+      panel.innerHTML = ''; htmlBuilder(panel); ctx.isPanelOpen = true; pushPanelGuard(); return;
     }
-
     closePanels();
     if (!isHidden) return;
-
     saveExplainRange();
     ctx.isPanelOpen = true;
-
     const rect = btn.getBoundingClientRect();
-    panel.style.display = 'flex';
-    panel.style.visibility = 'hidden';
-    panel.innerHTML = '';
-    htmlBuilder(panel);
-
+    panel.style.display = 'flex'; panel.style.visibility = 'hidden'; panel.innerHTML = ''; htmlBuilder(panel);
     const panelRect = panel.getBoundingClientRect();
     const panelHeight = panelRect.height || 200;
     const spaceBelow = window.innerHeight - rect.bottom;
-
     let top = rect.bottom + 8;
-    if (spaceBelow < panelHeight && rect.top > panelHeight) {
-      top = rect.top - panelHeight - 8;
-    }
+    if (spaceBelow < panelHeight && rect.top > panelHeight) top = rect.top - panelHeight - 8;
     let left = rect.left;
-    if (left + 200 > window.innerWidth) {
-      left = window.innerWidth - 210;
-    }
-    panel.dataset.lastTop = Math.max(10, top) + 'px';
-    panel.dataset.lastLeft = Math.max(10, left) + 'px';
-    panel.style.top = panel.dataset.lastTop;
-    panel.style.left = panel.dataset.lastLeft;
-    panel.style.visibility = 'visible';
-
-    pushPanelGuard();                  // 压一层占位, 侧滑先关浮层
+    if (left + 200 > window.innerWidth) left = window.innerWidth - 210;
+    panel.dataset.lastTop = Math.max(10, top) + 'px'; panel.dataset.lastLeft = Math.max(10, left) + 'px';
+    panel.style.top = panel.dataset.lastTop; panel.style.left = panel.dataset.lastLeft; panel.style.visibility = 'visible';
+    pushPanelGuard();
   };
 
   // ==================== 1. 字号 ====================
@@ -1688,11 +1419,7 @@ export function buildTextToolbar(ctx) {
   // ==================== 2.5 对齐 ====================
   const alignmentPanel = el('div', {
     class: 'edit-point-panel',
-    style: {
-      display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)',
-      padding: '8px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-      border: '1px solid rgba(0,0,0,.1)', gap: '4px'
-    }
+    style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '8px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,.1)', gap: '4px' }
   });
   document.body.appendChild(alignmentPanel);
 
@@ -2115,7 +1842,7 @@ export function buildTextToolbar(ctx) {
   const colorPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)' } });
   document.body.appendChild(colorPanel);
 
-  const execFormat = (command, value = null) => {
+  function execFormat(command, value = null) {
     const tgt = ctx.activeEditor;
     tgt.focus();
     const sel = window.getSelection();
@@ -2151,8 +1878,8 @@ export function buildTextToolbar(ctx) {
     requestAnimationFrame(() => updateFormatStatus());
   };
 
-  
-// --- 颜色选择面板（精简版 + 收藏后置） ---
+
+  // --- 颜色选择面板（精简版 + 收藏后置） ---
   const buildColorPanel = (cmd) => (panel) => {
     panel.innerHTML = '';
     panel.style.width = '210px';
@@ -2577,7 +2304,7 @@ export function buildTextToolbar(ctx) {
     else historyIndex++;
   }
 
-  const doUndo = () => {
+  function doUndo() {
     if (historyIndex > 0) {
       isUndoRedoAction = true;
       historyIndex--;
@@ -2608,7 +2335,7 @@ export function buildTextToolbar(ctx) {
     }
   };
 
-  const doRedo = () => {
+  function doRedo() {
     if (historyIndex < historyStack.length - 1) {
       isUndoRedoAction = true;
       historyIndex++;
@@ -2647,6 +2374,17 @@ export function buildTextToolbar(ctx) {
   toolbarInner.appendChild(btnColor);
   toolbarInner.appendChild(btnHighLight);
 
+  // ================== 【本轮新增】搜索/替换 … 清空全部 这 7 个按钮，整体挪到「背景高亮」后面 ==================
+  // ================== 把外部传进来的 3 个按钮加进来 ==================
+  if (extraButtons && extraButtons.length > 0) {
+    // 1. 先加一条细分割线，与前面的排版按钮隔开
+    toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
+
+    // 2. 把 搜索/替换、插入双向链接、连接管理 依次加进去
+    extraButtons.forEach(btn => toolbarInner.appendChild(btn));
+  }
+
+  // 分隔线
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
   toolbarInner.appendChild(createToolBtn(icons.undo, '撤销', doUndo));
@@ -2782,7 +2520,7 @@ export function buildTextToolbar(ctx) {
   document.addEventListener('selectionchange', updateFormatStatus, { signal: docSignal });
 
   explainInput.addEventListener('input', () => {
-    //在此处统一清理空壳，保证每次打字/删除都能生效
+    // 在此处统一清理空壳，保证每次打字/删除都能生效
     let hasEmptyLink = false;
     ctx.activeEditor.querySelectorAll('.editor-link').forEach(linkEl => {
       if (!linkEl.textContent.trim()) {
@@ -2809,10 +2547,9 @@ export function buildTextToolbar(ctx) {
           range.setStart(textNode, range.startOffset - 2);
           range.deleteContents();
 
-          // 触发你的弹窗（调用你工具栏绑定的那个链接弹窗函数）
-          // 假设你的按钮变量叫 linkBtn
-          if (typeof linkBtn !== 'undefined') {
-            linkBtn.click();
+          // 通过 ctx 去调用外部传进来的按钮
+          if (ctx.linkBtn) {
+            ctx.linkBtn.click();
           }
         }
       }

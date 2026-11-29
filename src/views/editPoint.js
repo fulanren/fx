@@ -1,3 +1,4 @@
+
 import { el, clear, debounce } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
@@ -1266,15 +1267,172 @@ export function renderEditPoint({ params, query }) {
     get openFavoriteManager() { return openFavoriteManager; },
     get execFormat() { return execFormat; },
   };
-  const tb = buildTextToolbar(ctx);
+
+  // =================生成我们要移入工具栏的按钮 =================
+  // 1. 搜索/替换按钮
+  const searchReplaceBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '🔍 搜索/替换',
+    style: { padding: '2px 8px', fontSize: '12px' },
+    onClick: (e) => { e.stopPropagation(); openSearchReplaceModal(); }
+  });
+
+  // 2. 插入双向链接按钮（完整的弹窗逻辑）
+  const insertLinkBtn = el('button', {
+    class: 'btn btn-sm btn-ghost',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--primary)', flexShrink: '0' },
+    text: '🔗', title: '插入双向链接',
+    onMousedown: (e) => e.preventDefault(),
+    onClick: (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      saveExplainRange();
+
+      const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+      const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
+      const searchInput = el('input', { placeholder: '搜索要链接的知识点或文件夹...', style: { width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ccc', marginBottom: '12px', boxSizing: 'border-box', outline: 'none' } });
+      const listWrap = el('div', { style: { maxHeight: '350px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' } });
+      const allPoints = store.getPoints();
+      const allTasks = store.getTasks();
+      let searchKeyword = '';
+
+      const renderTree = () => {
+        listWrap.innerHTML = '';
+        const renderNode = (node, level = 0, isPoint = false) => {
+          const elDiv = document.createElement('div');
+          elDiv.style.cssText = `margin-left: ${level > 0 ? 12 : 0}px; ${level > 0 ? 'border-left: 1px dashed #ccc; padding-left: 6px;' : ''}`;
+          if (!isPoint) {
+            const head = document.createElement('div');
+            head.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--text-1); transition: background 0.2s;';
+            head.onmouseenter = () => head.style.background = 'rgba(0,0,0,0.05)';
+            head.onmouseleave = () => head.style.background = 'transparent';
+            const subFolders = allTasks.filter(t => t.parentId === node.id || (t.taskId === node.id && t.id !== node.id));
+            const childPoints = allPoints.filter(p => (p.taskId === node.id || p.chapterId === node.id));
+            const hasChildren = subFolders.length > 0 || childPoints.length > 0;
+            const arrow = document.createElement('span');
+            arrow.style.cssText = 'width: 14px; font-size: 10px; color: #666; display: flex; justify-content: center;';
+            arrow.textContent = hasChildren ? '▾' : '·';
+            const title = document.createElement('span');
+            title.innerHTML = `📁 ${node.name || '未命名'}`;
+            title.style.cssText = 'flex: 1; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+            head.appendChild(arrow); head.appendChild(title);
+            head.onclick = (e) => { e.stopPropagation(); insertLink({ id: node.id, name: node.name || '未命名文件夹', type: 'folder' }); };
+            const childrenBox = document.createElement('div');
+            childrenBox.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
+            if (searchKeyword) { childrenBox.style.display = 'flex'; }
+            else { childrenBox.style.display = 'none'; if (hasChildren) arrow.textContent = '▸'; }
+            subFolders.forEach(sf => childrenBox.appendChild(renderNode(sf, level + 1, false)));
+            childPoints.forEach(cp => childrenBox.appendChild(renderNode(cp, level + 1, true)));
+            arrow.onclick = (e) => { e.stopPropagation(); if (!hasChildren) return; const isHidden = childrenBox.style.display === 'none'; childrenBox.style.display = isHidden ? 'flex' : 'none'; arrow.textContent = isHidden ? '▾' : '▸'; };
+            elDiv.appendChild(head); elDiv.appendChild(childrenBox);
+          } else {
+            const cardWrap = document.createElement('div');
+            cardWrap.style.cssText = 'display: flex; align-items: center; padding: 6px 8px; cursor: pointer; border-radius: 6px; font-size: 13px; transition: background 0.2s;';
+            cardWrap.onmouseenter = () => cardWrap.style.background = 'rgba(142,202,230,0.15)';
+            cardWrap.onmouseleave = () => cardWrap.style.background = 'transparent';
+            const plainText = node.content ? node.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
+            cardWrap.innerHTML = `<span style="color:var(--primary);margin-right:6px;font-size:14px;">📄</span><span style="word-break:break-all; flex:1;">${plainText || '无内容'}</span>`;
+            cardWrap.onclick = (e) => { e.stopPropagation(); insertLink({ id: node.id, name: plainText || '卡片', type: 'point' }); };
+            elDiv.appendChild(cardWrap);
+          }
+          return elDiv;
+        };
+        const roots = allTasks.filter(t => !t.parentId || !allTasks.some(parent => parent.id === t.parentId));
+        let rootNodes = roots.length > 0 ? roots : allTasks;
+        const renderedIds = new Set();
+        rootNodes.forEach(t => { if (!renderedIds.has(t.id)) { renderedIds.add(t.id); listWrap.appendChild(renderNode(t, 0, false)); } });
+        const loosePoints = allPoints.filter(p => !p.taskId && !p.chapterId);
+        if (loosePoints.length > 0) {
+          const looseWrap = document.createElement('div');
+          looseWrap.innerHTML = `<div style="font-size: 12px; font-weight:bold; color: #888; padding: 12px 8px 4px; border-top: 1px dashed #ddd; margin-top: 8px;">📌 无归属卡片</div>`;
+          loosePoints.forEach(p => looseWrap.appendChild(renderNode(p, 0, true)));
+          listWrap.appendChild(looseWrap);
+        }
+        if (listWrap.children.length === 0) listWrap.appendChild(el('div', { text: '暂无数据', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
+      };
+
+      const insertLink = (item) => {
+        const placeholder = `[[${item.type === 'folder' ? 'folder' : 'point'}:${item.id}:${item.name}]]`;
+        const targetEditor = (activeEditor === contentInput) ? contentInput : explainInput;
+        targetEditor.focus();
+        const sel = window.getSelection();
+        let textToInsert = ""; let isTextSelected = false;
+        const currentSelection = sel.toString().trim();
+        if (currentSelection && sel.rangeCount > 0 && targetEditor.contains(sel.anchorNode)) { textToInsert = currentSelection; isTextSelected = true; }
+        else if (savedRange && !savedRange.collapsed && targetEditor.contains(savedRange.startContainer)) {
+          textToInsert = savedRange.toString().trim(); isTextSelected = true; sel.removeAllRanges(); sel.addRange(savedRange);
+        } else {
+          textToInsert = item.name; const range = document.createRange(); range.selectNodeContents(targetEditor); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);
+        }
+        const linkSpan = document.createElement('span');
+        linkSpan.className = 'editor-link'; linkSpan.setAttribute('data-link', placeholder); linkSpan.textContent = textToInsert;
+        linkSpan.style.cssText = 'color: #5C6BC0; font-size: inherit; line-height: inherit; font-weight: inherit; cursor: pointer;';
+        const range = sel.getRangeAt(0); range.deleteContents(); range.insertNode(linkSpan);
+        range.setStartAfter(linkSpan); range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
+        if (targetEditor === contentInput) form.content = contentInput.innerHTML; else form.explanation = explainInput.innerHTML;
+        if (typeof store !== 'undefined' && store.updatePoint) store.updatePoint(entityId, { content: form.content, explanation: form.explanation });
+        targetEditor.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof syncActiveForm === 'function') syncActiveForm();
+        if (targetEditor === explainInput) saveExplainRange();
+        if (typeof queueSave === 'function') queueSave();
+        mask.remove();
+        toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
+      };
+
+      searchInput.oninput = (e) => {
+        searchKeyword = e.target.value.trim().toLowerCase();
+        if (searchKeyword) {
+          listWrap.innerHTML = '';
+          const matchedTasks = allTasks.filter(t => (t.name || '').toLowerCase().includes(searchKeyword));
+          const matchedPoints = allPoints.filter(p => (p.content || '').toLowerCase().includes(searchKeyword));
+          matchedTasks.forEach(t => { const d = document.createElement('div'); d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px; font-weight: 600;'; d.innerHTML = `📁 ${t.name}`; d.onclick = () => insertLink({ id: t.id, name: t.name, type: 'folder' }); listWrap.appendChild(d); });
+          matchedPoints.forEach(p => { const plainText = p.content.replace(/<[^>]+>/g, '').trim().substring(0, 30); const d = document.createElement('div'); d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px;'; d.innerHTML = `📄 ${plainText}`; d.onclick = () => insertLink({ id: p.id, name: plainText, type: 'point' }); listWrap.appendChild(d); });
+          if (listWrap.children.length === 0) listWrap.appendChild(el('div', { text: '没有找到匹配项', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
+        } else { renderTree(); }
+      };
+
+      renderTree();
+      box.appendChild(el('h3', { text: '插入双向链接', style: { marginBottom: '12px', fontSize: '16px' } }));
+      box.appendChild(searchInput); box.appendChild(listWrap);
+      box.appendChild(el('button', { class: 'btn btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%', padding: '10px' }, onClick: () => mask.remove() }));
+      mask.appendChild(box); document.body.appendChild(mask);
+      setTimeout(() => searchInput.focus(), 100);
+    }
+  });
+
+  // 3. 连接管理按钮
+  const connectionBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '🔗 连接管理',
+    style: { color: 'var(--primary-dark)', background: 'rgba(142,202,230,.15)', padding: '2px 8px', fontSize: '12px' },
+    onClick: (e) => {
+      e.stopPropagation();
+      if (isNew) return toastError('请先保存卡片，再进行关联');
+      const latestContent = contentInput.tagName === 'TEXTAREA' ? contentInput.value : contentInput.innerHTML;
+      store.updatePoint(params.id, { content: latestContent, explanation: explainInput.innerHTML });
+      openConnectionManager(store.getPoint(params.id));
+    }
+  });
+
+  // 定义完了之后，再把它塞进 ctx (此时它已经存在，不会报错)
+  ctx.linkBtn = insertLinkBtn;
+
+  // 构建工具栏：把上面三个按钮作为 extraButtons 传入，
+  // textToolbar 内部会把它们插入到「撤销」按钮之前（见 textToolbar.js 第 1054-1065 行）
+  const tb = buildTextToolbar(ctx, [searchReplaceBtn, insertLinkBtn, connectionBtn]);
   const toolbarWrapper = tb.wrapper;
   const explainOcrBtn = tb.explainOcrBtn;
+
+  // 【本轮】让工具栏融入「基本信息」标题行：可换行、去边框背景、占据标题右侧剩余宽度
+  if (toolbarWrapper) {
+    toolbarWrapper.style.cssText += 'flex:1 1 320px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;padding:0;border:none;background:transparent;transform:translateY(-1px);';
+  }
+
   // 最终组装
   const explainRow = el('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start', width: '100%' } }, [
     explainInput,
     isMobile ? null : attachSpeechButton(explainInput),
-    explainOcrBtn //把新按钮放进去
+    explainOcrBtn // 把 OCR 按钮放进去
   ]);
+
 
   const difficultyBtns = [];
   const difficultyRow = el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } },
@@ -1446,7 +1604,7 @@ export function renderEditPoint({ params, query }) {
     }, [head, body]);
   }
 
-  // ============ 归档选择区（极限紧凑可折叠） ============
+  // ============ 归档选择区 ============
   let isFolderCollapsed = localStorage.getItem('kg_folder_selector_collapsed') !== 'false';
 
   // 干掉 class: 'section'，彻底清除外部大边距；marginBottom 缩到 8px
@@ -1557,171 +1715,20 @@ export function renderEditPoint({ params, query }) {
   function renderBasicSection() {
     basicSection.innerHTML = '';
 
-    // 修改标题栏，把 3 个按钮统一放在右侧
+    // 把头部简化为：标题 + 折叠箭头
     basicSection.appendChild(el('div', {
       class: 'section-head',
-      style: { cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+      style: { cursor: 'pointer', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '2px 0', margin: 0, lineHeight: '1' },
       onClick: (e) => {
         if (e.target.tagName === 'BUTTON' || e.target.closest('button')) return;
         isInfoCollapsed = !isInfoCollapsed;
         renderBasicSection();
       }
     }, [
-      el('span', { text: '基本信息' }),
-      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
-
-        // 1. 搜索/替换 按钮
-        el('button', {
-          class: 'btn btn-sm btn-ghost',
-          text: '🔍 搜索/替换',
-          style: { padding: '2px 8px', fontSize: '12px' },
-          onClick: (e) => {
-            e.stopPropagation();
-            openSearchReplaceModal();
-          }
-        }),
-
-        // 2. 插入双向链接 按钮（直接在这里手写，不搞外部导入，避免报错）
-        el('button', {
-          class: 'btn btn-sm btn-ghost',
-          style: { padding: '0 6px', fontSize: '14px', color: 'var(--primary)', flexShrink: '0' },
-          text: '🔗',
-          title: '插入双向链接',
-          onMousedown: (e) => e.preventDefault(),
-          onClick: (e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            saveExplainRange(); // 保存当前光标位置
-
-            // --- 插入双向链接的弹窗逻辑，我直接帮你内联进来 ---
-            const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
-            const searchInput = el('input', { placeholder: '搜索要链接的知识点或文件夹...', style: { width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ccc', marginBottom: '12px', boxSizing: 'border-box', outline: 'none' } });
-            const listWrap = el('div', { style: { maxHeight: '350px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' } });
-
-            const allPoints = store.getPoints();
-            const allTasks = store.getTasks();
-            let searchKeyword = '';
-
-            const renderTree = () => {
-              listWrap.innerHTML = '';
-              const renderNode = (node, level = 0, isPoint = false) => {
-                const elDiv = document.createElement('div');
-                elDiv.style.cssText = `margin-left: ${level > 0 ? 12 : 0}px; ${level > 0 ? 'border-left: 1px dashed #ccc; padding-left: 6px;' : ''}`;
-                if (!isPoint) {
-                  const head = document.createElement('div');
-                  head.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--text-1); transition: background 0.2s;';
-                  head.onmouseenter = () => head.style.background = 'rgba(0,0,0,0.05)';
-                  head.onmouseleave = () => head.style.background = 'transparent';
-                  const subFolders = allTasks.filter(t => t.parentId === node.id || (t.taskId === node.id && t.id !== node.id));
-                  const childPoints = allPoints.filter(p => (p.taskId === node.id || p.chapterId === node.id));
-                  const hasChildren = subFolders.length > 0 || childPoints.length > 0;
-                  const arrow = document.createElement('span');
-                  arrow.style.cssText = 'width: 14px; font-size: 10px; color: #666; display: flex; justify-content: center;';
-                  arrow.textContent = hasChildren ? '▾' : '·';
-                  const title = document.createElement('span');
-                  title.innerHTML = `📁 ${node.name || '未命名'}`;
-                  title.style.cssText = 'flex: 1; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
-                  head.appendChild(arrow); head.appendChild(title);
-                  head.onclick = (e) => { e.stopPropagation(); insertLink({ id: node.id, name: node.name || '未命名文件夹', type: 'folder' }); };
-                  const childrenBox = document.createElement('div');
-                  childrenBox.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
-                  if (searchKeyword) { childrenBox.style.display = 'flex'; }
-                  else { childrenBox.style.display = 'none'; if (hasChildren) arrow.textContent = '▸'; }
-                  subFolders.forEach(sf => childrenBox.appendChild(renderNode(sf, level + 1, false)));
-                  childPoints.forEach(cp => childrenBox.appendChild(renderNode(cp, level + 1, true)));
-                  arrow.onclick = (e) => { e.stopPropagation(); if (!hasChildren) return; const isHidden = childrenBox.style.display === 'none'; childrenBox.style.display = isHidden ? 'flex' : 'none'; arrow.textContent = isHidden ? '▾' : '▸'; };
-                  elDiv.appendChild(head); elDiv.appendChild(childrenBox);
-                } else {
-                  const cardWrap = document.createElement('div');
-                  cardWrap.style.cssText = 'display: flex; align-items: center; padding: 6px 8px; cursor: pointer; border-radius: 6px; font-size: 13px; transition: background 0.2s;';
-                  cardWrap.onmouseenter = () => cardWrap.style.background = 'rgba(142,202,230,0.15)';
-                  cardWrap.onmouseleave = () => cardWrap.style.background = 'transparent';
-                  const plainText = node.content ? node.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
-                  cardWrap.innerHTML = `<span style="color:var(--primary);margin-right:6px;font-size:14px;">📄</span><span style="word-break:break-all; flex:1;">${plainText || '无内容'}</span>`;
-                  cardWrap.onclick = (e) => { e.stopPropagation(); insertLink({ id: node.id, name: plainText || '卡片', type: 'point' }); };
-                  elDiv.appendChild(cardWrap);
-                }
-                return elDiv;
-              };
-              const roots = allTasks.filter(t => !t.parentId || !allTasks.some(parent => parent.id === t.parentId));
-              let rootNodes = roots.length > 0 ? roots : allTasks;
-              const renderedIds = new Set();
-              rootNodes.forEach(t => { if (!renderedIds.has(t.id)) { renderedIds.add(t.id); listWrap.appendChild(renderNode(t, 0, false)); } });
-              const loosePoints = allPoints.filter(p => !p.taskId && !p.chapterId);
-              if (loosePoints.length > 0) {
-                const looseWrap = document.createElement('div');
-                looseWrap.innerHTML = `<div style="font-size: 12px; font-weight:bold; color: #888; padding: 12px 8px 4px; border-top: 1px dashed #ddd; margin-top: 8px;">📌 无归属卡片</div>`;
-                loosePoints.forEach(p => looseWrap.appendChild(renderNode(p, 0, true)));
-                listWrap.appendChild(looseWrap);
-              }
-              if (listWrap.children.length === 0) listWrap.appendChild(el('div', { text: '暂无数据', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
-            };
-
-            const insertLink = (item) => {
-              const placeholder = `[[${item.type === 'folder' ? 'folder' : 'point'}:${item.id}:${item.name}]]`;
-              const targetEditor = (activeEditor === contentInput) ? contentInput : explainInput;
-              targetEditor.focus();
-              const sel = window.getSelection();
-              let textToInsert = ""; let isTextSelected = false;
-              const currentSelection = sel.toString().trim();
-              if (currentSelection && sel.rangeCount > 0 && targetEditor.contains(sel.anchorNode)) { textToInsert = currentSelection; isTextSelected = true; }
-              else if (savedRange && !savedRange.collapsed && targetEditor.contains(savedRange.startContainer)) {
-                textToInsert = savedRange.toString().trim(); isTextSelected = true; sel.removeAllRanges(); sel.addRange(savedRange);
-              } else {
-                textToInsert = item.name; const range = document.createRange(); range.selectNodeContents(targetEditor); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);
-              }
-              const linkSpan = document.createElement('span');
-              linkSpan.className = 'editor-link'; linkSpan.setAttribute('data-link', placeholder); linkSpan.textContent = textToInsert;
-              linkSpan.style.cssText = 'color: #5C6BC0; font-size: inherit; line-height: inherit; font-weight: inherit; cursor: pointer;';
-              const range = sel.getRangeAt(0); range.deleteContents(); range.insertNode(linkSpan);
-              range.setStartAfter(linkSpan); range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
-              if (targetEditor === contentInput) form.content = contentInput.innerHTML; else form.explanation = explainInput.innerHTML;
-              if (typeof store !== 'undefined' && store.updatePoint) store.updatePoint(entityId, { content: form.content, explanation: form.explanation });
-              targetEditor.dispatchEvent(new Event('input', { bubbles: true }));
-              if (typeof syncActiveForm === 'function') syncActiveForm();
-              if (targetEditor === explainInput) saveExplainRange();
-              if (typeof queueSave === 'function') queueSave();
-              mask.remove();
-              toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
-            };
-
-            searchInput.oninput = (e) => {
-              searchKeyword = e.target.value.trim().toLowerCase();
-              if (searchKeyword) {
-                listWrap.innerHTML = '';
-                const matchedTasks = allTasks.filter(t => (t.name || '').toLowerCase().includes(searchKeyword));
-                const matchedPoints = allPoints.filter(p => (p.content || '').toLowerCase().includes(searchKeyword));
-                matchedTasks.forEach(t => { const d = document.createElement('div'); d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px; font-weight: 600;'; d.innerHTML = `📁 ${t.name}`; d.onclick = () => insertLink({ id: t.id, name: t.name, type: 'folder' }); listWrap.appendChild(d); });
-                matchedPoints.forEach(p => { const plainText = p.content.replace(/<[^>]+>/g, '').trim().substring(0, 30); const d = document.createElement('div'); d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px;'; d.innerHTML = `📄 ${plainText}`; d.onclick = () => insertLink({ id: p.id, name: plainText, type: 'point' }); listWrap.appendChild(d); });
-                if (listWrap.children.length === 0) listWrap.appendChild(el('div', { text: '没有找到匹配项', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
-              } else { renderTree(); }
-            };
-
-            renderTree();
-            box.appendChild(el('h3', { text: '插入双向链接', style: { marginBottom: '12px', fontSize: '16px' } }));
-            box.appendChild(searchInput); box.appendChild(listWrap);
-            box.appendChild(el('button', { class: 'btn btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%', padding: '10px' }, onClick: () => mask.remove() }));
-            mask.appendChild(box); document.body.appendChild(mask);
-            setTimeout(() => searchInput.focus(), 100);
-          }
-        }),
-
-        // 3. 连接与关系管理 按钮
-        el('button', {
-          class: 'btn btn-sm btn-ghost', text: '🔗 连接与关系管理',
-          style: { color: 'var(--primary-dark)', background: 'rgba(142,202,230,.15)' },
-          onClick: (e) => {
-            e.stopPropagation();
-            if (isNew) return toastError('请先保存卡片，再进行关联');
-            const latestContent = contentInput.tagName === 'TEXTAREA' ? contentInput.value : contentInput.innerHTML;
-            const latestExplain = explainInput.innerHTML;
-            store.updatePoint(params.id, { content: latestContent, explanation: latestExplain });
-            openConnectionManager(store.getPoint(params.id));
-          }
-        }),
-
-        // 折叠箭头
+      el('span', { text: '基本信息', style: { fontWeight: '600', fontSize: '15px', lineHeight: '28px', flexShrink: '0' } }),
+      // 【本轮】全部工具按钮内联到「基本信息」字样右侧（同一行），放不下时自动换行
+      ...(toolbarWrapper ? [toolbarWrapper] : []),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto', flexShrink: '0' } }, [
         el('span', { text: isInfoCollapsed ? '▸' : '▾', style: { color: 'var(--text-2)' } })
       ])
     ]));
@@ -1737,8 +1744,6 @@ export function renderEditPoint({ params, query }) {
   renderBasicSection();
   view.appendChild(basicSection);
 
-  // 文字格式工具栏：原位挂载（不再干涉顶部按钮）
-  view.appendChild(toolbarWrapper);
 
   // ==================== 搜索/替换功能 ====================
   function openSearchReplaceModal() {
