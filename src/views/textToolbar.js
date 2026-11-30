@@ -238,11 +238,11 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px', textAlign: 'center' } }, [
+      const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
 
-        // 第一排：带格式粘贴 / 纯文本粘贴
-        el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '8px' } }, [
+        // 第一排：带格式粘贴 / 纯文本粘贴（只去格式）
+        el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '12px' } }, [
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
             style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
@@ -278,13 +278,70 @@ export function buildTextToolbar(ctx, extraButtons = []) {
                 if (!text) return toastError('剪贴板为空');
                 ctx.activeEditor.focus();
                 document.execCommand('insertText', false, text);
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本');
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本（仅去花样）');
               } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
             }
           })
         ]),
 
-        // 第二排：全选 / 取消
+        // 分割线与提示文字
+        el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginBottom: '12px' } }),
+        el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（自动转为纯文本处理）：' }),
+
+        // 第二排：深度净化选项
+        el('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', marginBottom: '16px' } }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '仅去空格',
+            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
+            onClick: async () => {
+              mask.remove();
+              try {
+                const text = await navigator.clipboard.readText();
+                if (!text) return toastError('剪贴板为空');
+                ctx.activeEditor.focus();
+                // 将所有的 \s+（连续空白、空格、制表符、换行）替换为一个空格
+                const cleanText = text.replace(/\s+/g, ' ').trim();
+                document.execCommand('insertText', false, cleanText);
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去所有空格）');
+              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+            }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '仅去换行',
+            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
+            onClick: async () => {
+              mask.remove();
+              try {
+                const text = await navigator.clipboard.readText();
+                if (!text) return toastError('剪贴板为空');
+                ctx.activeEditor.focus();
+                // 将所有换行 \n \r 替换为空，让整段文字变成单行
+                const cleanText = text.replace(/[\r\n]+/g, '');
+                document.execCommand('insertText', false, cleanText);
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去所有换行）');
+              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+            }
+          }),
+          // 默认高亮推荐项：去格式 + 去空格 + 去换行
+          el('button', {
+            class: 'btn btn-sm btn-primary', text: '彻底净化',
+            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
+            onClick: async () => {
+              mask.remove();
+              try {
+                const text = await navigator.clipboard.readText();
+                if (!text) return toastError('剪贴板为空');
+                ctx.activeEditor.focus();
+                // 去除所有空白和换行，变成连贯的一段话
+                const cleanText = text.replace(/\s+/g, '').trim();
+                document.execCommand('insertText', false, cleanText);
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去格式、空格与换行）');
+              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+            }
+          })
+        ]),
+
+        // 第三排：全选 / 取消
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center' } }, [
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '全选',
