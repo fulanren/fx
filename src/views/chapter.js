@@ -640,9 +640,18 @@ export function renderFolderDetail({ params, query }) {
     ]));
 
   } else {
-    view.appendChild(el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginBottom: '12px' } }, [
+    view.appendChild(el('div', {
+      style: {
+        display: 'flex',
+        justifyContent: 'flex-end',
+        gap: '8px',
+        marginTop: '-8px',   // 强行往上提，吃掉顶部的留白
+        marginBottom: '4px'  // 压缩底部留白，让下面的卡片紧贴
+      }
+    }, [
       el('button', {
         class: 'btn btn-sm btn-primary', text: '🎯 开始复习',
+        style: { height: '28px', minHeight: '28px', padding: '0 10px', fontSize: '13px' }, // 稍微压扁一点按钮
         onClick: () => {
           if (points.length === 0) return toastError('当前文件夹没有卡片，无法复习');
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
@@ -658,13 +667,19 @@ export function renderFolderDetail({ params, query }) {
           document.body.appendChild(mask);
         }
       }),
-      el('button', { class: 'btn btn-sm btn-ghost', text: '☑ 批量', onClick: () => { ptMulti = true; renderFolderDetail({ params, query }); } }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost',
+        text: '☑ 批量',
+        style: { height: '28px', minHeight: '28px', padding: '0 10px', fontSize: '13px' }, // 稍微压扁一点按钮
+        onClick: () => { ptMulti = true; renderFolderDetail({ params, query }); }
+      }),
     ]));
   }
 
   // ================= 渲染子文件夹（直接一键递归） =================
   if (subFolders.length > 0) {
-    const folderList = el('div', { style: { marginBottom: '20px' } });
+    // 把 marginBottom 从 20px 压到 0px，彻底干掉缝隙
+    const folderList = el('div', { style: { marginBottom: '0px' } });
     // 我们只遍历当前文件夹的直接子级，更深的层级由 taskCard 里的递归自动处理
     subFolders.forEach(sub => {
       folderList.appendChild(taskCard(sub, folderId));
@@ -681,9 +696,11 @@ export function renderFolderDetail({ params, query }) {
     ]));
   } else if (points.length > 0) {
     const list = el('div', {
-      id: 'point-list', style: {
-        marginTop: '0px',
-        paddingTop: '0px'
+      id: 'point-list',
+      style: {
+        marginTop: '0px', // 消灭卡片顶部的留白
+        paddingTop: '0px',
+        borderTop: '1px solid rgba(142,202,230,0.3)' // (可选) 如果怕太紧凑分不清，可以加根极细的线
       }
     });
     points.forEach(p => list.appendChild(pointCard(p, folderId)));
@@ -770,17 +787,20 @@ function pointCard(p, folderId) {
     class: 'card point-card-content' + (isSelected ? ' selected' : ''),
     style: {
       cursor: 'pointer',
-      // 强行用负边距把卡片往上顶，抵消父级留白
-      padding: '4px 8px',
-      marginTop: '-4px',
+      // 上下 padding 压到 2px
+      padding: '2px 10px',
+      marginTop: '0px',
+      marginBottom: '0px',
       transition: 'all 0.2s',
       background: 'transparent',
       borderRadius: '6px',
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'center',
-      minHeight: 'auto',
-      marginBottom: '0px'
+      alignItems: 'stretch',
+      // 最小高度从 26px 压到 22px
+      minHeight: '22px',
+      boxSizing: 'border-box'
     }
   });
 
@@ -795,20 +815,23 @@ function pointCard(p, folderId) {
       isExpanded = !isExpanded;
       contentBox.style.display = isExpanded ? 'block' : 'none';
     },
-    style: { display: 'flex', flexDirection: 'column', gap: '0px' }
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '0px',
+      width: '100%' // 确保撑满卡片宽度
+    }
   }, [
     // ================= 1. 标签渲染区 =================
     cardTags.length > 0 ? el('div', {
       style: { display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '0 0 4px 0', padding: '0' }
     }, cardTags.map(tag => {
-      // 强行给一个带有透明度的浅红底色，并用 !important 杀穿全局 CSS
       const hasBg = tag.bgColor && tag.bgColor !== 'transparent';
-      const bgColor = hasBg ? tag.bgColor : 'rgba(239, 71, 111, 0.1)'; // 没选背景就给个 10% 透明度的浅红
-
+      const bgColor = hasBg ? tag.bgColor : 'rgba(239, 71, 111, 0.1)';
       return el('span', {
         style: {
           color: tag.color || '#ff4757',
-          backgroundColor: `${bgColor} !important`, // 强行打底色
+          backgroundColor: `${bgColor} !important`,
           border: (tag.borderColor && tag.borderColor !== 'transparent') ? `1px solid ${tag.borderColor}` : '1px solid rgba(239, 71, 111, 0.2)',
           padding: '1px 6px',
           borderRadius: '4px',
@@ -827,10 +850,11 @@ function pointCard(p, folderId) {
       style: {
         display: 'flex',
         gap: '4px',
-        alignItems: 'center',
+        alignItems: 'center', // 强制文字和右侧的小图标垂直对齐
         justifyContent: 'space-between',
-        // 如果上面有标签，把间距压到极小甚至负数，让它们贴紧
-        marginTop: cardTags.length > 0 ? '-2px' : '0'
+        marginTop: '0',
+        width: '100%',
+        lineHeight: '1.2'     // 压制过大的默认行高
       }
     }, [
       el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '1' } }, [
@@ -842,7 +866,16 @@ function pointCard(p, folderId) {
           }
         }) : null,
         el('div', {
-          style: { fontSize: '14px', fontWeight: '600', whiteSpace: 'pre-wrap', lineHeight: '1.2', wordBreak: 'break-word' },
+          style: {
+            fontSize: '14px',
+            fontWeight: '600',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            // 让文字本身在框内居中
+            display: 'flex',
+            alignItems: 'center',
+            minHeight: '20px'
+          },
           innerHTML: typeof parseLinks === 'function' ? parseLinks(p.content) : p.content
         })
       ]),
@@ -869,7 +902,7 @@ function pointCard(p, folderId) {
         })(),
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '🏷️', title: '管理卡片专属标签',
-          style: { padding: '0 2px', height: '18px', minHeight: 'auto', fontSize: '12px', opacity: '0.6' },
+          style: { padding: '0 2px', height: '16px', minHeight: '16px', fontSize: '11px', opacity: '0.6' }, // 压缩
           onClick: (e) => { e.stopPropagation(); if (typeof showCardTagManager === 'function') showCardTagManager(p.id); }
         })
       ])
@@ -950,7 +983,7 @@ function pointCard(p, folderId) {
     el('div', {
       style: {
         width: '100%',
-        height: '1px',
+        height: '1.5px',  // 这个已经是最细了
         background: '#8ECAE6',
         opacity: '0.6',
         flexShrink: '0'

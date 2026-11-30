@@ -1,3 +1,4 @@
+
 import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
@@ -5,8 +6,7 @@ import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 
 const MODULES = [
-  { key: 'kg_tasks', label: '📚 任务列表' },
-  { key: 'kg_chapters', label: '📖 章节列表' },
+  { key: 'kg_tasks', label: '📁 文件夹（结构）' },
   { key: 'kg_points', label: '💡 知识点（含笔记）' },
   { key: 'images', label: '🖼️ 图片（含笔迹）' },
   { key: 'pdfs', label: '📁 文档附件 (PDF)' },
@@ -512,6 +512,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   const selectedModules = new Set(MODULES.map(m => m.key));
   const selectedTaskIds = new Set(defaultTaskId ? [defaultTaskId] : []);
   const selectedChapterIds = new Set(defaultChapterId ? [defaultChapterId] : []);
+  const selectedPointIds = new Set(); // 用来保存被单独勾选的卡片 ID
 
   const tasks = store.getTasks();
   const taskListEl = el('div', { style: { maxHeight: '200px', overflowY: 'auto' } });
@@ -579,103 +580,157 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     // 上面这句选择器可能不兼容，我们用最简单的方法：重绘整个范围区域（利用闭包）
   }
 
-  function renderTaskTree() {
+  // 展开/折叠状态（跨重绘保留），顶层默认收起
+  const expandedIds = new Set(store.getTasks().map(f => f.id)); // 默认展开，子文件夹卡片直接可见
+  let dataModulesExpanded = true; // 数据模块列表折叠状态（默认展开）
+
+  // 临时记录哪些文件夹被展开了
+  const expandedFolders = new Set();
+  let allCardsCache = [];
+
+  const renderTaskTree = () => {
     taskListEl.innerHTML = '';
-    if (tasks.length === 0) {
-      taskListEl.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: '暂无任务' }));
+
+    const allTasks = store.getTasks ? store.getTasks() : [];
+    const allPoints = store.getPoints ? store.getPoints() : [];
+
+    if (allTasks.length === 0) {
+      taskListEl.appendChild(el('div', { text: '暂无文件夹', style: { fontSize: '12px', color: '#999', padding: '8px' } }));
       return;
     }
 
-    tasks.forEach(t => {
-      const chapters = store.getChapters(t.id);
-      const isTaskChecked = selectedTaskIds.has(t.id);
-      let isExpanded = isTaskChecked || chapters.some(c => selectedChapterIds.has(c.id));
+    // 递归渲染节点
+    const renderNode = (node, level = 0, isLast = false) => {
+      const isExpanded = expandedFolders.has(node.id);
+      const isChecked = selectedTaskIds.has(node.id);
 
-      const taskContainer = el('div', { style: { marginBottom: '10px' } });
+      const childCards = allPoints.filter(p => (p.taskId === node.id || p.chapterId === node.id) && !p.deletedAt);
+      const subTasks = allTasks.filter(t => t.parentId === node.id);
+      const hasChildren = childCards.length > 0 || subTasks.length > 0;
 
-      const makeCheckbox = (checked) => el('div', {
+      // 目录树的每一层缩进用 paddingLeft + 虚线边框实现
+      const wrap = el('div', {
         style: {
-          width: '18px', height: '18px', borderRadius: '4px', border: checked ? 'none' : '2px solid var(--text-2)',
-          background: checked ? 'var(--primary)' : 'transparent',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          color: '#fff', fontSize: '12px', flexShrink: '0'
-        },
-        text: checked ? '✔' : ''
+          position: 'relative',
+          paddingLeft: level > 0 ? '16px' : '0',
+          marginBottom: '2px'
+        }
       });
 
-      // ================= 任务行 =================
-      // 注意：这里全部使用 onClick，去掉了 onPointerDown
-      const taskRow = el('div', {
-        style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: '6px 0' },
-        onClick: (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (selectedTaskIds.has(t.id)) {
-            selectedTaskIds.delete(t.id);
-            chapters.forEach(c => selectedChapterIds.delete(c.id));
-          } else {
-            selectedTaskIds.add(t.id);
-            chapters.forEach(c => selectedChapterIds.add(c.id));
-          }
-          renderTaskTree();
+      // 如果处于子级，画一根向下的虚线引导线
+      if (level > 0) {
+        wrap.style.borderLeft = '1px dashed rgba(0,0,0,0.15)';
+        wrap.style.marginLeft = '8px';
+      }
+
+      // 1. 文件夹行
+      const headRow = el('div', {
+        style: {
+          display: 'flex', alignItems: 'center', padding: '4px 0', gap: '6px',
+          position: 'relative'
         }
       }, [
-        // 展开箭头（拦截点击，防止触发任务勾选）
+        // 如果处于子级，在左侧画一根短的横向连接线
+        level > 0 ? el('div', { style: { position: 'absolute', left: '-16px', top: '50%', width: '16px', height: '1px', borderTop: '1px dashed rgba(0,0,0,0.15)' } }) : null,
+
+        // 展开/收起箭头
         el('span', {
-          style: { fontSize: '12px', color: 'var(--text-2)', width: '16px', textAlign: 'center', cursor: 'pointer' },
-          text: chapters.length > 0 ? (isExpanded ? '▾' : '▸') : '',
+          text: hasChildren ? (isExpanded ? '▾' : '▸') : '·',
+          style: { width: '14px', cursor: hasChildren ? 'pointer' : 'default', color: '#666', fontSize: '11px', display: 'flex', justifyContent: 'center', userSelect: 'none' },
           onClick: (e) => {
-            e.preventDefault();
             e.stopPropagation();
-            isExpanded = !isExpanded;
+            if (!hasChildren) return;
+            if (isExpanded) expandedFolders.delete(node.id);
+            else expandedFolders.add(node.id);
             renderTaskTree();
           }
         }),
-        makeCheckbox(isTaskChecked),
-        el('span', { style: { fontWeight: '600', fontSize: '14px', flex: '1' }, text: t.name })
-      ]);
-
-      taskContainer.appendChild(taskRow);
-
-      // ================= 章节列表 =================
-      if (isExpanded && chapters.length > 0) {
-        const chList = el('div', { style: { paddingLeft: '32px', display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' } });
-
-        chapters.forEach(c => {
-          const isChChecked = selectedChapterIds.has(c.id);
-
-          // 注意：这里也只用 onClick
-          const chRow = el('div', {
-            style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: '4px 0' },
-            onClick: (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (selectedChapterIds.has(c.id)) {
-                selectedChapterIds.delete(c.id);
-                selectedTaskIds.delete(t.id); // 取消子章节时，父任务取消全选
-              } else {
-                selectedChapterIds.add(c.id);
-                // 如果所有子章节都勾了，自动勾上父任务
-                if (chapters.every(ch => ch.id === c.id || selectedChapterIds.has(ch.id))) {
-                  selectedTaskIds.add(t.id);
-                }
-              }
+        // 勾选框
+        el('input', {
+          type: 'checkbox',
+          checked: isChecked,
+          style: { margin: 0, cursor: 'pointer' },
+          onChange: (e) => {
+            e.stopPropagation();
+            if (e.target.checked) {
+              selectedTaskIds.add(node.id);
+              // 选中文件夹时，自动展开它
+              if (hasChildren) expandedFolders.add(node.id);
+            } else {
+              selectedTaskIds.delete(node.id);
+            }
+            renderTaskTree();
+          }
+        }),
+        // 文件夹名称
+        el('span', {
+          text: `📁 ${node.name || '未命名'}`,
+          style: { fontSize: '13px', fontWeight: '600', cursor: 'pointer', flex: '1', userSelect: 'none' },
+          onClick: () => {
+            if (hasChildren) {
+              if (isExpanded) expandedFolders.delete(node.id);
+              else expandedFolders.add(node.id);
               renderTaskTree();
             }
-          }, [
-            makeCheckbox(isChChecked),
-            el('span', { style: { fontSize: '13px', color: 'var(--text-2)', flex: '1' }, text: c.name })
-          ]);
+          }
+        }),
+        // 卡片数量统计
+        el('span', { text: `${childCards.length} 张卡片`, style: { fontSize: '11px', color: '#999', flexShrink: 0 } })
+      ]);
+      wrap.appendChild(headRow);
 
-          chList.appendChild(chRow);
+      // 2. 展开后的子文件夹和卡片
+      if (isExpanded) {
+        // 渲染子文件夹
+        subTasks.forEach((sub, idx) => {
+          wrap.appendChild(renderNode(sub, level + 1, idx === subTasks.length - 1 && childCards.length === 0));
         });
 
-        taskContainer.appendChild(chList);
+        // 渲染卡片（带缩进和勾选框）
+        childCards.forEach((card, idx) => {
+          const cardChecked = selectedPointIds.has(card.id);
+          const cardPlainText = card.content ? card.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
+
+          wrap.appendChild(el('div', {
+            style: {
+              display: 'flex', alignItems: 'center', gap: '6px',
+              padding: '4px 0',
+              position: 'relative',
+              borderLeft: '1px dashed rgba(0,0,0,0.15)', // 继续往下画虚线
+              marginLeft: '8px',
+              paddingLeft: '16px'
+            }
+          }, [
+            // 卡片左侧的横向连接线
+            el('div', { style: { position: 'absolute', left: 0, top: '50%', width: '16px', height: '1px', borderTop: '1px dashed rgba(0,0,0,0.15)' } }),
+
+            el('input', {
+              type: 'checkbox',
+              checked: cardChecked,
+              style: { margin: 0, cursor: 'pointer' },
+              onChange: (e) => {
+                e.stopPropagation();
+                if (e.target.checked) selectedPointIds.add(card.id);
+                else selectedPointIds.delete(card.id);
+              }
+            }),
+            el('span', {
+              text: `💡 ${cardPlainText}`,
+              style: { fontSize: '12px', color: 'var(--text-2)', flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+            })
+          ]));
+        });
       }
 
-      taskListEl.appendChild(taskContainer);
-    });
-  }
+      return wrap;
+    };
+
+    // 渲染根文件夹
+    const roots = allTasks.filter(t => !t.parentId || !allTasks.some(x => x.id === t.parentId));
+    roots.forEach(root => taskListEl.appendChild(renderNode(root, 0)));
+  };
+
+  // 初次渲染
   renderTaskTree();
 
   const moduleCheckboxes = {};
@@ -822,64 +877,88 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
           ])
         ]),
 
-        // 2. 数据模块
-        el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '12px' } }, [
-          el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between' } }, [
-            el('span', { text: '2. 数据模块' }),
-            el('button', {
-              type: 'button', class: 'btn btn-sm btn-ghost', text: '全选/反选', style: { padding: '2px 8px', minHeight: '24px', fontSize: '12px' },
-              onClick: (e) => {
-                e.preventDefault(); e.stopPropagation();
-                const allChecked = MODULES.every(m => selectedModules.has(m.key) || moduleCheckboxes[m.key]?.disabled);
-                MODULES.forEach(m => {
-                  if (moduleCheckboxes[m.key] && !moduleCheckboxes[m.key].disabled) {
-                    if (allChecked) selectedModules.delete(m.key);
-                    else selectedModules.add(m.key);
-                    moduleCheckboxes[m.key].checked = !allChecked;
-                  }
-                });
-              }
-            })
-          ]),
-          el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' } },
+        // 2. 数据模块（标题可点击折叠/展开模块列表）
+        (() => {
+          const listWrap = el('div', { style: { display: dataModulesExpanded ? 'flex' : 'none', flexDirection: 'column', gap: '4px' } },
             MODULES.map(m => {
               const cb = el('input', {
                 type: 'checkbox', checked: selectedModules.has(m.key), onChange: (e) => {
                   if (e.target.checked) selectedModules.add(m.key); else selectedModules.delete(m.key);
+                  updateModuleStatus();
                 }
               });
               moduleCheckboxes[m.key] = cb;
-              return el('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '13px' } }, [cb, el('span', { text: m.label })]);
+              return el('label', {
+                style: {
+                  display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px',
+                  border: '1px solid rgba(0,0,0,0.08)', borderRadius: '6px',
+                  background: 'var(--card)', padding: '4px 8px'
+                }
+              }, [cb, el('span', { text: m.label })]);
             })
-          )
-        ]),
-
+          );
+          const arrow = el('span', {
+            style: { fontSize: '12px', color: 'var(--text-2)', marginRight: '4px', cursor: 'pointer' },
+            text: dataModulesExpanded ? '\u25be' : '\u25b8'
+          });
+          const toggleData = (e) => {
+            e.preventDefault(); e.stopPropagation();
+            dataModulesExpanded = !dataModulesExpanded;
+            listWrap.style.display = dataModulesExpanded ? 'flex' : 'none';
+            arrow.textContent = dataModulesExpanded ? '\u25be' : '\u25b8';
+          };
+          arrow.onClick = toggleData;
+          return el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '10px' } }, [
+            el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }, onClick: toggleData }, [
+              el('span', {}, [arrow, el('span', { text: '2. 数据模块' })]),
+              el('button', {
+                type: 'button', class: 'btn btn-sm btn-ghost', text: '全选/反选', style: { padding: '2px 8px', minHeight: '24px', fontSize: '12px' },
+                onClick: (e) => {
+                  e.preventDefault(); e.stopPropagation();
+                  const allChecked = MODULES.every(m => selectedModules.has(m.key) || moduleCheckboxes[m.key]?.disabled);
+                  MODULES.forEach(m => {
+                    if (moduleCheckboxes[m.key] && !moduleCheckboxes[m.key].disabled) {
+                      if (allChecked) selectedModules.delete(m.key);
+                      else selectedModules.add(m.key);
+                      moduleCheckboxes[m.key].checked = !allChecked;
+                    }
+                  });
+                  updateModuleStatus();
+                }
+              })
+            ]),
+            listWrap
+          ]);
+        })(),
         // 3. 范围与过滤
-        el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '12px' } }, [
-          el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '12px' }, text: '3. 范围与过滤' }),
+        el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '10px' } }, [
+          el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '8px' }, text: '3. 范围与过滤' }),
 
           imgCheckboxWrap,
           imgVersionWrap,
 
           // 错题过滤
           el('label', {
-            style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginBottom: '16px', padding: '10px', background: 'rgba(239,71,111,.08)', borderRadius: '8px' }
+            style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginBottom: '8px', padding: '8px', background: 'rgba(239,71,111,.08)', borderRadius: '8px' }
           }, [
             el('input', { type: 'checkbox', checked: onlyError, onChange: (e) => { onlyError = e.target.checked; } }),
             el('span', { text: '🔥 仅导出易错/难记度≥7 的知识点（错题本）', style: { color: 'var(--danger)', fontWeight: '600' } })
           ]),
 
           // 全选/反选按钮平铺在最上方
-          el('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px' } }, [
+          el('div', { style: { display: 'flex', gap: '8px', marginBottom: '8px' } }, [
             el('button', {
               type: 'button',
               class: 'btn btn-sm btn-ghost',
-              text: '☑️ 全选任务',
+              text: '☑️ 全选文件夹',
               style: { flex: '1' },
               onClick: (e) => {
                 e.preventDefault(); e.stopPropagation();
-                const allChecked = tasks.every(t => selectedTaskIds.has(t.id));
-                tasks.forEach(t => { allChecked ? selectedTaskIds.delete(t.id) : selectedTaskIds.add(t.id); });
+                const roots = tasks.filter(f => !f.parentId || !tasks.some(x => x.id === f.parentId));
+                const allRootSelected = roots.length > 0 && roots.every(r => selectedTaskIds.has(r.id));
+                selectedTaskIds.clear();
+                selectedPointIds.clear(); // 同时清空勾选的卡片
+                if (!allRootSelected) roots.forEach(r => selectedTaskIds.add(r.id));
                 renderTaskTree();
               }
             }),
@@ -892,13 +971,14 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
                 e.preventDefault(); e.stopPropagation();
                 selectedTaskIds.clear();
                 selectedChapterIds.clear();
+                selectedPointIds.clear(); // 同时清空勾选的卡片
                 renderTaskTree();
               }
             })
           ]),
 
           // 任务列表容器
-          el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '指定要导出的任务/章节（不选则代表全部）：' }),
+          el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '指定要导出的文件夹（不选则代表全部；勾选父文件夹会自动包含其下所有子文件夹）：' }),
           taskListEl
         ])
 
@@ -945,40 +1025,55 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
     let exportChapters = [];
     let exportPoints = [];
 
-    const allTasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
-    const allChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]');
-    const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
+    // 新版：仅按「文件夹树」（kg_tasks，靠 parentId 分层级）界定导出范围；知识点用 taskId 关联文件夹
+    const allTasks = store.getTasks();                                   // 非删除文件夹（含 parentId）
+    const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => !p.deletedAt);
+    const allChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]').filter(c => !c.deletedAt);
 
-    let taskIdsToExport = new Set(targetTaskIds);
-    let chapterIdsToExport = new Set(targetChapterIds);
+    // parentId → 子文件夹，用于把「选中的文件夹」向下展开为整棵子树
+    const scopeChildMap = {};
+    allTasks.forEach(f => {
+      const pid = f.parentId || '__root__';
+      (scopeChildMap[pid] = scopeChildMap[pid] || []).push(f);
+    });
+    const collectSubtree = (id, out) => {
+      out.add(id);
+      (scopeChildMap[id] || []).forEach(c => collectSubtree(c.id, out));
+    };
 
+    // 范围内文件夹 id 集合：未选任何 = 全部；否则 = 选中项 + 其全部后代（联动：勾父即勾全部子）
+    const scopeFolderIds = new Set();
     if (hasScope) {
-      targetChapterIds.forEach(cid => {
-        const ch = allChapters.find(c => c.id === cid);
-        if (ch) taskIdsToExport.add(ch.taskId);
-      });
-      targetTaskIds.forEach(tid => {
-        allChapters.filter(c => c.taskId === tid).forEach(c => chapterIdsToExport.add(c.id));
-      });
+      targetTaskIds.forEach(fid => collectSubtree(fid, scopeFolderIds));
+    } else {
+      allTasks.forEach(f => scopeFolderIds.add(f.id));
     }
 
+    // exportTasks：范围内的文件夹
     if (keysToExport.includes('kg_tasks') || hasScope) {
-      exportTasks = hasScope ? allTasks.filter(t => taskIdsToExport.has(t.id)) : allTasks;
+      exportTasks = allTasks.filter(f => scopeFolderIds.has(f.id));
     }
-    if (keysToExport.includes('kg_chapters') || hasScope) {
-      exportChapters = hasScope ? allChapters.filter(c => chapterIdsToExport.has(c.id)) : allChapters;
-    }
+
+    // 知识点归属键：新数据用 taskId，旧数据兜底 chapterId
+    const folderOf = (p) => p.taskId || p.chapterId;
+
+    // 兼容下游「任务→章节→知识点」遍历：把每个文件夹映射成一条 pseudo 章节（taskId=自身），
+    // 并把知识点 chapterId 归一到其所属文件夹 id，使各格式无需改动即可正确分组。
+    exportChapters = exportTasks.map(f => ({ id: f.id, taskId: f.id, name: f.name, order: f.order || 0 }));
+
     if (keysToExport.includes('kg_points') || exportType !== 'zip') {
       let filtered = allPoints;
-      if (hasScope) {
-        const validChapterIds = new Set(exportChapters.map(c => c.id));
-        filtered = allPoints.filter(p => validChapterIds.has(p.chapterId));
-      }
+      if (hasScope) filtered = allPoints.filter(p => scopeFolderIds.has(folderOf(p)));
       if (onlyError) {
         filtered = filtered.filter(p => p.isErrorProne || (p.difficulty || 0) >= 7);
       }
-      exportPoints = filtered;
+      exportPoints = filtered.map(p => ({ ...p, chapterId: folderOf(p) }));
     }
+
+    // zip 备份写入真实章节，避免把上面用于渲染分组的 pseudo 章节写回数据
+    const realChaptersForZip = hasScope
+      ? allChapters.filter(c => scopeFolderIds.has(c.taskId))
+      : allChapters;
 
     // 智能命名（放在最前面供全函数使用）
     let fileNamePrefix = '全量复习';
@@ -1107,7 +1202,7 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
 
     const localData = {};
     if (keysToExport.includes('kg_tasks')) localData.kg_tasks = exportTasks;
-    if (keysToExport.includes('kg_chapters')) localData.kg_chapters = exportChapters;
+    if (keysToExport.includes('kg_chapters')) localData.kg_chapters = realChaptersForZip;
     if (keysToExport.includes('kg_points')) localData.kg_points = exportPoints;
     if (keysToExport.includes('kg_inbox')) localData.kg_inbox = JSON.parse(localStorage.getItem('kg_inbox') || '[]');
     if (keysToExport.includes('kg_settings')) localData.kg_settings = JSON.parse(localStorage.getItem('kg_settings') || '{}');
@@ -1827,4 +1922,3 @@ function mergeImportedData(tasks, chapters, points) {
   toastSuccess(`成功导入 ${newTasks.length} 任务, ${newChapters.length} 章节, ${newPoints.length} 知识点！`);
   setTimeout(() => window.location.reload(), 1000);
 }
-

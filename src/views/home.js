@@ -65,37 +65,37 @@ export function renderHome() {
   window.selectedIds = selectedIds;
   window.renderHomeGlobal = renderHome;
 
-    // 1. 今日待复习
+  // 1. 今日待复习
   const due = store.getDuePoints();
   if (!multiSelectMode && due.length > 0) {
     const isDueHidden = localStorage.getItem('kg_hide_due_banner') === 'true';
     if (!isDueHidden) {
-      view.appendChild(el('div', { 
-        class: 'banner banner-warn', 
-        style: { 
-          display: 'flex', 
-          alignItems: 'center', 
+      view.appendChild(el('div', {
+        class: 'banner banner-warn',
+        style: {
+          display: 'flex',
+          alignItems: 'center',
           flexWrap: 'nowrap', // 不允许换行
           gap: '6px',         // 间隙缩小
           padding: '4px 10px', // 把原本的巨大内边距压到 4px
           marginBottom: '8px', // 底部留白减小
           borderRadius: '6px'  // 圆角稍微小一点更精致
-        } 
+        }
       }, [
         // 左侧文字，占据剩余空间
         el('span', { text: `📌 今日待复习 ${due.length} 个知识点`, style: { flex: '1', fontSize: '12px', color: '#8A6D1B', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }),
-        
+
         // 右侧按钮组（全部强制变矮变小）
         el('div', { style: { display: 'flex', gap: '4px', flexShrink: 0 } }, [
-          el('button', { 
-            class: 'btn btn-sm btn-primary', text: '待复习管理', 
-            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, 
-            onClick: () => navigate('#/review') 
+          el('button', {
+            class: 'btn btn-sm btn-primary', text: '待复习管理',
+            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+            onClick: () => navigate('#/review')
           }),
-          el('button', { 
-            class: 'btn btn-sm btn-ghost', text: '快速设置', 
-            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, 
-            onClick: () => openDueManager(due) 
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '快速设置',
+            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+            onClick: () => openDueManager(due)
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '✕', title: '隐藏提示',
@@ -114,33 +114,33 @@ export function renderHome() {
   const tasks = store.getTasks();
   const scatteredPoints = store.getPoints(null).filter(p => !p.chapterId);
 
-    // ================== 如果是管理模式 ==================
+  // ================== 如果是管理模式 ==================
   if (multiSelectMode) {
     // 渲染顶部批量操作栏（超紧凑版，去除退出按钮）
-        view.appendChild(el('div', {
-      style: { 
-        display: 'flex', flexWrap: 'wrap', gap: '6px', 
-        padding: '6px 10px', 
-        background: 'rgba(239,71,111,0.08)', 
-        borderRadius: '8px', 
-        marginBottom: '8px', 
+    view.appendChild(el('div', {
+      style: {
+        display: 'flex', flexWrap: 'wrap', gap: '6px',
+        padding: '6px 10px',
+        background: 'rgba(239,71,111,0.08)',
+        borderRadius: '8px',
+        marginBottom: '8px',
         border: '1px solid rgba(239,71,111,0.2)',
         alignItems: 'center'
       }
     }, [
       // 1. 选中状态提示
-      el('div', { 
-        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', marginRight: '4px' } 
+      el('div', {
+        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', marginRight: '4px' }
       }, [`已选中 ${selectedIds.size} 个`]),
 
       // 2. 其他操作按钮（全选、复制、移动等）
       el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { tasks.forEach(t => selectedIds.add(t.id)); renderHome(); } }),
       el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { selectedIds.clear(); renderHome(); } }),
-      
+
       el('div', { style: { width: '1px', height: '14px', background: 'rgba(239,71,111,0.3)', margin: '0 2px' } }),
 
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '📋 复制', 
+        class: 'btn btn-sm btn-ghost', text: '📋 复制',
         style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
         onClick: () => {
           if (selectedIds.size === 0) return toastError('请先勾选文件夹');
@@ -150,7 +150,7 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '📥 粘贴', 
+        class: 'btn btn-sm btn-ghost', text: '📥 粘贴',
         style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
         onClick: () => {
           const raw = localStorage.getItem('kg_clipboard_folders');
@@ -166,7 +166,7 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '🚚 移动', 
+        class: 'btn btn-sm btn-ghost', text: '🚚 移动',
         style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
         onClick: () => {
           if (selectedIds.size === 0) return toastError('请先勾选文件夹');
@@ -183,7 +183,7 @@ export function renderHome() {
         }
       }),
       el('button', {
-        class: 'btn btn-sm btn-danger', text: '🗑 删除', 
+        class: 'btn btn-sm btn-danger', text: '🗑 删除',
         style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
         onClick: async () => {
           if (selectedIds.size === 0) return toastError('请先勾选');
@@ -195,21 +195,21 @@ export function renderHome() {
       }),
 
       // 3. 唯一的“退出管理”按钮，用 marginLeft: auto 强行推到最右边
-      el('button', { 
-        class: 'btn btn-sm btn-danger', 
-        text: '✖ 退出管理', 
+      el('button', {
+        class: 'btn btn-sm btn-danger',
+        text: '✖ 退出管理',
         style: { marginLeft: 'auto', padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
-        onClick: () => { 
-          multiSelectMode = false; 
-          selectedIds.clear(); 
-          window.multiSelectMode = false; 
-          renderHome(); 
-        } 
+        onClick: () => {
+          multiSelectMode = false;
+          selectedIds.clear();
+          window.multiSelectMode = false;
+          renderHome();
+        }
       })
     ]));
 
     // 渲染文件夹列表
-    const list = el('div', { id: 'task-list' });
+    const list = el('div', { id: 'task-list', style: { marginBottom: '0px', paddingBottom: '0px' } });
     const rootTasks = tasks.filter(t => !t.parentId);
     rootTasks.forEach(t => {
       list.appendChild(taskCard(t, null, 0));
@@ -386,24 +386,33 @@ export function renderHome() {
 
   // 4. 渲染文件夹
   if (tasks.length > 0) {
-    view.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '12px 0 6px' } }, [
-      el('div', { style: { fontSize: '14px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
-      
-      // 同一按钮实现“管理”与“退出管理”的切换
+    view.appendChild(el('div', {
+      style: {
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        // 用负的 marginTop 吃掉上面的留白
+        marginTop: '-8px',
+        marginBottom: '4px',
+        padding: '0 2px'
+      }
+    }, [
+      el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
+
       el('button', {
         class: `btn btn-sm ${multiSelectMode ? 'btn-danger' : 'btn-ghost'}`,
         text: multiSelectMode ? '✖ 退出管理' : '⚙️ 管理',
-        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, // 这里也加上了紧凑样式
-        onClick: () => { 
-          multiSelectMode = !multiSelectMode; 
-          selectedIds.clear(); 
+        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
+        onClick: () => {
+          multiSelectMode = !multiSelectMode;
+          selectedIds.clear();
           window.multiSelectMode = multiSelectMode;
-          renderHome(); 
+          renderHome();
         }
       })
     ]));
 
-    const list = el('div', { id: 'task-list' });
+    const list = el('div', { id: 'task-list', style: { marginTop: '0' } }); // 确保列表也没缝隙
     const rootTasks = tasks.filter(t => !t.parentId);
     rootTasks.forEach(t => { list.appendChild(taskCard(t, null, 0)); });
     view.appendChild(list);
@@ -613,9 +622,15 @@ export function renderSidebar() {
       // 如果展开了，先渲染子文件夹，再渲染卡片
       if (taskOpen) {
         if (subFolders.length > 0) {
-          renderTree(task.id, depth + 1);
+          // 渲染子文件夹树
+          subFolders.forEach(sub => {
+            // 如果你这里的渲染是基于数据递归，这样写；
+            // 如果是基于 DOM 插入，请保持你原本 renderTree 的调用方式
+            renderTree(sub.id, depth + 1);
+          });
         }
         if (hasPoints) {
+          // 渲染当前文件夹下的卡片
           renderMiniPoints(task.id, depth + 1);
         }
       }

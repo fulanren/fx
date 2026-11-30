@@ -1,3 +1,4 @@
+
 import * as store from '../store.js';
 import { getImageCached } from '../db.js';
 import { fmtDate } from '../utils/date.js';
@@ -474,44 +475,64 @@ export async function importFullBackup(file, mode = 'merge', onProgress = null) 
   };
 
   function normalizeTask(t) {
-    return {
+    const base = {
       id: t.id, name: t.name || '未命名任务', note: t.note || '',
+      parentId: t.parentId ?? null,
+      imageIds: Array.isArray(t.imageIds) ? t.imageIds : [],
+      pdfFiles: Array.isArray(t.pdfFiles) ? t.pdfFiles : [],
       order: t.order ?? 0, createdAt: t.createdAt || new Date().toISOString(),
       updatedAt: t.updatedAt || new Date().toISOString(), deletedAt: t.deletedAt || null,
       attachments: Array.isArray(t.attachments) ? t.attachments : [],
     };
+    // 透传 base 未覆盖的未知字段，保证未来 schema 演进不再丢数据
+    return { ...t, ...base };
   }
   function normalizeChapter(c) {
-    return {
+    const base = {
       id: c.id, taskId: c.taskId, name: c.name || '未命名章节',
       book: c.book || '', part: c.part || '', note: c.note || '',
+      imageIds: Array.isArray(c.imageIds) ? c.imageIds : [],
+      pdfFiles: Array.isArray(c.pdfFiles) ? c.pdfFiles : [],
       order: c.order ?? 0, createdAt: c.createdAt || new Date().toISOString(),
       updatedAt: c.updatedAt || new Date().toISOString(), deletedAt: c.deletedAt || null,
       attachments: Array.isArray(c.attachments) ? c.attachments : [],
     };
+    return { ...c, ...base };
   }
   function normalizePoint(p) {
-    return {
-      id: p.id, chapterId: p.chapterId, content: p.content || '', explanation: p.explanation || '',
+    const base = {
+      id: p.id,
+      // 新版权威归属字段是 taskId，chapterId 为旧结构兼容回退，二者互为兜底
+      taskId: p.taskId ?? p.chapterId ?? null,
+      chapterId: p.chapterId ?? p.taskId ?? null,
+      content: p.content || '', explanation: p.explanation || '',
       imageIds: Array.isArray(p.imageIds) ? p.imageIds : [],
       compositeImageIds: Array.isArray(p.compositeImageIds) ? p.compositeImageIds : [],
       audioIds: Array.isArray(p.audioIds) ? p.audioIds : [],
       files: Array.isArray(p.files) ? p.files : [],
       attachments: Array.isArray(p.attachments) ? p.attachments : [],
+      // 卡片主题背景色（编辑页保存写入）：字符串色值，缺省空串
+      themeBg: typeof p.themeBg === 'string' ? p.themeBg : '',
       reviewCount: typeof p.reviewCount === 'number' ? p.reviewCount : 0,
       difficulty: typeof p.difficulty === 'number' ? p.difficulty : 5,
       intervalDays: typeof p.intervalDays === 'number' ? p.intervalDays : 0,
       nextReviewAt: p.nextReviewAt || new Date().toISOString(),
       reviewHistory: Array.isArray(p.reviewHistory) ? p.reviewHistory : [],
       isErrorProne: !!p.isErrorProne,
+      // 折叠前是否直接显示难度 / 复习次数（编辑页保存写入的布尔开关）
+      showDifficultyBeforeExpand: !!p.showDifficultyBeforeExpand,
+      showReviewCountBeforeExpand: !!p.showReviewCountBeforeExpand,
       tags: Array.isArray(p.tags) ? p.tags : [],
       order: p.order ?? 0,
       createdAt: p.createdAt || new Date().toISOString(),
       updatedAt: p.updatedAt || new Date().toISOString(),
       deletedAt: p.deletedAt || null,
-      manualReviewCount: !!p.manualReviewCount,
-      manualNextReviewAt: !!p.manualNextReviewAt,
+      // 手动复习标记：原样保留真实值（布尔或数字），不再用 !! 破坏数据
+      manualReviewCount: p.manualReviewCount,
+      manualNextReviewAt: p.manualNextReviewAt,
     };
+    // 透传 base 未覆盖的未知字段，杜绝「导出字段没同步到导入白名单」导致的丢字段
+    return { ...p, ...base };
   }
 
   const existingTasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
