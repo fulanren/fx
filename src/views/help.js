@@ -115,10 +115,43 @@ export function renderHelp() {
     </details>
   `));
 
-  container.appendChild(createSection('🔍 3. 批量查找替换与文本管理 (全局联动)', `
+  container.appendChild(createSection('🔍 3. 批量查找替换与特殊字符处理 (进阶)', `
     <div style="margin-bottom: 8px;"><b>👉 支持多种替换模式：</b><br>在批量选择页面，点击「🔍 查找替换」即可调出高级面板。支持<b>普通文本替换</b>和<b>序列自动替换</b>（如将 <code>1.</code> 批量转为 <code>一、</code>）。</div>
     <div style="margin-bottom: 8px;"><b>👉 序列递进与前后缀：</b><br>勾选“序列自动替换”后，可设置数字/中文/字母递进。还能自定义在数字前加符号（如 <code>(1)</code>）或在后加符号（如 <code>1、</code>）。支持指定特定序号（如只替换第 4、6、7 个）。</div>
     <div style="margin-bottom: 8px;"><b>👉 常用场景一键套用：</b><br>内置了 9 种超实用场景（删混合序号、删空行、去首尾空格等），点击「📋 套用」即可一键填入，无需手写正则表达式。</div>
+
+    <div style="margin-top: 12px; margin-bottom: 8px; border-top: 1px dashed rgba(0,0,0,.1); padding-top: 12px;"><b>👉 极客教程：如何查找换行、空格等特殊字符？</b><br>
+    查找框内置了正则表达式（RegExp）引擎。直接打字搜不到“换行”或“Tab 空白”，必须输入特定的代码：</div>
+    
+    <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px;">
+      <thead><tr style="background: rgba(142,202,230,.1);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 90px;">查找目标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 100px;">输入代码</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">举例说明与进阶用法</th></tr></thead>
+      <tbody>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">换行符</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;"><code>\\n</code></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">输入 <code>\\n</code> 即可匹配所有换行。如果想删除“空行”（连续两个换行），查找框输入 <code>\\n\\n</code>，替换框留空即可。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">所有空白符</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;"><code>\\s</code></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">匹配空格、Tab 制表符、换行等一切看不见的空白。输入 <code>\\s+</code> 可以匹配连续的一大段空白。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">行首位置</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;"><code>^</code></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">比如你想在所有段落的开头加上一个符号，查找框输入 <code>^</code>，替换框输入 <code>★ </code>。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">行尾位置</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;"><code>$</code></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">比如你想在每句话结尾加句号，查找框输入 <code>$</code>，替换框输入 <code>。</code>。</td></tr>
+      </tbody>
+    </table>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">💡 实战场景 1：如何把从 PDF 复制的“超级多回车”变成“单个回车”？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">
+        从 PDF 复制文字时，经常会带有一大堆空行。<br>
+        1. 查找框输入：<code>(\\n)\\s*\\n</code><br>
+        2. 替换框输入：<code>\\n</code><br>
+        3. 点【全部替换】。这会把所有的连续多个换行，全部强制压缩成 1 个换行。
+      </div>
+    </details>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">💡 实战场景 2：如何把文字前后的所有空格都删掉？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">
+        1. 查找框输入：<code>^\\s+|\\s+$</code><br>
+        2. 替换框留空。<br>
+        3. 点【全部替换】。这代表“清除每一行开头的所有空白”以及“清除每一行末尾的所有空白”。
+      </div>
+    </details>
+
     <div style="margin-bottom: 8px;"><b>👉 历史撤销栈：</b><br>在排版的工具栏左侧，点击「撤销历史记录」，会弹出所有操作的时间线，支持一键回滚到特定的状态。</div>
   `));
 
