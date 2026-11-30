@@ -238,10 +238,14 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+
+      // 状态变量：默认选择“不处理”
+      let cleanMode = 'none';
+
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
 
-        // 第一排：带格式粘贴 / 纯文本粘贴（只去格式）
+        // 第一排：带格式粘贴 / 纯文本粘贴
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '12px' } }, [
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
@@ -277,68 +281,60 @@ export function buildTextToolbar(ctx, extraButtons = []) {
                 const text = await navigator.clipboard.readText();
                 if (!text) return toastError('剪贴板为空');
                 ctx.activeEditor.focus();
-                document.execCommand('insertText', false, text);
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本（仅去花样）');
+
+                let finalText = text;
+                if (cleanMode === 'space') finalText = text.replace(/\s+/g, ' ').trim();
+                if (cleanMode === 'newline') finalText = text.replace(/[\r\n]+/g, '');
+                if (cleanMode === 'all') finalText = text.replace(/\s+/g, '').trim();
+
+                // 抛弃 execCommand，使用原生的 Range 插入，防止样式污染导致换行
+                const sel = window.getSelection();
+                if (sel.rangeCount > 0) {
+                  const range = sel.getRangeAt(0);
+                  range.deleteContents();
+                  const textNode = document.createTextNode(finalText);
+                  range.insertNode(textNode);
+                  range.setStartAfter(textNode);
+                  range.collapse(true);
+                  sel.removeAllRanges();
+                  sel.addRange(range);
+                } else {
+                  ctx.activeEditor.appendChild(document.createTextNode(finalText));
+                }
+
+                syncActiveForm(); saveExplainRange(); queueSave();
+                toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）');
               } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
             }
           })
         ]),
 
-        // 分割线与提示文字
+        // 分割线与单选提示
         el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginBottom: '12px' } }),
-        el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（自动转为纯文本处理）：' }),
+        el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅影响纯文本粘贴）：' }),
 
-        // 第二排：深度净化选项
-        el('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', marginBottom: '16px' } }, [
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '仅去空格',
-            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
-            onClick: async () => {
-              mask.remove();
-              try {
-                const text = await navigator.clipboard.readText();
-                if (!text) return toastError('剪贴板为空');
-                ctx.activeEditor.focus();
-                // 将所有的 \s+（连续空白、空格、制表符、换行）替换为一个空格
-                const cleanText = text.replace(/\s+/g, ' ').trim();
-                document.execCommand('insertText', false, cleanText);
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去所有空格）');
-              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
-            }
-          }),
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '仅去换行',
-            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
-            onClick: async () => {
-              mask.remove();
-              try {
-                const text = await navigator.clipboard.readText();
-                if (!text) return toastError('剪贴板为空');
-                ctx.activeEditor.focus();
-                // 将所有换行 \n \r 替换为空，让整段文字变成单行
-                const cleanText = text.replace(/[\r\n]+/g, '');
-                document.execCommand('insertText', false, cleanText);
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去所有换行）');
-              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
-            }
-          }),
-          // 默认高亮推荐项：去格式 + 去空格 + 去换行
-          el('button', {
-            class: 'btn btn-sm btn-primary', text: '彻底净化',
-            style: { flex: '1', padding: '6px 0', fontSize: '12px', minHeight: '28px' },
-            onClick: async () => {
-              mask.remove();
-              try {
-                const text = await navigator.clipboard.readText();
-                if (!text) return toastError('剪贴板为空');
-                ctx.activeEditor.focus();
-                // 去除所有空白和换行，变成连贯的一段话
-                const cleanText = text.replace(/\s+/g, '').trim();
-                document.execCommand('insertText', false, cleanText);
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴（去格式、空格与换行）');
-              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
-            }
-          })
+        // 单选组
+        el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center', marginBottom: '16px' } }, [
+          // 保留原样
+          el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
+            el('input', { type: 'radio', name: 'cleanMode', value: 'none', checked: true, onChange: () => cleanMode = 'none' }),
+            '保留空格、换行'
+          ]),
+          // 仅去空格
+          el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
+            el('input', { type: 'radio', name: 'cleanMode', value: 'space', onChange: () => cleanMode = 'space' }),
+            '仅去空格'
+          ]),
+          // 仅去换行
+          el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
+            el('input', { type: 'radio', name: 'cleanMode', value: 'newline', onChange: () => cleanMode = 'newline' }),
+            '仅去换行'
+          ]),
+          // 彻底净化
+          el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
+            el('input', { type: 'radio', name: 'cleanMode', value: 'all', onChange: () => cleanMode = 'all' }),
+            '彻底净化'
+          ])
         ]),
 
         // 第三排：全选 / 取消
@@ -1996,6 +1992,26 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
     document.execCommand('styleWithCSS', false, true);
 
+    // 提取自定义包裹的通用函数，彻底解决换行问题
+    const insertCustomSpan = (styleStr) => {
+      if (sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const frag = range.extractContents();
+      const span = document.createElement('span');
+      // 强制行内显示，禁止断裂
+      span.style.cssText = `display: inline-block; white-space: nowrap; ${styleStr}`;
+      span.appendChild(frag);
+
+      range.insertNode(span);
+
+      // 恢复选中状态
+      const newRange = document.createRange();
+      newRange.selectNodeContents(span);
+      sel.removeAllRanges();
+      sel.addRange(newRange);
+      ctx.savedRange = newRange.cloneRange();
+    };
+
     if (command === 'foreColor') document.execCommand('foreColor', false, value);
     else if (command === 'hiliteColor') document.execCommand('hiliteColor', false, value);
     else if (command === 'bold') document.execCommand('bold', false, null);
@@ -2003,11 +2019,13 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     else if (command === 'underline') document.execCommand('underline', false, null);
     else if (command === 'removeFormat') document.execCommand('removeFormat', false, null);
     else if (command === 'insertHTML') document.execCommand('insertHTML', false, value);
-    else if (command === 'mark-line-single') document.execCommand('insertHTML', false, `<span style="text-decoration: underline; text-decoration-color: ${value}; text-decoration-thickness: 2px;">${sel.toString()}</span>`);
-    else if (command === 'mark-line-double') document.execCommand('insertHTML', false, `<span style="border-bottom: 3px double ${value}; padding-bottom: 2px;">${sel.toString()}</span>`);
-    else if (command === 'mark-line-wave') document.execCommand('insertHTML', false, `<span style="text-decoration: underline wavy ${value}; text-decoration-skip-ink: none;">${sel.toString()}</span>`);
-    else if (command === 'mark-line-dotted') document.execCommand('insertHTML', false, `<span style="border-bottom: 2px dotted ${value}; padding-bottom: 1px;">${sel.toString()}</span>`);
-    else if (command === 'mark-line-thick') document.execCommand('insertHTML', false, `<span style="border-bottom: 3px solid ${value}; padding-bottom: 1px;">${sel.toString()}</span>`);
+
+    // 以下划线为例，全部改用原生节点包裹
+    else if (command === 'mark-line-single') insertCustomSpan(`text-decoration: underline; text-decoration-color: ${value}; text-decoration-thickness: 2px;`);
+    else if (command === 'mark-line-double') insertCustomSpan(`border-bottom: 3px double ${value}; padding-bottom: 2px;`);
+    else if (command === 'mark-line-wave') insertCustomSpan(`text-decoration: underline wavy ${value}; text-decoration-skip-ink: none;`);
+    else if (command === 'mark-line-dotted') insertCustomSpan(`border-bottom: 2px dotted ${value}; padding-bottom: 1px;`);
+    else if (command === 'mark-line-thick') insertCustomSpan(`border-bottom: 3px solid ${value}; padding-bottom: 1px;`);
 
     syncActiveForm();
     saveExplainRange();
