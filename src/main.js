@@ -1026,9 +1026,14 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       if (!folderName || !folderName.trim()) return;
       let finalName = folderName.trim();
 
-      // 1. 同级重名自动加 (1)
-      const siblings = currentFolderId
-        ? store.getTasks().filter(t => t.parentId === currentFolderId)
+      // 强行从 URL 中提取当前的文件夹 ID
+      const currentTaskId = window.location.hash.includes('#/folder/')
+        ? window.location.hash.split('#/folder/')[1].split('?')[0]
+        : null;
+
+      // 严格限定在当前层级查重（只找同一个 parentId 下的）
+      const siblings = currentTaskId
+        ? store.getTasks().filter(t => t.parentId === currentTaskId)
         : store.getTasks().filter(t => !t.parentId);
 
       let baseName = finalName;
@@ -1038,38 +1043,31 @@ export function renderFAB(viewContainer, currentFolderId = null) {
         counter++;
       }
 
-      // 2. 创建文件夹并拿到新文件夹对象
-      const newTask = store.createTask({ name: finalName, parentId: currentFolderId });
-      toastSuccess(`文件夹「${finalName}」创建成功`);
+      // 创建文件夹，注意这里传的 parentId
+      const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
+      toastSuccess(`文件夹「${finalName}」已创建`);
 
-      // 3. 刷新页面
-      if (currentFolderId) {
-        navigate(`#/folder/${currentFolderId}`);
+      // 刷新页面
+      if (currentTaskId) {
+        navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
       } else {
-        if (typeof renderHome === 'function') renderHome();
+        navigate(`#/?focusId=${newTask.id}`);
       }
 
-      // 4.延迟一小会儿，等 DOM 渲染出来后，强行滚动到新建的文件夹位置
+      // 页面刷新后，强行把视觉滚动到刚刚建好的那个文件夹上
       setTimeout(() => {
-        // 假设你的文件夹卡片 DOM 上有一个 id，或者用文字去匹配
-        // 我们通过查找包含该名字的元素来定位
-        const allCards = document.querySelectorAll('.card');
-        let targetEl = null;
-        for (let el of allCards) {
-          if (el.textContent.includes(finalName)) {
-            targetEl = el;
-            break;
-          }
-        }
+        // 查找页面上所有包含这个新名字的卡片
+        const allCards = Array.from(document.querySelectorAll('.card'));
+        const targetCard = allCards.find(card => card.textContent.includes(finalName));
 
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          // 顺便给它个高亮闪烁提示
-          targetEl.style.transition = 'background 0.5s';
-          targetEl.style.background = 'rgba(142,202,230,0.3)';
-          setTimeout(() => { targetEl.style.background = 'transparent'; }, 1500);
+        if (targetCard) {
+          targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          // 加个淡蓝色闪烁，告诉用户“我在这里”
+          targetCard.style.transition = 'background 0.5s';
+          targetCard.style.background = 'rgba(142,202,230,0.3)';
+          setTimeout(() => { targetCard.style.background = 'transparent'; }, 1500);
         }
-      }, 150);
+      }, 200); // 延迟 200ms 等待 DOM 渲染完毕
     }
   }));
 

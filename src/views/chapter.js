@@ -706,18 +706,38 @@ export function renderFolderDetail({ params, query }) {
     points.forEach(p => list.appendChild(pointCard(p, folderId)));
     view.appendChild(list);
 
-    // 新增卡片后的自动定位
+    // 在列表渲染完毕后，执行自动定位
     const focusId = query?.focusId;
     if (focusId) {
+      // 使用双重延迟确保 DOM 完全撑开
       setTimeout(() => {
-        const targetEl = document.getElementById(`point-card-${focusId}`);
+        let targetEl = document.getElementById(`point-card-${focusId}`);
+        if (!targetEl) {
+          const allCards = Array.from(document.querySelectorAll('.card'));
+          targetEl = allCards.find(el => el.innerHTML.includes(focusId));
+        }
+
         if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          // 1. 先尝试自带平滑滚动
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'end' });
+
+          // 2. 100ms 后检查，如果还没到底，直接强行拉到底！
+          setTimeout(() => {
+            const viewContainer = document.getElementById('view');
+            if (viewContainer) {
+              // 检查当前卡片距离底部的距离
+              const rect = targetEl.getBoundingClientRect();
+              // 如果卡片所在的底部位置超过了视野，或者由于有些子元素撑开没滚到位，直接强制滚到底
+              viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });
+            }
+          }, 100);
+
+          // 高亮提示
           targetEl.style.transition = 'background 0.5s';
           targetEl.style.background = 'rgba(142,202,230,0.3)';
           setTimeout(() => { targetEl.style.background = 'transparent'; }, 1500);
         }
-      }, 150);
+      }, 200);
     }
 
     if (!ptMulti && typeof makeSortable === 'function') {
@@ -812,8 +832,30 @@ function pointCard(p, folderId) {
         renderFolderDetail({ params: { taskId: folderId } });
         return;
       }
+
       isExpanded = !isExpanded;
       contentBox.style.display = isExpanded ? 'block' : 'none';
+
+      // 精准滚到当前卡片的底部
+      if (isExpanded) {
+        setTimeout(() => {
+          const viewContainer = document.getElementById('view');
+          if (viewContainer) {
+            // 获取当前卡片的物理位置
+            const cardRect = card.getBoundingClientRect();
+            const viewRect = viewContainer.getBoundingClientRect();
+
+            // 计算卡片底部相对于视口底部的差值
+            const scrollDistance = cardRect.bottom - viewRect.bottom + 60;
+
+            // 在当前滚动位置的基础上，加上这段差值
+            viewContainer.scrollTo({
+              top: viewContainer.scrollTop + scrollDistance,
+              behavior: 'smooth'
+            });
+          }
+        }, 50);
+      }
     },
     style: {
       display: 'flex',
@@ -2599,7 +2641,6 @@ export function taskCard(task, currentFolderId, depth = 0) {
           style: { cursor: 'pointer', color: 'var(--text-2)', fontSize: '12px', padding: '2px 6px', userSelect: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' },
           text: isCollapsed ? '▸' : '▾',
           onClick: (e) => {
-            // 彻底阻断事件冒泡，防止触发外层卡片的跳转
             e.preventDefault();
             e.stopPropagation();
 
@@ -2613,15 +2654,28 @@ export function taskCard(task, currentFolderId, depth = 0) {
             }
             localStorage.setItem('kg_collapsed_folders', JSON.stringify([...set]));
 
-            // 不再刷新整个页面，而是直接找旁边的 subContainer 进行切换
             const thisCard = e.target.closest('.card');
             if (thisCard && thisCard.nextElementSibling && thisCard.nextElementSibling.classList.contains('sub-folder-container')) {
               const subContainer = thisCard.nextElementSibling;
               const isHidden = subContainer.style.display === 'none';
               subContainer.style.display = isHidden ? 'flex' : 'none';
               e.target.textContent = isHidden ? '▾' : '▸';
+
+              // 如果是展开状态，精准滚动到当前文件夹的底部
+              if (isHidden) {
+                setTimeout(() => {
+                  const viewContainer = document.getElementById('view');
+                  if (viewContainer) {
+                    // 获取刚展开的 subContainer 的位置
+                    const rect = subContainer.getBoundingClientRect();
+                    // 计算它的底部相对于滚动容器的偏移量
+                    const targetY = rect.bottom + viewContainer.scrollTop - viewContainer.clientHeight + 60;
+                    viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
+                  }
+                }, 50);
+              }
+
             } else {
-              // 兜底：如果没有找到子容器，再尝试重绘
               if (window.currentPageRefresh) window.currentPageRefresh();
             }
           }
@@ -2645,18 +2699,54 @@ export function taskCard(task, currentFolderId, depth = 0) {
         // 卡片数量统计
         el('span', { style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' }, text: `💡 ${totalPointCount} 张卡片` }),
 
-        // 下面是你原有的操作按钮
         !isBatchMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '🏷️', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '管理状态标签', onClick: (e) => { e.stopPropagation(); showStatusTagManager(task); } }) : null,
         !isBatchMode ? el('button', {
           class: 'btn btn-sm btn-ghost', text: '➕📁', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '新建子文件夹',
           onClick: (e) => {
             e.stopPropagation();
-            const name = prompt('输入子文件夹名称：');
-            if (name && name.trim()) {
-              store.createTask({ name: name.trim(), parentId: task.id });
-              toastSuccess('子文件夹已创建');
-              if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal(); else window.location.reload();
+            let folderName = prompt('输入子文件夹名称：');
+            if (!folderName || !folderName.trim()) return;
+            let finalName = folderName.trim();
+
+            // 在当前父级（task.id）下进行重名查重
+            const siblings = store.getTasks().filter(t => t.parentId === task.id && !t.deletedAt);
+            let baseName = finalName;
+            let counter = 1;
+            while (siblings.some(t => t.name === finalName)) {
+              finalName = `${baseName} (${counter})`;
+              counter++;
             }
+
+            // 强制把 parentId 设为当前 task.id
+            const newTask = store.createTask({ name: finalName, parentId: task.id });
+            toastSuccess(`子文件夹「${finalName}」已创建`);
+
+            // 展开当前父文件夹，防止建了看不见
+            let collapsedList = [];
+            try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (err) { }
+            const set = new Set(collapsedList);
+            if (set.has(task.id)) {
+              set.delete(task.id);
+              localStorage.setItem('kg_collapsed_folders', JSON.stringify([...set]));
+            }
+
+            // 局部刷新当前 DOM，不跳转页面
+            if (typeof window.currentPageRefresh === 'function') {
+              window.currentPageRefresh();
+            } else if (window.location.hash.includes('#/folder/')) {
+              const currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
+              window.location.hash = `#/folder/${currentFolderId}`;
+            } else {
+              window.location.reload();
+            }
+
+            // 新建后，自动滚到下方，让你一眼看到它
+            setTimeout(() => {
+              const viewContainer = document.getElementById('view');
+              if (viewContainer) {
+                viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });
+              }
+            }, 100);
           }
         }) : null,
         !isBatchMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '✏️', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '编辑文件夹', onClick: (e) => { e.stopPropagation(); navigate(`#/edit-task/${task.id}`); } }) : null,

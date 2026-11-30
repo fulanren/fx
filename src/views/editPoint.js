@@ -2909,8 +2909,10 @@ export function renderEditPoint({ params, query }) {
       finalTaskId = null;
     }
 
+    let finalPointId = params.id; // 默认是编辑的卡片 ID
+
     if (isNew) {
-      store.createPoint({
+      const newPoint = store.createPoint({
         taskId: finalTaskId,
         content: form.content.trim(),
         explanation: cleanExplanation,
@@ -2920,6 +2922,8 @@ export function renderEditPoint({ params, query }) {
         showReviewCountBeforeExpand: finalShowCount,
         imageIds: incomingImageId ? [incomingImageId] : []
       });
+      // 新建时直接拿返回的 ID
+      finalPointId = newPoint.id;
       toastSuccess('卡片已保存');
     } else {
       store.updatePoint(params.id, {
@@ -2952,16 +2956,12 @@ export function renderEditPoint({ params, query }) {
     // 跳转前再次强行清空所有可能残留的遮罩！
     document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
 
-    // 跳转到新的 #/folder/ 路由
+    // 跳转到新的路由，并带上精准的 focusId
     if (currentTaskId) {
-      let targetId = params.id;
-      if (isNew) {
-        const pts = store.getPoints(currentTaskId);
-        targetId = pts[pts.length - 1]?.id;
-      }
-      navigate(`#/folder/${currentTaskId}?focusId=${targetId}`);
+      navigate(`#/folder/${currentTaskId}?focusId=${finalPointId}`);
     } else {
-      navigate('#/');
+      // 如果是散落卡片，也带上 focusId 回首页
+      navigate(`#/?focusId=${finalPointId}`);
     }
 
     // 延迟解锁，防止跳转还没完成时触发了页面重绘
