@@ -245,7 +245,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '8px' } }, [
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' }, // 👈 压缩高度
+            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
             onClick: async () => {
               mask.remove();
               try {
@@ -270,23 +270,15 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '纯文本粘贴',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' }, //  压缩高度
+            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
             onClick: async () => {
               mask.remove();
               try {
                 const text = await navigator.clipboard.readText();
                 if (!text) return toastError('剪贴板为空');
                 ctx.activeEditor.focus();
-
-                // 将连续的多个换行/空白替换为一个换行或空格
-                // 将 \r\n 替换为 \n，再将 3 个以上的连续换行压缩成 1 个
-                const cleanText = text.replace(/\r\n/g, '\n').replace(/\n{2,}/g, '\n').replace(/\n\s*\n/g, '\n');
-
-                // 如果是纯文本，使用 insertText 会比较安全，或者用 insertHTML 配 <br>
-                const safeHtml = cleanText.replace(/\n/g, '<br>');
-                document.execCommand('insertHTML', false, safeHtml);
-
-                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本(去除多余换行)');
+                document.execCommand('insertText', false, text);
+                syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已粘贴纯文本');
               } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
             }
           })
@@ -296,7 +288,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center' } }, [
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '全选',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' }, // 👈 压缩高度
+            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
             onClick: () => {
               mask.remove(); ctx.activeEditor.focus();
               const range = document.createRange(); range.selectNodeContents(ctx.activeEditor);
@@ -306,7 +298,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '取消',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' }, // 👈 压缩高度
+            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
             onClick: () => mask.remove()
           })
         ])

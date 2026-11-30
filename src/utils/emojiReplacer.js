@@ -52,7 +52,10 @@ function replaceNode(node) {
             span.innerHTML = text;
             span.style.display = 'inline-flex';
             span.style.alignItems = 'center';
-            node.parentNode.replaceChild(span, node);
+            // 如果节点还在 DOM 树上，才进行替换
+            if (node.parentNode) {
+                node.parentNode.replaceChild(span, node);
+            }
         }
         return;
     }
