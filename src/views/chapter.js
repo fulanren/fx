@@ -682,12 +682,27 @@ export function renderFolderDetail({ params, query }) {
   } else if (points.length > 0) {
     const list = el('div', {
       id: 'point-list', style: {
-        marginTop: '0px',   // 消除列表上方的默认间距
-        paddingTop: '0px'   // 消除内边距
+        marginTop: '0px',
+        paddingTop: '0px'
       }
     });
     points.forEach(p => list.appendChild(pointCard(p, folderId)));
     view.appendChild(list);
+
+    // 新增卡片后的自动定位
+    const focusId = query?.focusId;
+    if (focusId) {
+      setTimeout(() => {
+        const targetEl = document.getElementById(`point-card-${focusId}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          targetEl.style.transition = 'background 0.5s';
+          targetEl.style.background = 'rgba(142,202,230,0.3)';
+          setTimeout(() => { targetEl.style.background = 'transparent'; }, 1500);
+        }
+      }, 150);
+    }
+
     if (!ptMulti && typeof makeSortable === 'function') {
       makeSortable(list, '.card', (orderedIds) => {
         store.reorderPoints(folderId, orderedIds);
@@ -699,6 +714,36 @@ export function renderFolderDetail({ params, query }) {
   // ================= 悬浮球 =================
   if (!ptMulti) {
     renderFAB(view, folderId);
+  }
+
+  // 1. 如果是从 URL 传来的新建/编辑目标
+  const targetId = query?.focusId;
+
+  if (targetId) {
+    setTimeout(() => {
+      const targetEl = document.getElementById(`point-card-${targetId}`);
+      if (targetEl) {
+        // 平滑滚动到目标卡片，并居中
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+        // 顺便给它加个高亮闪烁，告诉用户“我在这”
+        targetEl.style.transition = 'background 0.5s';
+        targetEl.style.background = 'rgba(142,202,230,0.3)';
+        setTimeout(() => { targetEl.style.background = 'transparent'; }, 1500);
+      }
+    }, 150); // 延迟 150ms，等 DOM 渲染完成
+  } else {
+    // 2. 如果没传目标，但用户是从编辑页退回来的，可以记在 sessionStorage 里
+    const lastEditedId = sessionStorage.getItem('kg_last_edited_point');
+    if (lastEditedId) {
+      setTimeout(() => {
+        const targetEl = document.getElementById(`point-card-${lastEditedId}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          sessionStorage.removeItem('kg_last_edited_point');
+        }
+      }, 150);
+    }
   }
 }
 
@@ -834,7 +879,7 @@ function pointCard(p, folderId) {
   if (p.explanation) {
     // 读取编辑卡片时存的背景色，如果没有就用透明
     const bgStyle = p.themeBg || 'transparent';
-    
+
     contentBox.appendChild(el('div', {
       style: {
         fontSize: '14px',
@@ -890,6 +935,7 @@ function pointCard(p, folderId) {
   card.appendChild(contentBox);
 
   const container = el('div', {
+    id: `point-card-${p.id}`, // 给每张卡片分配唯一的 ID，用于后续定位
     class: 'point-card-container',
     style: {
       marginTop: '0px',

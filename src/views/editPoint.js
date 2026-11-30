@@ -606,7 +606,7 @@ export function renderEditPoint({ params, query }) {
       whiteSpace: 'pre-wrap', fontSize: '15px', lineHeight: '1.6',
       userSelect: 'text',
       pointerEvents: 'auto',
-      WebkitTouchCallout: 'none' // 屏蔽 iOS Safari 原生的长按菜单弹窗
+      WebkitTouchCallout: 'default' // 把 none 改成 default，恢复系统默认长按行为
     },
 
     onInput: (e) => {
@@ -636,17 +636,6 @@ export function renderEditPoint({ params, query }) {
         return;
       }
       form.explanation = explainInput.innerHTML;
-    },
-
-    // 拦截右键菜单和长按菜单
-    onContextMenu: (e) => {
-      e.preventDefault();
-    },
-    onTouchStart: (e) => {
-      // 增加防误触，让选中文字更顺滑
-      if (e.cancelable && !window.getSelection().toString()) {
-        // 这里不要直接 preventDefault，否则会导致光标无法移动
-      }
     }
   });
 
@@ -2860,7 +2849,13 @@ export function renderEditPoint({ params, query }) {
 
     // 跳转到新的 #/folder/ 路由
     if (currentTaskId) {
-      navigate(`#/folder/${currentTaskId}`);
+      // 如果新建卡片，抓取最新卡片的 id；如果是编辑，直接用 params.id
+      let targetId = params.id;
+      if (isNew) {
+        const pts = store.getPoints(currentTaskId);
+        targetId = pts[pts.length - 1]?.id;
+      }
+      navigate(`#/folder/${currentTaskId}?focusId=${targetId}`);
     } else {
       navigate('#/');
     }
@@ -2881,7 +2876,7 @@ export function renderEditPoint({ params, query }) {
 
     // 跳转到新的 #/folder/ 路由
     if (currentTaskId) {
-      navigate(`#/folder/${currentTaskId}`);
+      navigate(`#/folder/${currentTaskId}?focusId=${params.id}`);
     } else {
       navigate('#/');
     }
