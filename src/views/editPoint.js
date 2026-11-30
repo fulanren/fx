@@ -223,7 +223,7 @@ export function renderEditPoint({ params, query }) {
 
   if (!original) { navigate('#/'); return; }
   // 同时兼容 taskId 和 chapterId
-  const currentTaskId = isNew
+  let currentTaskId = isNew
     ? (query.taskId || query.chapterId)
     : (original.taskId || original.chapterId);
   // 记录各个模块的折叠状态（默认全收起）
@@ -289,6 +289,12 @@ export function renderEditPoint({ params, query }) {
     onInput: (e) => { form.content = e.target.innerHTML; queueSave(); },
     onKeyDown: (e) => {
       if (e.key === 'Enter') {
+        // 如果有弹窗遮罩，直接拦截 Enter
+        if (document.querySelector('.confirm-mask')) {
+          e.preventDefault();
+          return;
+        }
+
         e.preventDefault();
         document.execCommand('insertLineBreak', false, null);
         form.content = contentInput.innerHTML;
@@ -616,6 +622,12 @@ export function renderEditPoint({ params, query }) {
 
     onKeyDown: (e) => {
       if (e.key === 'Enter') {
+        // 如果有弹窗遮罩，直接拦截 Enter
+        if (document.querySelector('.confirm-mask')) {
+          e.preventDefault();
+          return;
+        }
+
         e.preventDefault();
         document.execCommand('insertLineBreak', false, null);
         form.explanation = explainInput.innerHTML;
@@ -1647,28 +1659,43 @@ export function renderEditPoint({ params, query }) {
         onClick: () => {
           const folderName = prompt('新建文件夹名称：');
           if (!folderName || !folderName.trim()) return;
-          const finalName = folderName.trim();
-          let folders = [];
-          try { folders = JSON.parse(localStorage.getItem('kg_all_folders') || '[]'); } catch { }
-          if (!folders.includes(finalName)) {
-            folders.push(finalName);
-            localStorage.setItem('kg_all_folders', JSON.stringify(folders));
+          let finalName = folderName.trim();
+
+          // 重名检测机制
+          const allTasks = store.getTasks() || [];
+          let counter = 1;
+          let baseName = finalName;
+          // 如果已经存在这个名字，就自动加 (1)、(2)
+          while (allTasks.some(t => t.name === finalName && !t.deletedAt)) {
+            finalName = `${baseName} (${counter})`;
+            counter++;
           }
+
+          // 1. 真正创建文件夹
+          const newTask = store.createTask({ name: finalName });
+
+          // 2. 将当前卡片绑定到新文件夹
+          currentTaskId = newTask.id;
+
+          // 3. 如果是编辑已经存在的卡片，立刻把它的 taskId 更新到数据库
+          if (params.id && !isNew) {
+            store.updatePoint(params.id, {
+              taskId: newTask.id,
+              chapterId: newTask.id
+            });
+          }
+
+          toastSuccess(`文件夹「${finalName}」已创建，并关联当前卡片`);
+          renderFolderSelector();
+
+          // 4. 图片迁移逻辑保持原样
           const pt = store.getPoint(params.id);
           if (pt && pt.imageIds && pt.imageIds.length > 0) {
-            toastSuccess(`正在将图片移入「${finalName}」...`);
             Promise.all(pt.imageIds.map(id => dbGet('images', id))).then(async recs => {
               for (const rec of recs) {
                 if (rec) { rec.group = finalName; await dbPut('images', rec); }
               }
-              toastSuccess(`已成功归入「${finalName}」`);
-              if (typeof onRefresh === 'function') onRefresh();
-              else window.location.reload();
             });
-          } else {
-            toastSuccess(`文件夹「${finalName}」已创建`);
-            if (typeof onRefresh === 'function') onRefresh();
-            else window.location.reload();
           }
         }
       }),
@@ -2734,7 +2761,12 @@ export function renderEditPoint({ params, query }) {
   };
 
   async function doSave() {
+    // 增加保存锁，防止用户连按 Enter 导致多次弹窗叠加
+    if (window.__isSavingPoint) return;
+    window.__isSavingPoint = true;
+
     cleanTempHighlights();
+
     // 强行从 DOM 抓取最新的内容，防止因未触发 input 事件导致 form 为空
     if (contentInput.tagName === 'TEXTAREA') {
       form.content = contentInput.value;
@@ -2753,14 +2785,14 @@ export function renderEditPoint({ params, query }) {
     if (!plainTextContent) {
       setStatus('请填写内容', 'failed');
       contentInput.focus();
-      toastError('内容不能为空'); // 加上提示，防止按了没反应
+      toastError('内容不能为空');
+      window.__isSavingPoint = false; // 解锁
       return;
     }
 
-    // 直接从 DOM 读取勾选框状态，不依赖 form 缓存
+    // 直接从 DOM 读取勾选框状态
     const diffCheckbox = document.querySelector('input[type="checkbox"][data-key="showDiff"]');
     const countCheckbox = document.querySelector('input[type="checkbox"][data-key="showCount"]');
-
     const finalShowDiff = diffCheckbox ? diffCheckbox.checked : false;
     const finalShowCount = countCheckbox ? countCheckbox.checked : false;
 
@@ -2770,7 +2802,7 @@ export function renderEditPoint({ params, query }) {
     }
     let cleanExplanation = form.explanation || '';
 
-    // 保存时，把可视化的公式节点洗回纯文本的 $...$ 格式
+    // 把可视化的公式节点洗回纯文本的 $...$ 格式
     cleanExplanation = cleanExplanation.replace(/<span class="math-node"[^>]*data-latex="([^"]+)"[^>]*>.*?<\/span>/g, (match, latex) => {
       const decodedLatex = latex.replace(/&quot;/g, '"');
       return ` $${decodedLatex}$ `;
@@ -2786,28 +2818,100 @@ export function renderEditPoint({ params, query }) {
     const currentBg = explainInput.style.backgroundColor;
     const finalBg = (currentBg && currentBg !== 'var(--card)' && currentBg !== 'transparent' && currentBg !== 'rgba(0, 0, 0, 0)') ? currentBg : '';
 
-    // 卡片重名检测：严格限定在“同一归属范围”内比对。
+    // 卡片重名检测
     const allLive = store.getPoints();
     const currentFolderPoints = currentTaskId
-      ? allLive.filter(p => p.taskId === currentTaskId || p.chapterId === currentTaskId)
-      : allLive.filter(p => !p.taskId && !p.chapterId);
+      ? allLive.filter(p => p.taskId === currentTaskId)
+      : allLive.filter(p => !p.taskId);
 
-    const isDuplicate = currentFolderPoints.some(p => {
-      if (!isNew && p.id === params.id) return false;
-      // 处理纯文本比较，防止富文本标签干扰
+    let isDuplicate = currentFolderPoints.some(p => {
+      if (!isNew && p.id === params.id) return false; // 排除自己
       const pCleanContent = (p.content || '').replace(/<[^>]+>/g, '').trim();
       return pCleanContent === plainTextContent;
     });
 
     if (isDuplicate) {
-      setStatus('当前文件夹已存在同名卡片', 'failed');
-      toastError('当前文件夹已存在同名卡片！');
-      return;
+      // 定义一个 Promise 来接管确认框
+      const confirmRename = await new Promise((resolve) => {
+        // 调用你的弹窗组件
+        const confirmPromise = confirmBox({
+          title: '存在同名卡片',
+          message: '当前文件夹已存在同名卡片，是否自动添加 (1) 后缀并保存？',
+          confirmText: '确认添加',
+          cancelText: '取消保存'
+        });
+
+        // 监听键盘事件：按下 Enter 直接等同于点击“确认”
+        const handleEnter = (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            // 手动移除弹窗遮罩
+            document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
+            document.removeEventListener('keydown', handleEnter, true);
+            resolve(true); // 返回确认
+          }
+        };
+
+        // 在捕获阶段注册 Enter 监听
+        document.addEventListener('keydown', handleEnter, true);
+
+        // 等待 confirmBox 的结果
+        confirmPromise.then((res) => {
+          document.removeEventListener('keydown', handleEnter, true);
+          resolve(res);
+        });
+      });
+
+      // 无论点击哪个按钮，强制物理清除所有可能残留的弹窗遮罩
+      document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
+
+      if (confirmRename) {
+        // 自动递增重名
+        let baseName = plainTextContent;
+        let counter = 1;
+        let finalName = `${baseName} (${counter})`;
+
+        // 循环确保新名字也不重复
+        while (currentFolderPoints.some(p => {
+          if (!isNew && p.id === params.id) return false; // 依然排除自己
+          const pClean = (p.content || '').replace(/<[^>]+>/g, '').trim();
+          return pClean === finalName;
+        })) {
+          counter++;
+          finalName = `${baseName} (${counter})`;
+        }
+
+        // 将新名字替换掉原本的内容
+        form.content = finalName;
+        plainTextContent = finalName; // 同步更新纯文本
+
+        // 重新从 DOM 中抓取新内容，防止富文本标签被冲掉
+        if (contentInput.tagName === 'TEXTAREA') {
+          contentInput.value = finalName;
+        } else {
+          contentInput.innerHTML = finalName;
+        }
+
+        // 更新完名字后，强行把标记改成“非重名”，直接放行！
+        isDuplicate = false;
+
+      } else {
+        // 用户点了取消
+        setStatus('已取消保存', 'failed');
+        return;
+      }
+    }
+
+    // 动态获取归属文件夹
+    let finalTaskId = currentTaskId;
+    if (typeof finalTaskId === 'undefined') {
+      finalTaskId = null;
     }
 
     if (isNew) {
       store.createPoint({
-        taskId: currentTaskId,
+        taskId: finalTaskId,
         content: form.content.trim(),
         explanation: cleanExplanation,
         themeBg: finalBg,
@@ -2819,7 +2923,7 @@ export function renderEditPoint({ params, query }) {
       toastSuccess('卡片已保存');
     } else {
       store.updatePoint(params.id, {
-        taskId: currentTaskId,
+        taskId: finalTaskId,
         content: form.content.trim(),
         explanation: cleanExplanation,
         themeBg: finalBg,
@@ -2841,15 +2945,15 @@ export function renderEditPoint({ params, query }) {
       window.__editPointAbort.abort();
       window.__editPointAbort = null;
     }
-    // 强制清理所有悬浮面板
     document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
-    // 如果还有颜色面板没加 class，就直接按 ID 或全局变量清理
     if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
     if (typeof closePanels === 'function') closePanels();
 
+    // 跳转前再次强行清空所有可能残留的遮罩！
+    document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
+
     // 跳转到新的 #/folder/ 路由
     if (currentTaskId) {
-      // 如果新建卡片，抓取最新卡片的 id；如果是编辑，直接用 params.id
       let targetId = params.id;
       if (isNew) {
         const pts = store.getPoints(currentTaskId);
@@ -2859,6 +2963,9 @@ export function renderEditPoint({ params, query }) {
     } else {
       navigate('#/');
     }
+
+    // 延迟解锁，防止跳转还没完成时触发了页面重绘
+    setTimeout(() => { window.__isSavingPoint = false; }, 500);
   }
 
   async function goBack() {

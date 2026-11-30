@@ -224,10 +224,18 @@ export function renderHome() {
     const isCollapsed = getInboxCollapsed();
 
     view.appendChild(el('div', {
-      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 8px', flexWrap: 'wrap', gap: '8px' }
+      style: {
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        margin: '4px 0 4px', // 把原本的 16px 压到 4px，几乎贴紧上方
+        padding: '0 4px',
+        flexWrap: 'wrap',
+        gap: '6px'
+      }
     }, [
       el('div', {
-        style: { fontSize: '14px', fontWeight: '600', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', userSelect: 'none' },
+        style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', userSelect: 'none' },
         onClick: () => { setInboxCollapsed(!isCollapsed); renderHome(); }
       }, [
         el('span', { text: isCollapsed ? '▸' : '▾' }),
@@ -235,10 +243,11 @@ export function renderHome() {
       ]),
 
       // 散落卡片专属工具栏
-      el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
+      el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } }, [
         el('button', {
           class: 'btn btn-sm ' + (cardMultiMode ? 'btn-danger' : 'btn-ghost'),
           text: cardMultiMode ? '✕ 退出多选' : '☑ 多选',
+          style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, // 按钮压低
           onClick: () => {
             cardMultiMode = !cardMultiMode;
             if (!cardMultiMode) selectedCardIds.clear();
@@ -246,9 +255,9 @@ export function renderHome() {
           }
         }),
 
-        cardMultiMode ? el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
-          el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { scatteredPoints.forEach(p => selectedCardIds.add(p.id)); renderHome(); } }),
-          el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', onClick: () => { scatteredPoints.forEach(p => selectedCardIds.delete(p.id)); renderHome(); } }),
+        cardMultiMode ? el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } }, [
+          el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { scatteredPoints.forEach(p => selectedCardIds.add(p.id)); renderHome(); } }),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' }, onClick: () => { scatteredPoints.forEach(p => selectedCardIds.delete(p.id)); renderHome(); } }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '📋 复制', onClick: () => {
               if (selectedCardIds.size === 0) return toastError('请先勾选卡片');
@@ -346,12 +355,31 @@ export function renderHome() {
 
     // 渲染散落网格
     if (!isCollapsed) {
-      const grid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px', marginBottom: '24px' } });
+      const grid = el('div', {
+        style: {
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+          gap: '8px',          // 网格间距从 12px 缩到 8px
+          marginBottom: '8px', // 底部留白从 24px 压到 8px
+          marginTop: '0px'
+        }
+      });
+
       scatteredPoints.forEach(p => {
         const isSelected = selectedCardIds.has(p.id);
         grid.appendChild(el('div', {
           class: 'card',
-          style: { position: 'relative', cursor: 'pointer', padding: '16px', margin: '0', border: '1px solid rgba(0,0,0,.05)', display: 'flex', gap: '8px', alignItems: 'flex-start', opacity: (cardMultiMode && !isSelected) ? '0.6' : '1' },
+          style: {
+            position: 'relative',
+            cursor: 'pointer',
+            padding: '8px 12px',  // 内边距从 16px 直接减半成 8px
+            margin: '0',
+            border: '1px solid rgba(0,0,0,.05)',
+            display: 'flex',
+            gap: '8px',
+            alignItems: 'flex-start',
+            opacity: (cardMultiMode && !isSelected) ? '0.6' : '1'
+          },
           onClick: (e) => {
             if (e.target.closest('.del-btn') || e.target.closest('input')) return;
             if (cardMultiMode) {
@@ -363,16 +391,18 @@ export function renderHome() {
           }
         }, [
           cardMultiMode ? el('input', {
-            type: 'checkbox', checked: isSelected, style: { marginTop: '4px', width: '18px', height: '18px', accentColor: 'var(--danger)' },
+            type: 'checkbox', checked: isSelected, style: { marginTop: '2px', width: '16px', height: '16px', accentColor: 'var(--danger)' },
             onClick: (e) => e.stopPropagation(),
             onChange: (e) => { if (e.target.checked) selectedCardIds.add(p.id); else selectedCardIds.delete(p.id); renderHome(); }
           }) : null,
           el('div', { style: { flex: '1' } }, [
-            el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '8px', whiteSpace: 'pre-wrap' }, text: p.content.replace(/<[^>]+>/g, '').slice(0, 100) + (p.content.length > 100 ? '...' : '') }),
-            el('div', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: new Date(p.createdAt).toLocaleDateString() })
+            el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '4px', whiteSpace: 'pre-wrap' }, text: p.content.replace(/<[^>]+>/g, '').slice(0, 100) + (p.content.length > 100 ? '...' : '') }),
+            el('div', { style: { fontSize: '11px', color: 'var(--text-2)' }, text: new Date(p.createdAt).toLocaleDateString() })
           ]),
           !cardMultiMode ? el('button', {
-            class: 'btn btn-sm btn-ghost del-btn', style: { position: 'absolute', top: '8px', right: '8px', padding: '4px', color: 'var(--danger)', opacity: '0.6' }, text: '🗑',
+            class: 'btn btn-sm btn-ghost del-btn',
+            style: { position: 'absolute', top: '6px', right: '6px', padding: '2px', color: 'var(--danger)', opacity: '0.6', minHeight: 'auto', height: '20px' },
+            text: '🗑',
             onClick: async (e) => {
               e.stopPropagation();
               if (await confirmBox({ title: '删除卡片', message: '确定要删除这张散落卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已删除'); renderHome(); }

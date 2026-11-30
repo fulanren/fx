@@ -1022,27 +1022,54 @@ export function renderFAB(viewContainer, currentFolderId = null) {
     },
     innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>`,
     onClick: () => {
-      const folderName = prompt('请输入新建文件夹的名称：');
+      let folderName = prompt('请输入新建文件夹的名称：');
       if (!folderName || !folderName.trim()) return;
-      const finalName = folderName.trim();
+      let finalName = folderName.trim();
 
-      // 查重
-      const siblings = currentFolderId ? store.getTasks().filter(t => t.parentId === currentFolderId) : store.getTasks().filter(t => !t.parentId);
-      if (siblings.some(t => t.name === finalName)) {
-        return toastError('当前层级已存在同名文件夹！');
+      // 1. 同级重名自动加 (1)
+      const siblings = currentFolderId
+        ? store.getTasks().filter(t => t.parentId === currentFolderId)
+        : store.getTasks().filter(t => !t.parentId);
+
+      let baseName = finalName;
+      let counter = 1;
+      while (siblings.some(t => t.name === finalName)) {
+        finalName = `${baseName} (${counter})`;
+        counter++;
       }
 
-      // 把当前文件夹作为父级，实现无限嵌套
-      store.createTask({ name: finalName, parentId: currentFolderId });
-      toastSuccess('文件夹创建成功');
+      // 2. 创建文件夹并拿到新文件夹对象
+      const newTask = store.createTask({ name: finalName, parentId: currentFolderId });
+      toastSuccess(`文件夹「${finalName}」创建成功`);
 
-      // 刷新页面
+      // 3. 刷新页面
       if (currentFolderId) {
-        // 如果是在文件夹内，重新触发路由渲染
         navigate(`#/folder/${currentFolderId}`);
       } else {
         if (typeof renderHome === 'function') renderHome();
       }
+
+      // 4.延迟一小会儿，等 DOM 渲染出来后，强行滚动到新建的文件夹位置
+      setTimeout(() => {
+        // 假设你的文件夹卡片 DOM 上有一个 id，或者用文字去匹配
+        // 我们通过查找包含该名字的元素来定位
+        const allCards = document.querySelectorAll('.card');
+        let targetEl = null;
+        for (let el of allCards) {
+          if (el.textContent.includes(finalName)) {
+            targetEl = el;
+            break;
+          }
+        }
+
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          // 顺便给它个高亮闪烁提示
+          targetEl.style.transition = 'background 0.5s';
+          targetEl.style.background = 'rgba(142,202,230,0.3)';
+          setTimeout(() => { targetEl.style.background = 'transparent'; }, 1500);
+        }
+      }, 150);
     }
   }));
 
