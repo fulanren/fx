@@ -289,8 +289,8 @@ export function renderErrorBook() {
     });
   }
 
-  // ================= 4. 卡片渲染（极度紧凑版） =================
-  // ================= 卡片渲染（错题专属紧凑版） =================
+  // ================= 4. 卡片渲染 =================
+  // ================= 卡片渲染 =================
   function renderErrorCard(p) {
     let isExpanded = false;
     const isSelected = selectedCardIds.has(p.id);

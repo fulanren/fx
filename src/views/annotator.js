@@ -117,7 +117,7 @@ export async function putImageCached(rec) {
   imageCache.set(rec.id, rec);
 }
 
-// ============ 顶栏按钮紧凑化 ============
+// ============ 顶栏按钮 ============
 const styleId = 'annotator-compact-header';
 if (!document.getElementById(styleId)) {
   const style = document.createElement('style');
@@ -132,7 +132,7 @@ if (!document.getElementById(styleId)) {
         border-radius: 8px !important;
         padding: 0 !important;
       }
-      /* 顶栏间距紧凑 */
+      /* 顶栏间距 */
       .topbar {
         gap: 4px !important;
         padding-left: 8px !important;

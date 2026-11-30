@@ -375,7 +375,7 @@ export function renderFolderDetail({ params, query }) {
               ])
             ]),
 
-            // 6. 预览区（紧凑）
+            // 6. 预览区
             el('div', {
               id: 'batch-preview-box',
               style: { padding: '8px', background: 'var(--bg)', borderRadius: '6px', fontSize: '12px', color: 'var(--text-2)', border: '1px dashed rgba(0,0,0,0.1)', flex: '1', overflowY: 'auto', minHeight: '60px' }
@@ -899,7 +899,7 @@ function pointCard(p, folderId) {
         lineHeight: '1.2'     // 压制过大的默认行高
       }
     }, [
-      el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '1' } }, [
+      el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '1', minWidth: '0' } }, [
         ptMulti ? el('input', {
           type: 'checkbox', checked: isSelected, style: { margin: 0, flexShrink: '0' },
           onChange: (e) => {
@@ -913,10 +913,13 @@ function pointCard(p, folderId) {
             fontWeight: '600',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            // 让文字本身在框内居中
             display: 'flex',
-            alignItems: 'center',
-            minHeight: '20px'
+            flexDirection: 'column', // 改成垂直排列，避免富文本节点被横向切断
+            alignItems: 'flex-start', // 左对齐
+            width: '100%', // 撑满剩余空间
+            minWidth: '0', // 极其重要，防止 Flex 子项在平板/窄屏下被撑破
+            minHeight: '20px',
+            lineHeight: '1.5'
           },
           innerHTML: typeof parseLinks === 'function' ? parseLinks(p.content) : p.content
         })
@@ -2662,43 +2665,43 @@ export function taskCard(task, currentFolderId, depth = 0) {
               e.target.textContent = isHidden ? '▾' : '▸';
 
               // 如果是展开状态，精准滚动到当前文件夹的最后一个子项刚好可见
-if (isHidden) {
-  const scrollToLastChild = () => {
-    const viewContainer = document.getElementById('view');
-    if (!viewContainer) return;
+              if (isHidden) {
+                const scrollToLastChild = () => {
+                  const viewContainer = document.getElementById('view');
+                  if (!viewContainer) return;
 
-    // 用内容坐标系计算，避免 iOS 的 rect.bottom 受橡皮筋/动态视口影响
-    const viewRect = viewContainer.getBoundingClientRect();
-    const subRect = subContainer.getBoundingClientRect();
+                  // 用内容坐标系计算，避免 iOS 的 rect.bottom 受橡皮筋/动态视口影响
+                  const viewRect = viewContainer.getBoundingClientRect();
+                  const subRect = subContainer.getBoundingClientRect();
 
-    // 子容器底部在「#view 内容坐标系」中的绝对位置
-    const subBottomInContent = (subRect.bottom - viewRect.top) + viewContainer.scrollTop;
+                  // 子容器底部在「#view 内容坐标系」中的绝对位置
+                  const subBottomInContent = (subRect.bottom - viewRect.top) + viewContainer.scrollTop;
 
-    // 目标：子容器底部之上留 60px 可视区（即"最后一个子项刚好可见 + 留白"）
-    const padding = 60;
-    const maxScroll = Math.max(0, viewContainer.scrollHeight - viewContainer.clientHeight);
-    let targetY = subBottomInContent - viewContainer.clientHeight + padding;
+                  // 目标：子容器底部之上留 60px 可视区（即"最后一个子项刚好可见 + 留白"）
+                  const padding = 60;
+                  const maxScroll = Math.max(0, viewContainer.scrollHeight - viewContainer.clientHeight);
+                  let targetY = subBottomInContent - viewContainer.clientHeight + padding;
 
-    // 显式 clamp，杜绝 iOS 把 targetY 顶到 scrollHeight 造成"滚到底"
-    targetY = Math.max(0, Math.min(targetY, maxScroll));
+                  // 显式 clamp，杜绝 iOS 把 targetY 顶到 scrollHeight 造成"滚到底"
+                  targetY = Math.max(0, Math.min(targetY, maxScroll));
 
-    // 若几乎无需滚动，直接跳过，避免 iOS smooth 无意义抖动
-    if (Math.abs(targetY - viewContainer.scrollTop) < 2) return;
+                  // 若几乎无需滚动，直接跳过，避免 iOS smooth 无意义抖动
+                  if (Math.abs(targetY - viewContainer.scrollTop) < 2) return;
 
-    try {
-      viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
-    } catch (err) {
-      // 极老 iOS 不支持 smooth 选项时降级
-      viewContainer.scrollTop = targetY;
-    }
-  };
+                  try {
+                    viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
+                  } catch (err) {
+                    // 极老 iOS 不支持 smooth 选项时降级
+                    viewContainer.scrollTop = targetY;
+                  }
+                };
 
-  // 双 rAF 等布局稳定；再补一次 120ms 兜底，防止解释区/图片撑开后高度再变
-  requestAnimationFrame(() => {
-    requestAnimationFrame(scrollToLastChild);
-  });
-  setTimeout(scrollToLastChild, 120);
-}
+                // 双 rAF 等布局稳定；再补一次 120ms 兜底，防止解释区/图片撑开后高度再变
+                requestAnimationFrame(() => {
+                  requestAnimationFrame(scrollToLastChild);
+                });
+                setTimeout(scrollToLastChild, 120);
+              }
 
             } else {
               if (window.currentPageRefresh) window.currentPageRefresh();
@@ -4117,7 +4120,7 @@ function openSortManager(currentFolderId) {
     ]);
     box.appendChild(headerRow);
 
-    // 预设面板极致压缩，不留白
+    // 预设面板压缩，不留白
     if (activeTab === 'preset') {
       const grid = el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' } });
       presets.forEach((fmt, idx) => {

@@ -97,7 +97,7 @@ export function renderImageList(point, onRefresh) {
   ]);
   wrap.appendChild(tabsWrap);
 
-  // ============ 顶部操作栏（单行紧凑版） ============
+  // ============ 顶部操作栏 ============
   const topBar = el('div', { style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' } }, [
 
     // 1. 加图片 / 加 PDF

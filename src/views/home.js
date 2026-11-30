@@ -116,7 +116,7 @@ export function renderHome() {
 
   // ================== 如果是管理模式 ==================
   if (multiSelectMode) {
-    // 渲染顶部批量操作栏（超紧凑版，去除退出按钮）
+    // 渲染顶部批量操作栏（去除退出按钮）
     view.appendChild(el('div', {
       style: {
         display: 'flex', flexWrap: 'wrap', gap: '6px',

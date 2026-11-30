@@ -1,4 +1,3 @@
-
 import { el, clear } from '../utils/dom.js';
 
 export function renderHelp() {
@@ -229,14 +228,14 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 多格式混排：</b><br>在「文字解释」输入框中，支持加粗、斜体、下划线、无级调字号、行距、对齐方式，以及文字变色和荧光笔高亮。</div>
     <div style="margin-bottom: 8px;"><b>👉 防退防闪退机制：</b><br>点击工具栏修改格式时，系统会自动锁定你的文字选区，绝不丢失；双击输入文字时，底层画布全局锁死，彻底杜绝打字光标闪退。</div>
     <div style="margin-bottom: 8px;"><b>👉 高级双向链接：</b><br>在解释框里输入 <code>[[</code> 即可唤起全局检索，直接插入一张卡片或文件夹的跳转链接。点击链接可直达，长按链接可重置或删除。</div>
-    <div style="margin-bottom: 8px;"><b>👉 数学公式与符号：</b><br>点击 <code>∑</code> 调出 KaTeX 公式面板，支持搜索、预览和收藏。插入的公式双击可重新编辑。工具栏集成了常用标点符号和外置快捷输入组。</div>
+    <div style="margin-bottom: 8px;"><b>👉 数学公式与符号：</b><br>点击 <code>∑</code> 调出 KaTeX 公式面板，支持搜索、预览和收藏。插入的公式双击可重新编辑。点击 <code>☆</code> 可调出<b>插入形状/符号面板</b>，支持一键插入常用几何图形、特殊标点、箭头，还能一键上传自定义 SVG/PNG 图形，并支持收藏常用符号。</div>
   `));
 
   container.appendChild(createSection('🛠️ 13. 卡片的基本信息 - 全功能工具栏详解', `
     <div style="margin-bottom: 8px; color: var(--text-2);">在「文字解释」输入框上方，集成了极其强大的富文本编辑工具。从左到右依次为：</div>
     
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px;">
-      <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 80px;">按钮图标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">功能说明与使用技巧</th></tr></thead>
+      <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 90px;">按钮图标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">功能说明与使用技巧</th></tr></thead>
       <tbody>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后弹出选项，支持<b>纯文本复制</b>和<b>带格式复制</b>。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持<b>带格式粘贴</b>和<b>纯文本粘贴</b>。遇到浏览器无法读取剪贴板的情况时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
@@ -245,14 +244,16 @@ export function renderHelp() {
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">❝ 引用块</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">把选中的文字变成带左侧竖线的引用样式。点击后弹出面板，支持批量管理（全选/删除等），<b>且严格区分“内容区”和“解释区”</b>的引用。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">⬛ 挖空/遮挡</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字变成带底色的遮挡块（类似刮刮乐）。<b>点击正文遮挡块可来回显隐文字</b>。支持自定义颜色、多选批量管理（分内容/解释两区），<b>背诵神器。</b></td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">∑ 公式库</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持 LaTeX 语法的 KaTeX 公式面板。内置各学科常用公式，支持实时预览与收藏。已使用的公式会自动归类到内容/解释两区，双击正文公式可重新编辑。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☆ 插入形状</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>全新功能！</b>插入常用几何图形（□ △ ○ ☆ 等）、数学符号、箭头。支持在顶部自定义取色；支持上传自定义 PNG/SVG 图形；可右键或点击收藏常用形状；面板底部提供强大的管理功能。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">T 字号</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">调整选中文字的字号。支持快捷增减、输入自定义数字。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">三 行距</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">调整段落行距，让大段文字排版更舒适。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">左 对齐</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后可选择左对齐、居中、右对齐、两端对齐。<b>两端对齐</b>可强制字与字之间拉开间隙铺满整行。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🎨 主题</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">改变当前输入框的背景色、边框色和透明度，甚至支持上传图片作为背景，并可将常用背景收藏。适合区分不同重要程度的笔记。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">B I U</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">基础格式：<b>加粗</b>、<i>斜体</i>、<u>下划线</u>。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">U 文字修饰</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>超强排版利器！</b>提供单实线、双实线、波浪线、点状线、加粗线等多种样式。支持自定义线条颜色并收藏。<b>内置“清除选中”功能：先划选被弄乱格式的文字，点此按钮一键拔除杂乱样式。</b></td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🎨 色板</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">文字颜色与荧光笔高亮。支持收藏常用颜色。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">↶ ↷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">撤销与重做（包含文字内容与样式的撤销）。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🗑 清空</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>红色垃圾桶图标。</b>只清除选中文字的格式（变成无格式黑字）。旁边红色的垃圾桶是<b>“清空全部”</b>，会删掉框里所有文字和样式，请谨慎点击。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🗑 清除格式</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>带红色叉号图标。</b>只清除选中文字的所有格式（变成无格式黑字）。旁边红色的垃圾桶是<b>“清空全部”</b>，会删掉框里所有文字和样式，请谨慎点击。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🔗 链接</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">插入双向链接（长按正文链接可重置/删除/跳转）。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">右侧状态区</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">实时显示光标所在处的<b>字号、行距、对齐方式</b>，并显示你剪贴板当前的状态和字数。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">收起</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击可把整排工具栏折叠起来，节省屏幕空间。</td></tr>
@@ -302,5 +303,6 @@ export function renderHelp() {
       - 进一步确认：F12 → Application 左侧有没有 <b>Service Workers</b> 与 <b>Manifest</b> 两个区块，有就是真 PWA。</div>
     <div style="margin-bottom: 8px;"><b>👉 配套辅助脚本：</b><br>此前交付的 <code>PWA更新数据备份辅助脚本.js</code> 提供 <code>kgStatus()</code> 看概况、<code>kgBackupToFile()</code> 备份、<code>kgBackupToClipboard()</code> 复制、<code>kgRestorePick()</code> 恢复、<code>kgRefreshNoDataLoss()</code> 只清缓存、<code>kgVerify()</code> 自检。脚本全程<b>只读</b> localStorage，不会删除或覆盖任何数据。</div>
   `));
+
   container.appendChild(el('div', { style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', marginTop: '20px', marginBottom: '40px' }, text: '资料复习' }));
 }

@@ -207,7 +207,7 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 .section-head:active { background: rgba(0, 0, 0, .02); }
 .section-body { padding: 0 16px 16px; }
 
-/* 专属极限紧凑样式，无视上面的 52px */
+/* 专属样式，无视上面的 52px */
 .section.is-compact { margin-bottom: 6px; border-radius: 6px; }
 .section.is-compact .section-head { padding: 4px 10px; min-height: auto; height: auto; font-size: 12px; font-weight: 500; background: rgba(142,202,230,0.08); }
 .section.is-compact .section-body { padding: 4px 10px 8px; }
@@ -346,7 +346,7 @@ input[type="color"] { -webkit-appearance: none; appearance: none; border: none; 
 /* ================= 工具类 ================= */
 .hidden { display: none !important; }
 
-/* 针对首页文件夹列表的极致紧凑优化 */
+/* 针对首页文件夹列表的优化 */
 #task-list .card {
   min-height: 32px;
   border-radius: 8px;

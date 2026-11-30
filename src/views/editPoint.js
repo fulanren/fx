@@ -595,6 +595,7 @@ export function renderEditPoint({ params, query }) {
 
   const contentRow = el('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start' } }, [
     contentInput,
+    // 平板/手机上直接隐藏此按钮，使用系统输入法自带的语音键
     isMobile ? null : attachSpeechButton(contentInput),
     ocrBtn,
   ]);
@@ -1010,7 +1011,7 @@ export function renderEditPoint({ params, query }) {
               if (hasImg) {
                 node.imageIds.forEach((imgId, index) => {
                   const btn = document.createElement('div');
-                  // 紧凑标签样式，带缩略图占位
+                  // 标签样式，带缩略图占位
                   btn.style.cssText = 'display: flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 8px 2px 2px; background: #e3f2fd; color: #1976d2; border-radius: 12px; cursor: pointer; border: 1px solid #90caf9; max-width: 150px;';
 
                   // 兼容处理：尝试获取图片名称，若无则用 "图片1"
@@ -1402,7 +1403,7 @@ export function renderEditPoint({ params, query }) {
 
   // 3. 连接管理按钮
   const connectionBtn = el('button', {
-    class: 'btn btn-sm btn-ghost', text: '🔗 连接管理',
+    class: 'btn btn-sm btn-ghost', text: '🔗 管理',
     style: { color: 'var(--primary-dark)', background: 'rgba(142,202,230,.15)', padding: '2px 8px', fontSize: '12px' },
     onClick: (e) => {
       e.stopPropagation();
@@ -1430,8 +1431,9 @@ export function renderEditPoint({ params, query }) {
   // 最终组装
   const explainRow = el('div', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start', width: '100%' } }, [
     explainInput,
+    // 平板/手机上直接隐藏此按钮
     isMobile ? null : attachSpeechButton(explainInput),
-    explainOcrBtn // 把 OCR 按钮放进去
+    explainOcrBtn
   ]);
 
 
@@ -2259,9 +2261,9 @@ export function renderEditPoint({ params, query }) {
     view.appendChild(linksWrap);
   }
 
-  // ============ 图文附件（可折叠） ============
+  // ============ 图文附件 ============
   let isImgRendered = false; //记录是否已经渲染过内容
-  // 去掉 class: 'section'，加上紧凑的边框和间距
+  // 加上紧凑的边框和间距
   const imgSection = el('div', { style: { border: '1px solid rgba(0,0,0,0.05)', borderRadius: '6px', marginBottom: '4px', overflow: 'hidden' } });
 
   function renderImgSection() {
@@ -2899,6 +2901,7 @@ export function renderEditPoint({ params, query }) {
       } else {
         // 用户点了取消
         setStatus('已取消保存', 'failed');
+        window.__isSavingPoint = false;
         return;
       }
     }
@@ -2945,27 +2948,32 @@ export function renderEditPoint({ params, query }) {
 
     clearDraft('point', entityId);
 
-    if (window.__editPointAbort) {
-      window.__editPointAbort.abort();
-      window.__editPointAbort = null;
-    }
-    document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
-    if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
-    if (typeof closePanels === 'function') closePanels();
-
-    // 跳转前再次强行清空所有可能残留的遮罩！
     document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
 
-    // 跳转到新的路由，并带上精准的 focusId
-    if (currentTaskId) {
-      navigate(`#/folder/${currentTaskId}?focusId=${finalPointId}`);
-    } else {
-      // 如果是散落卡片，也带上 focusId 回首页
-      navigate(`#/?focusId=${finalPointId}`);
-    }
+    // 不再跳走，原地停留
+    if (isNew) {
+      // 如果是新建卡片，必须把 URL 替换为真实的编辑状态，否则再点保存会继续新建
+      window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
+      toastSuccess('卡片已保存并转为编辑模式');
 
-    // 延迟解锁，防止跳转还没完成时触发了页面重绘
-    setTimeout(() => { window.__isSavingPoint = false; }, 500);
+      // 刷新一次页面状态，让页面变成正确的编辑模式（带上真实ID），同时保留当前未清空的数据
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+      // 因为重新渲染了，这里的锁解开交给新页面的 setTimeout 即可
+      setTimeout(() => { window.__isSavingPoint = false; }, 500);
+    } else {
+      // 如果是编辑现有卡片，直接解锁，清空草稿缓存，不跳转
+      if (window.__editPointAbort) {
+        window.__editPointAbort.abort();
+        window.__editPointAbort = null;
+      }
+      document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
+      if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
+      if (typeof closePanels === 'function') closePanels();
+
+      setStatus('已保存', 'saved');
+      setTimeout(() => { window.__isSavingPoint = false; }, 300);
+    }
   }
 
   async function goBack() {
@@ -3003,7 +3011,7 @@ export function renderEditPoint({ params, query }) {
     btnBack.style.zIndex = '9999';
   }
 
-  // ============ 连接管理弹窗（包含批量操作，紧凑版） ============
+  // ============ 连接管理弹窗 ============
   function openConnectionManager(point) {
     // 无论你有没有点保存，只要弹窗打开，直接抓取最新内容
     if (typeof contentInput !== 'undefined' && contentInput.innerHTML) {

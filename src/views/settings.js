@@ -400,7 +400,7 @@ export function renderSettings() {
   ]));
 }
 
-// ============ WebDAV 同步核心逻辑（安全加强版） ============
+// ============ WebDAV 同步核心逻辑 ============
 async function syncWebDAV(action) {
   const settings = JSON.parse(localStorage.getItem('kg_webdav_settings') || '{}');
   if (!settings.url || !settings.user || !settings.pass) {
