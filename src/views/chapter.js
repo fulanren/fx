@@ -2661,19 +2661,44 @@ export function taskCard(task, currentFolderId, depth = 0) {
               subContainer.style.display = isHidden ? 'flex' : 'none';
               e.target.textContent = isHidden ? '▾' : '▸';
 
-              // 如果是展开状态，精准滚动到当前文件夹的底部
-              if (isHidden) {
-                setTimeout(() => {
-                  const viewContainer = document.getElementById('view');
-                  if (viewContainer) {
-                    // 获取刚展开的 subContainer 的位置
-                    const rect = subContainer.getBoundingClientRect();
-                    // 计算它的底部相对于滚动容器的偏移量
-                    const targetY = rect.bottom + viewContainer.scrollTop - viewContainer.clientHeight + 60;
-                    viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
-                  }
-                }, 50);
-              }
+              // 如果是展开状态，精准滚动到当前文件夹的最后一个子项刚好可见
+if (isHidden) {
+  const scrollToLastChild = () => {
+    const viewContainer = document.getElementById('view');
+    if (!viewContainer) return;
+
+    // 用内容坐标系计算，避免 iOS 的 rect.bottom 受橡皮筋/动态视口影响
+    const viewRect = viewContainer.getBoundingClientRect();
+    const subRect = subContainer.getBoundingClientRect();
+
+    // 子容器底部在「#view 内容坐标系」中的绝对位置
+    const subBottomInContent = (subRect.bottom - viewRect.top) + viewContainer.scrollTop;
+
+    // 目标：子容器底部之上留 60px 可视区（即"最后一个子项刚好可见 + 留白"）
+    const padding = 60;
+    const maxScroll = Math.max(0, viewContainer.scrollHeight - viewContainer.clientHeight);
+    let targetY = subBottomInContent - viewContainer.clientHeight + padding;
+
+    // 显式 clamp，杜绝 iOS 把 targetY 顶到 scrollHeight 造成"滚到底"
+    targetY = Math.max(0, Math.min(targetY, maxScroll));
+
+    // 若几乎无需滚动，直接跳过，避免 iOS smooth 无意义抖动
+    if (Math.abs(targetY - viewContainer.scrollTop) < 2) return;
+
+    try {
+      viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
+    } catch (err) {
+      // 极老 iOS 不支持 smooth 选项时降级
+      viewContainer.scrollTop = targetY;
+    }
+  };
+
+  // 双 rAF 等布局稳定；再补一次 120ms 兜底，防止解释区/图片撑开后高度再变
+  requestAnimationFrame(() => {
+    requestAnimationFrame(scrollToLastChild);
+  });
+  setTimeout(scrollToLastChild, 120);
+}
 
             } else {
               if (window.currentPageRefresh) window.currentPageRefresh();
