@@ -270,6 +270,8 @@ export function renderHelp() {
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px;">
       <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 90px;">按钮图标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">功能说明与使用技巧</th></tr></thead>
       <tbody>
+              <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☑️ 智能选择</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>快捷选择神器！</b>点击弹出面板，支持一键【全选全部】。下方还集成了<b>按符号选</b>（可自由勾选句号、叹号等断点）、<b>按句数选</b>（如从光标处往后选 2 句）、<b>按字数选</b>（如往后选 15 个字）。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">␣ 插入空格</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">一键在光标处插入全角空格。支持加减号和快捷按钮（1格/2格/4格等），非常适合做申论首行缩进或排版对齐。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后弹出选项，支持<b>纯文本复制</b>和<b>带格式复制</b>。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持<b>带格式粘贴</b>和<b>纯文本粘贴</b>。遇到浏览器无法读取剪贴板的情况时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">✂️ 剪切</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字剪切到系统剪贴板，并从输入框中移除。</td></tr>
@@ -335,6 +337,18 @@ export function renderHelp() {
       - 地址栏是 <code>file:index.html</code> → 没有 SW 缓存层，“添加到桌面”只是快捷方式，覆盖文件后 <code>Ctrl+F5</code> 即可；跑 <code>kgRefreshNoDataLoss()</code> 会提示“未发现 SW/缓存”，属正常。<br>
       - 进一步确认：F12 → Application 左侧有没有 <b>Service Workers</b> 与 <b>Manifest</b> 两个区块，有就是真 PWA。</div>
     <div style="margin-bottom: 8px;"><b>👉 配套辅助脚本：</b><br>此前交付的 <code>PWA更新数据备份辅助脚本.js</code> 提供 <code>kgStatus()</code> 看概况、<code>kgBackupToFile()</code> 备份、<code>kgBackupToClipboard()</code> 复制、<code>kgRestorePick()</code> 恢复、<code>kgRefreshNoDataLoss()</code> 只清缓存、<code>kgVerify()</code> 自检。脚本全程<b>只读</b> localStorage，不会删除或覆盖任何数据。</div>
+  `));
+
+  container.appendChild(createSection('🎯 15. 智能选择面板详解（极大提升复制效率）', `
+    <div style="margin-bottom: 8px; color: var(--text-2);">点击工具栏最左侧的 <b>☑️ 智能选择</b> 按钮，可以调出这个极其强大的面板：</div>
+    
+    <div style="margin-bottom: 8px;"><b>👉 1. 按符号选择：</b><br>适用于需要精准截取到特定标点的情况。面板上会展示一排圆圈（如 。！？；，）。你可以自由点选需要的高亮符号，然后点击【选中到下一个符号】，系统就会从光标处一直往后选，直到碰到你选中的任何一个符号停止。旁边的 <b>⚙️ 齿轮</b> 可以让你自由增删符号，或恢复默认。</div>
+    
+    <div style="margin-bottom: 8px;"><b>👉 2. 按句选择：</b><br>不受上方圆圈勾选的影响，它使用一套独立、精简的“大句号拦截符”（默认是 。！？； 和换行）。比如输入选 2 句，它就会从光标开始，遇到第 2 个句号才停下。点齿轮可单独管理“按句”的拦截符。</div>
+    
+    <div style="margin-bottom: 8px;"><b>👉 3. 按字数选择：</b><br>从光标位置开始，精准向后截取指定的字符数量，不多不少。</div>
+    
+    <div style="margin-bottom: 8px;"><b>👉 4. 记忆功能：</b><br>无论是你设置的字数、句数，还是自定义的标点符号，系统都会自动保存。下次打开面板依然是你上次的配置。</div>
   `));
 
   container.appendChild(el('div', { style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', marginTop: '20px', marginBottom: '40px' }, text: '资料复习' }));

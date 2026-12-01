@@ -313,7 +313,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px', textAlign: 'center' } }, [
         el('h3', { text: '插入空格', style: { fontSize: '14px', marginBottom: '10px' } }),
 
-        // 【新增】快捷选择按钮
+        // 快捷选择按钮
         el('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', marginBottom: '12px', flexWrap: 'wrap' } },
           [1, 2, 4, 8, 12].map(num =>
             el('button', {
@@ -347,27 +347,33 @@ export function buildTextToolbar(ctx, extraButtons = []) {
             style: { flex: '1', height: '28px', minHeight: '28px', fontSize: '13px' },
             onClick: () => {
               mask.remove();
-              if (typeof activeEditor !== 'undefined' && activeEditor) {
-                activeEditor.focus();
-                const sel = window.getSelection();
-                if (savedRange && activeEditor.contains(savedRange.startContainer)) {
-                  sel.removeAllRanges();
-                  sel.addRange(savedRange);
-                }
+              // 全部改用 ctx 来获取，防止 undefined 报错
+              const editor = ctx.activeEditor || (typeof activeEditor !== 'undefined' ? activeEditor : null);
+              if (!editor) return toastError('未找到活动输入框');
 
-                const spaces = '\u3000'.repeat(count);
-                document.execCommand('insertText', false, spaces);
+              editor.focus();
+              const sel = window.getSelection();
+              const rng = ctx.savedRange || (typeof savedRange !== 'undefined' ? savedRange : null);
 
-                if (typeof syncActiveForm === 'function') syncActiveForm();
-                if (typeof saveExplainRange === 'function') saveExplainRange();
-                if (typeof queueSave === 'function') queueSave();
-                if (typeof pushHistory === 'function') pushHistory();
-                else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
-
-                toastSuccess(`已插入 ${count} 格空格`);
-              } else {
-                toastError('未找到活动输入框');
+              if (rng && editor.contains(rng.startContainer)) {
+                sel.removeAllRanges();
+                sel.addRange(rng);
               }
+
+              const spaces = '\u3000'.repeat(count);
+              document.execCommand('insertText', false, spaces);
+
+              // 同步数据
+              if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+              if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
+              if (typeof ctx.queueSave === 'function') ctx.queueSave();
+
+              // 存历史记录
+              if (ctx.pushHistory) ctx.pushHistory();
+              else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+
+              if (typeof ctx.toastSuccess === 'function') ctx.toastSuccess(`已插入 ${count} 格空格`);
+              else toastSuccess(`已插入 ${count} 格空格`);
             }
           }),
           el('button', {
@@ -1387,7 +1393,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     _panelPushed = false;
     _skipNextPop = true;
     try {
-      // 【核心修复】：仅当当前历史记录是由我们压入的占位符时，才执行后退
+      // 仅当当前历史记录是由我们压入的占位符时，才执行后退
       if (history.state && history.state.__panelGuard) {
         history.back();
       }
@@ -2878,6 +2884,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       ctx.activeEditor.focus();
       const sel = window.getSelection();
       sel.removeAllRanges();
+
+      // 1. 恢复选区
       if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
         sel.addRange(ctx.savedRange);
       } else {
@@ -2886,10 +2894,22 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         range.collapse(false);
         sel.addRange(range);
       }
+
+      // 2. 插入符号
       document.execCommand('insertHTML', false, `<span style="color: ${currentColor}">${sym}</span>`);
-      syncActiveForm(); saveExplainRange(); queueSave(); pushHistory();
+
+      // 3. 保存数据（全部通过 ctx 来调用，避免报错）
+      if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+      if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
+      if (typeof ctx.queueSave === 'function') ctx.queueSave();
+
+      // 4. 保存历史记录（走 ctx 的兜底）
+      if (ctx.pushHistory) ctx.pushHistory();
+      else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+
+      // 5. 更新缓存选区并关闭面板
       if (sel.rangeCount > 0) ctx.savedRange = sel.getRangeAt(0).cloneRange();
-      closePanels();
+      if (typeof closePanels === 'function') closePanels();
     };
 
     // ================== 1. 顶部标题栏 ==================
@@ -3188,26 +3208,527 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 分隔符
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
-  // ================== 独立的「全选」按钮 ==================
+  // ================== 智能选择按钮（全选 / 按句 / 按字数） ==================
   const selectAllBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '☑️',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
-    title: '全选',
+    title: '智能选择',
     onMousedown: (e) => e.preventDefault(),
     onClick: (e) => {
-      e.preventDefault();
+      e.stopPropagation();
+
+      const oldPanel = document.getElementById('smart-select-panel');
+      if (oldPanel) { oldPanel.remove(); return; }
+
       const targetEditor = (typeof activeEditor !== 'undefined' ? activeEditor : ctx.activeEditor);
-      if (!targetEditor) return;
+      if (!targetEditor) return toastError('未找到编辑器');
 
-      targetEditor.focus();
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(targetEditor);
-      sel.removeAllRanges();
-      sel.addRange(range);
+      // 创建面板，加入 maxHeight 和 overflowY 防溢出
+      const panel = el('div', {
+        id: 'smart-select-panel',
+        style: {
+          position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px',
+          borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', display: 'flex',
+          flexDirection: 'column', width: '220px', gap: '6px', border: '1px solid rgba(0,0,0,.1)',
+          maxHeight: '70vh', overflowY: 'auto', overscrollBehavior: 'contain'
+        }
+      });
+      document.body.appendChild(panel);
 
-      if (typeof saveExplainRange === 'function') saveExplainRange();
-      toastSuccess('已全选内容');
+      // 智能定位：空间不足自动向上弹
+      const rect = selectAllBtn.getBoundingClientRect();
+      let left = rect.left;
+      if (left + 220 > window.innerWidth) left = window.innerWidth - 230;
+      panel.style.left = left + 'px';
+
+      const spaceBelow = window.innerHeight - rect.bottom;
+      if (spaceBelow > 350) {
+        panel.style.top = (rect.bottom + 8) + 'px';
+      } else {
+        panel.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
+      }
+
+      // 点击外部关闭
+      setTimeout(() => {
+        document.addEventListener('pointerdown', function close(ev) {
+          if (!panel.contains(ev.target) && !selectAllBtn.contains(ev.target)) {
+            panel.remove();
+            document.removeEventListener('pointerdown', close);
+          }
+        });
+      }, 10);
+
+      // 核心应用选区函数
+      const applySelection = (mode, value, sepsForNum = '。') => {
+        targetEditor.focus();
+        const sel = window.getSelection();
+
+        if (typeof savedRange !== 'undefined' && savedRange && targetEditor.contains(savedRange.startContainer)) {
+          sel.removeAllRanges();
+          sel.addRange(savedRange);
+        }
+
+        if (mode === 'all') {
+          const range = document.createRange();
+          range.selectNodeContents(targetEditor);
+          sel.removeAllRanges(); sel.addRange(range);
+          if (typeof saveExplainRange === 'function') saveExplainRange();
+          panel.remove(); return;
+        }
+
+        let startNode = sel.anchorNode;
+        if (!startNode || !targetEditor.contains(startNode)) return toastError('请先在文字中点击鼠标放置光标');
+
+        let blockNode = startNode.nodeType === Node.TEXT_NODE ? startNode.parentNode : startNode;
+        if (blockNode === targetEditor) blockNode = targetEditor;
+
+        const fullText = blockNode.textContent || '';
+        const preRange = document.createRange();
+        preRange.setStart(blockNode, 0);
+        preRange.setEnd(sel.anchorNode, sel.anchorOffset);
+
+        const cursorIndex = preRange.toString().length;
+        let startIndex = cursorIndex;
+        let endIndex = cursorIndex;
+
+        if (mode === 'sentence') {
+          // 找下一个截止符
+          const separators = value || '，,。.；;！!？?';
+          while (endIndex < fullText.length && !separators.includes(fullText[endIndex])) {
+            endIndex++;
+          }
+          if (endIndex < fullText.length) endIndex++;
+        }
+        else if (mode === 'sentenceNum') {
+          // 找 N 个截止符
+          const separators = sepsForNum;
+          const targetSentenceNum = parseInt(value) || 1;
+          let foundCount = 0;
+
+          while (endIndex < fullText.length) {
+            const char = fullText[endIndex];
+            endIndex++;
+            if (separators.includes(char)) {
+              foundCount++;
+              if (foundCount >= targetSentenceNum) break; // 找够了 N 句就停
+            }
+          }
+        }
+        else if (mode === 'char') {
+          const num = parseInt(value) || 1;
+          endIndex = Math.min(fullText.length, cursorIndex + num);
+        }
+
+        // 映射回 DOM 节点（修复高亮导致截取失败的问题）
+        const newRange = document.createRange();
+        const walker = document.createTreeWalker(blockNode, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, null, false);
+
+        let currentTextIndex = 0;
+        let startNodeTarget = null, startOffset = 0;
+        let endNodeTarget = null, endOffset = 0;
+        let node;
+
+        // 递归遍历所有文本节点，无视高亮或加粗等样式的干扰
+        const findAllTextNodes = (root) => {
+          const textNodes = [];
+          const treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+          let n;
+          while (n = treeWalker.nextNode()) {
+            textNodes.push(n);
+          }
+          return textNodes;
+        };
+
+        const textNodes = findAllTextNodes(blockNode);
+
+        for (let i = 0; i < textNodes.length; i++) {
+          node = textNodes[i];
+          const nodeLength = node.textContent.length;
+
+          // 找起点
+          if (!startNodeTarget && currentTextIndex + nodeLength >= startIndex) {
+            startNodeTarget = node;
+            startOffset = startIndex - currentTextIndex;
+          }
+          // 找终点
+          if (!endNodeTarget && currentTextIndex + nodeLength >= endIndex) {
+            endNodeTarget = node;
+            endOffset = endIndex - currentTextIndex;
+            break;
+          }
+          currentTextIndex += nodeLength;
+        }
+
+        if (startNodeTarget && endNodeTarget) {
+          newRange.setStart(startNodeTarget, startOffset);
+          newRange.setEnd(endNodeTarget, endOffset);
+          sel.removeAllRanges(); sel.addRange(newRange);
+
+          const rect = newRange.getBoundingClientRect();
+          if (rect.top < 0 || rect.bottom > window.innerHeight) {
+            newRange.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+        } else {
+          toastError('无法精确选中该区域');
+        }
+
+        if (typeof saveExplainRange === 'function') saveExplainRange();
+        panel.remove();
+      };
+
+      // 1. 全选 / 取消（并排版）
+      panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '全选全部',
+          style: {
+            flex: '1',
+            height: '28px', minHeight: '28px',
+            background: 'rgba(186, 255, 201, 0.4)', // 淡绿色背景
+            color: '#2E7D32',                      // 深绿色文字
+            border: '1px solid rgba(186, 255, 201, 0.8)',
+            fontSize: '12px', justifyContent: 'center', fontWeight: 'bold'
+          },
+          onClick: () => applySelection('all')
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '取消',
+          style: {
+            flex: '1',
+            height: '28px', minHeight: '28px',
+            background: 'var(--bg)',
+            color: 'var(--text-2)',
+            border: '1px solid rgba(0,0,0,0.08)',
+            fontSize: '12px', justifyContent: 'center'
+          },
+          onClick: () => panel.remove()
+        })
+      ]));
+
+      // ================= 2. 按符号选择 =================
+      const sepWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } });
+
+      // 标题行
+      sepWrap.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+        el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: '按符号选择' }),
+        el('div', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, [
+          el('div', { style: { display: 'flex', gap: '4px' } }, [
+            el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 4px', height: '20px', minHeight: '20px', fontSize: '10px', color: 'var(--primary-dark)' }, onClick: () => { savedSeps.forEach(s => selectedSeps.add(s)); saveSelected(); renderTags(); } }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 4px', height: '20px', minHeight: '20px', fontSize: '10px', color: 'var(--primary-dark)' }, onClick: () => { selectedSeps.clear(); saveSelected(); renderTags(); } })
+          ]),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '⚙️', style: { padding: '0 4px', height: '20px', minHeight: '20px', fontSize: '11px' }, title: '管理断句符号', onClick: (e) => { e.preventDefault(); openTagManager('symbol'); } })
+        ])
+      ]));
+
+      // 预设：按符号选择（最全断句符号）
+      const defaultSeps = [
+        '。', '！', '？', '；', '，', '、', '：', '…',
+        '.', '!', '?', ';', ',', ':', '\n', '—'
+      ];
+      let savedSeps = [];
+      try { savedSeps = JSON.parse(localStorage.getItem('kg_custom_seps') || '[]'); } catch (e) { savedSeps = []; }
+      if (savedSeps.length === 0) savedSeps = [...defaultSeps];
+      savedSeps = [...new Set(savedSeps)];
+
+      let selectedSeps = new Set();
+      try {
+        const savedSelected = JSON.parse(localStorage.getItem('kg_selected_seps') || '[]');
+        if (savedSelected.length > 0) {
+          savedSelected.forEach(s => { if (savedSeps.includes(s)) selectedSeps.add(s); });
+        } else {
+          selectedSeps = new Set(['。', '！', '？', '；', '，']);
+        }
+      } catch (e) {
+        selectedSeps = new Set(['。', '！', '？', '；', '，']);
+      }
+
+      const saveSelected = () => { localStorage.setItem('kg_selected_seps', JSON.stringify(Array.from(selectedSeps))); };
+      const tagsContainer = el('div', {
+        style: {
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '4px', // 间距改为 4px（你截图里看起来像 8px）
+          maxHeight: '72px',
+          overflowY: 'auto',
+          padding: '2px 0'
+        }
+      });
+
+      const renderTags = () => {
+        tagsContainer.innerHTML = '';
+        savedSeps.forEach(sep => {
+          const isSelected = selectedSeps.has(sep);
+          tagsContainer.appendChild(el('div', {
+            style: {
+              // 缩小宽高，去掉多余的 padding，压缩字体
+              width: '24px',
+              height: '24px',
+              borderRadius: '4px', // 如果你想保持圆角矩形的感觉用 4px，如果想圆形改成 50%
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '12px',
+              cursor: 'pointer',
+              padding: '0', // 清除默认内边距
+              margin: '0',
+              boxSizing: 'border-box',
+              border: `1px solid ${isSelected ? 'var(--primary)' : 'rgba(0,0,0,0.1)'}`,
+              background: isSelected ? 'rgba(142,202,230,0.15)' : 'var(--bg)',
+              color: isSelected ? 'var(--primary-dark)' : 'var(--text-2)',
+              userSelect: 'none',
+              transition: 'all 0.15s'
+            },
+            text: sep,
+            onClick: () => {
+              if (selectedSeps.has(sep)) selectedSeps.delete(sep);
+              else selectedSeps.add(sep);
+              saveSelected();
+              renderTags();
+            }
+          }));
+        });
+      };
+      renderTags();
+      sepWrap.appendChild(tagsContainer);
+
+      sepWrap.appendChild(el('button', {
+        class: 'btn btn-sm btn-primary', text: '选中到下一个符号',
+        style: { height: '24px', minHeight: '24px', fontSize: '11px', width: '100%' },
+        onClick: () => applySelection('sentence', Array.from(selectedSeps).join('') || '。')
+      }));
+      panel.appendChild(sepWrap);
+
+      panel.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', margin: '2px 0' } }));
+
+      // ================= 3. 按句 / 按字（两列并排紧凑版 + 独立句号管理） =================
+      let sentenceCount = parseInt(localStorage.getItem('kg_sel_sentence_count')) || 1;
+      let charCount = parseInt(localStorage.getItem('kg_sel_char_count')) || 5;
+
+      // 默认按句拦截的符号（句号、叹号、问号、分号、换行等真正的大句终结符）
+      const defaultSentenceSeps = [
+        '。', '！', '？', '；', '，', '、', '：', '…',
+        '.', '!', '?', ';', ',', ':', '\n', '—'
+      ];
+      let sentenceSeps = [];
+      try {
+        sentenceSeps = JSON.parse(localStorage.getItem('kg_sentence_seps') || '[]');
+      } catch (e) { sentenceSeps = []; }
+      if (sentenceSeps.length === 0) sentenceSeps = [...defaultSentenceSeps];
+
+      const createNumControl = (label, initialVal, setter, actionText, actionMode, saveKey, isSentenceMode) => {
+        const inputEl = el('input', {
+          type: 'number', value: initialVal, min: '1',
+          style: {
+            width: '38px', height: '24px', textAlign: 'center', padding: '0',
+            borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px',
+            outline: 'none', background: 'var(--card)', color: 'var(--text)'
+          }
+        });
+
+        inputEl.style.setProperty('-moz-appearance', 'textfield');
+        inputEl.style.setProperty('appearance', 'textfield');
+
+        const handleUpdate = (val) => {
+          setter(val);
+          inputEl.value = val;
+          localStorage.setItem(saveKey, val);
+        };
+
+        inputEl.addEventListener('input', (e) => {
+          const v = Math.max(1, parseInt(e.target.value) || 1);
+          handleUpdate(v);
+        });
+
+        // 如果是按句选择模式，标题旁边带一个小齿轮管理按钮
+        const headerRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+          el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: label }),
+          isSentenceMode ? el('button', {
+            class: 'btn btn-sm btn-ghost', text: '⚙️',
+            style: { padding: '0 2px', height: '18px', minHeight: '18px', fontSize: '10px', color: 'var(--primary-dark)' },
+            title: '管理按句拦截符号',
+            // 统一调用：
+            onClick: (e) => { e.preventDefault(); openTagManager('sentence'); }
+          }) : null
+        ]);
+
+        return el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', gap: '6px', minWidth: '0' } }, [
+          headerRow,
+          el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px' } }, [
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: '-',
+              style: { width: '24px', height: '24px', minHeight: '24px', padding: '0', fontSize: '14px', background: 'var(--bg)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+              onClick: () => handleUpdate(Math.max(1, initialVal - 1))
+            }),
+            inputEl,
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: '+',
+              style: { width: '24px', height: '24px', minHeight: '24px', padding: '0', fontSize: '14px', background: 'var(--bg)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+              onClick: () => handleUpdate(initialVal + 1)
+            })
+          ]),
+
+          el('button', {
+            class: 'btn btn-sm btn-primary', text: actionText,
+            style: { height: '26px', minHeight: '26px', fontSize: '11px', width: '100%', borderRadius: '6px' },
+            onClick: () => actionMode()
+          })
+        ]);
+      };
+
+      panel.appendChild(el('div', { style: { display: 'flex', gap: '8px' } }, [
+        // 按句选择（传入 true 表示显示齿轮，并使用 sentenceSeps 作为拦截符）
+        createNumControl('按句选择', sentenceCount, (v) => sentenceCount = v, '选句数', () => applySelection('sentenceNum', sentenceCount, sentenceSeps.join('')), 'kg_sel_sentence_count', true),
+        // 按字数选择
+        createNumControl('按字数选择', charCount, (v) => charCount = v, '选字数', () => applySelection('char', charCount), 'kg_sel_char_count', false)
+      ]));
+
+      // ================= 通用标签管理弹窗（符号 / 按句） =================
+      function openTagManager(type) {
+        // type 可以是 'symbol' (按符号) 或 'sentence' (按句)
+        const isSentenceMode = type === 'sentence';
+
+        // 获取对应的数据源
+        let currentList = isSentenceMode ? [...sentenceSeps] : [...savedSeps];
+        let defaultList = isSentenceMode ? defaultSentenceSeps : defaultSeps;
+        let currentSelected = new Set();
+
+        const storageKey = isSentenceMode ? 'kg_sentence_seps' : 'kg_custom_seps';
+        const titleText = isSentenceMode ? '管理按句拦截符号' : '管理断句符号';
+
+        const msk = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
+        const mBox = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px' } });
+
+        const renderManager = () => {
+          mBox.innerHTML = '';
+
+          // ================= 1. 顶部操作栏（恢复默认 / 标题 / 取消完成） =================
+          mBox.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } }, [
+            // 左侧：恢复默认
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: '恢复默认',
+              style: { fontSize: '11px', padding: '0 6px', height: '24px', color: 'var(--text-2)', border: '1px solid rgba(0,0,0,0.1)' },
+              onClick: () => {
+                currentList = [...defaultList];
+                currentSelected.clear();
+                renderManager();
+              }
+            }),
+            // 中间：标题
+            el('h3', { text: titleText, style: { fontSize: '14px', margin: 0, fontWeight: 'bold' } }),
+            // 右侧：取消 / 完成
+            el('div', { style: { display: 'flex', gap: '6px' } }, [
+              el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { padding: '0 8px', height: '24px', fontSize: '12px', background: 'var(--bg)' }, onClick: () => msk.remove() }),
+              el('button', {
+                class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '0 8px', height: '24px', fontSize: '12px' }, onClick: () => {
+                  if (isSentenceMode) {
+                    sentenceSeps = [...currentList];
+                    localStorage.setItem(storageKey, JSON.stringify(sentenceSeps));
+                  } else {
+                    savedSeps = [...currentList];
+                    localStorage.setItem(storageKey, JSON.stringify(savedSeps));
+                    selectedSeps.forEach(s => { if (!savedSeps.includes(s)) selectedSeps.delete(s); });
+                    saveSelected();
+                    renderTags();
+                  }
+                  msk.remove();
+                  toastSuccess('符号列表已更新');
+                }
+              })
+            ])
+          ]));
+
+          // ================= 2. 标签列表 =================
+          // ================= 2. 标签列表 =================
+          const listWrap = el('div', {
+            style: {
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '4px', // 收紧间距
+              maxHeight: '150px',
+              overflowY: 'auto',
+              marginBottom: '12px'
+            }
+          });
+
+          currentList.forEach(sep => {
+            const isSel = currentSelected.has(sep);
+            listWrap.appendChild(el('div', {
+              style: {
+                width: '24px',
+                height: '24px',
+                borderRadius: '4px', // 小方块圆角
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '12px',
+                cursor: 'pointer',
+                padding: '0',
+                boxSizing: 'border-box',
+                border: `1px solid ${isSel ? 'var(--danger)' : 'rgba(0,0,0,0.1)'}`,
+                background: isSel ? 'rgba(239,71,111,0.1)' : 'var(--bg)',
+                color: isSel ? 'var(--danger)' : 'var(--text)',
+                position: 'relative' // 为了定位右上角的小勾
+              },
+              title: sep === '\n' ? '↵ (换行)' : sep, // 鼠标悬浮提示
+              onClick: () => {
+                if (isSel) currentSelected.delete(sep); else currentSelected.add(sep);
+                renderManager();
+              }
+            }, [
+              // 因为框很小，用右下角或右上角的小勾代替原来的文字
+              isSel ? el('span', {
+                text: '✓',
+                style: {
+                  position: 'absolute', top: '-4px', right: '-4px',
+                  fontSize: '10px', color: '#fff', background: 'var(--danger)',
+                  borderRadius: '50%', width: '12px', height: '12px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center'
+                }
+              }) : null,
+              // 如果是换行符，就显示一个特殊的小符号
+              el('span', { text: sep === '\n' ? '↵' : sep })
+            ]));
+          });
+          mBox.appendChild(listWrap);
+
+          // ================= 3. 添加 + 管理工具条（全挤在同一行，绝对不换行） =================
+          mBox.appendChild(el('div', { style: { display: 'flex', flexWrap: 'nowrap', gap: '4px', alignItems: 'center', marginBottom: '4px', width: '100%' } }, [
+            // 输入框（缩小为固定 90px，防换行）
+            el('input', {
+              id: 'new-tag-input', type: 'text', placeholder: '自定义', maxLength: '3',
+              style: { width: '90px', flexShrink: '0', padding: '4px 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none' }
+            }),
+            // 添加按钮
+            el('button', {
+              class: 'btn btn-sm btn-primary', text: '添加', style: { height: '26px', padding: '0 8px', flexShrink: '0' },
+              onClick: () => {
+                const val = document.getElementById('new-tag-input').value.trim();
+                if (val && !currentList.includes(val)) {
+                  currentList.push(val);
+                  document.getElementById('new-tag-input').value = '';
+                  renderManager();
+                } else if (currentList.includes(val)) {
+                  toastError('该符号已存在');
+                }
+              }
+            }),
+            // 全选/全不选/删除
+            el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => { currentList.forEach(s => currentSelected.add(s)); renderManager(); } }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => { currentSelected.clear(); renderManager(); } }),
+            el('button', {
+              class: 'btn btn-sm btn-danger', text: `删除(${currentSelected.size})`, style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => {
+                if (currentSelected.size === 0) return;
+                currentList = currentList.filter(s => !currentSelected.has(s));
+                currentSelected.clear();
+                renderManager();
+              }
+            })
+          ]));
+        };
+
+        renderManager();
+        msk.appendChild(mBox);
+        document.body.appendChild(msk);
+      }
     }
   });
 
@@ -3297,7 +3818,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
                 e.preventDefault();
                 // 执行原本的复制逻辑
                 copyContent();
-                // 【核心改动】：复制完成后自动关闭面板
+                // 复制完成后自动关闭面板
                 mask.remove();
               }
             }),

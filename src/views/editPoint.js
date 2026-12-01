@@ -1281,12 +1281,19 @@ export function renderEditPoint({ params, query }) {
     get addFavoriteColor() { return addFavoriteColor; },
     get getFavoriteColors() { return getFavoriteColors; },
     get toastSuccess() { return toastSuccess; },
-    get closePanels() { return closePanels; },
     get openFavoriteManager() { return openFavoriteManager; },
     get execFormat() { return execFormat; },
 
     // 把连接管理弹窗注入进去
-    get openConnectionManager() { return typeof openConnectionManager !== 'undefined' ? openConnectionManager : null; }
+    get openConnectionManager() { return typeof openConnectionManager !== 'undefined' ? openConnectionManager : null; },
+
+    // 把 pushHistory 也挂到 ctx 上（注意上一行补了逗号）
+    get pushHistory() {
+      // 因为你有两处历史记录（普通文本和搜索替换里的），这里优先取全局的
+      if (typeof window.pushHistoryGlobal === 'function') return window.pushHistoryGlobal;
+      if (typeof pushHistory === 'function') return pushHistory;
+      return () => { }; // 兜底防错
+    }
   };
 
   // =================生成我们要移入工具栏的按钮 =================

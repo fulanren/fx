@@ -225,7 +225,7 @@ export function createLinkBtn(ctx) {
       box.appendChild(searchInput);
       box.appendChild(listWrap);
 
-      // 【核心整合】：将管理入口和取消按钮放在同一行
+      // 将管理入口和取消按钮放在同一行
       box.appendChild(el('div', { style: { display: 'flex', gap: '8px', marginTop: '16px' } }, [
         el('button', {
           class: 'btn btn-sm btn-ghost',
