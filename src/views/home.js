@@ -120,17 +120,23 @@ export function renderHome() {
     view.appendChild(el('div', {
       style: {
         display: 'flex', flexWrap: 'wrap', gap: '6px',
-        padding: '6px 10px',
-        background: 'rgba(239,71,111,0.08)',
-        borderRadius: '8px',
-        marginBottom: '8px',
-        border: '1px solid rgba(239,71,111,0.2)',
-        alignItems: 'center'
+        margin: '-8px -16px 0 -16px',
+        padding: '6px 16px',
+
+        background: 'var(--card)', // 同样改为不透明的实色
+        borderBottom: '1px solid rgba(239,71,111,0.15)',
+
+        position: 'sticky',
+        top: '-8px',
+        zIndex: '100',
+        width: 'calc(100% + 32px)',
+        boxSizing: 'border-box',
+        boxShadow: '0 4px 8px rgba(0,0,0,0.05)'
       }
     }, [
       // 1. 选中状态提示
       el('div', {
-        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', marginRight: '4px' }
+        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', marginRight: '4px', padding: '4px 0' }
       }, [`已选中 ${selectedIds.size} 个`]),
 
       // 2. 其他操作按钮（全选、复制、移动等）

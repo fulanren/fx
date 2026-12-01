@@ -603,18 +603,35 @@ export function renderFolderDetail({ params, query }) {
     view.appendChild(el('div', {
       style: {
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        padding: '4px 10px', // 极薄
-        background: 'rgba(0,0,0,0.02)', // 极其低调的微灰色，抛弃红色
-        borderRadius: '8px',
-        marginBottom: '10px',
-        border: '1px solid rgba(0,0,0,0.04)',
+        margin: '-8px -16px 0 -16px',
+        padding: '6px 16px', // 稍微加一点上下 padding，显得不那么挤
+        background: 'var(--card)', // 改成完全不透明的卡片背景色（不管是深色模式还是浅色模式都适配）
+        borderRadius: '0px',
+        borderBottom: '1px solid rgba(0,0,0,0.08)', // 底线稍微加深一点
         flexWrap: 'nowrap',
-        height: '40px' // 锁定高度
+        minHeight: '40px',
+        position: 'sticky',
+        top: '-8px',
+        zIndex: '100', // 提高层级，防止被卡片盖住
+        width: 'calc(100% + 32px)',
+        boxSizing: 'border-box',
+        boxShadow: '0 4px 8px rgba(0,0,0,0.05)' // 加个极淡的阴影，增强悬浮的隔离感
       }
     }, [
       // 左侧：已选数量 + 操作按钮
       el('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', flex: '1', minWidth: '0' } }, [
-        el('span', { text: `已选 ${ptSelected.size} 项`, style: { fontWeight: '600', color: 'var(--primary-dark)', whiteSpace: 'nowrap', flexShrink: '0', fontSize: '13px' } }),
+        el('span', {
+          text: `已选 ${ptSelected.size} 项`,
+          style: {
+            fontWeight: '600',
+            color: 'var(--primary-dark)',
+            whiteSpace: 'nowrap',
+            flexShrink: '0',
+            fontSize: '13px',
+            lineHeight: '1', // 加上行高，强制对齐
+            paddingTop: '2px' // 微调视觉高度，让它和旁边的按钮完全平齐
+          }
+        }),
         actionBar
       ]),
 
@@ -968,19 +985,31 @@ function pointCard(p, folderId) {
     // 读取编辑卡片时存的背景色，如果没有就用透明
     const bgStyle = p.themeBg || 'transparent';
 
+    // 1. 清洗富文本：把换行符转为 <br>，防止被 HTML 吞掉
+    let safeHtml = p.explanation.replace(/\n/g, '<br>');
+    if (typeof parseLinks === 'function') {
+      safeHtml = parseLinks(safeHtml);
+    }
+
     contentBox.appendChild(el('div', {
       style: {
         fontSize: '14px',
         color: 'var(--text-1)',
         marginBottom: '4px',
-        whiteSpace: 'normal',
+
+        // 将 flex 改为 block，让文字和划线自然换行
+        display: 'block',
+        width: '100%',
+
+        whiteSpace: 'pre-wrap', // 保留多余的空格和换行
         wordBreak: 'break-word',
-        background: bgStyle,  // 恢复背景色
-        borderRadius: '6px',  // 给背景加个圆角，显得好看
-        padding: bgStyle !== 'transparent' ? '8px 12px' : '0', // 如果有背景，加点内边距
+        background: bgStyle,
+        borderRadius: '6px',
+        padding: bgStyle !== 'transparent' ? '8px 12px' : '0',
         lineHeight: '1.6'
       },
-      innerHTML: typeof parseLinks === 'function' ? parseLinks(p.explanation) : p.explanation
+      // 使用清洗过的安全 HTML
+      innerHTML: safeHtml
     }));
   }
 
@@ -4198,9 +4227,117 @@ function openSortManager(currentFolderId) {
       box.appendChild(previewBox);
     }
 
-    // 管理面板
+    // ============== 3. 管理 ==============
     if (activeTab === 'manage') {
-      // ... (你的管理面板逻辑，保持原样即可)
+      try { savedFormats = JSON.parse(localStorage.getItem('kg_saved_sort_formats') || '[]'); } catch (e) { savedFormats = []; }
+      try { appliedFormats = JSON.parse(localStorage.getItem('kg_applied_sort_formats') || '[]'); } catch (e) { appliedFormats = []; }
+
+      // ================== 收藏列表 ==================
+      const savedHeader = el('div', {
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', color: 'var(--text-2)', marginBottom: '6px', paddingBottom: '4px', borderBottom: '1px dashed rgba(0,0,0,0.05)' },
+        onClick: () => { isSavedExpanded = !isSavedExpanded; renderPanel(); }
+      }, [
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+          el('span', { text: '⭐ 收藏列表' }),
+          el('span', { text: isSavedExpanded ? '▾' : '▸', style: { fontSize: '10px' } })
+        ]),
+        // 保存 -> 全选 -> 非全选 -> 删除
+        el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center' }, onClick: (e) => e.stopPropagation() }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '💾 保存当前',
+            style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '11px', color: 'var(--primary-dark)', border: '1px solid var(--primary)', background: 'rgba(142,202,230,0.05)' },
+            onClick: () => {
+              const formatStr = `${customPrefix || ''}{n}${customSuffix || ''} `;
+              if (savedFormats.includes(formatStr)) return toastError('该格式已在收藏列表中');
+              savedFormats.push(formatStr);
+              localStorage.setItem('kg_saved_sort_formats', JSON.stringify(savedFormats));
+              isSavedExpanded = true;
+              renderPanel();
+              toastSuccess('已保存到收藏列表');
+            }
+          }),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: () => { savedFormats.forEach((_, i) => selectedSavedIndices.add(i)); renderPanel(); } }),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '非全选', style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: () => { selectedSavedIndices.clear(); renderPanel(); } }),
+          el('button', {
+            class: 'btn btn-sm btn-danger', text: `删除(${selectedSavedIndices.size})`, style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: () => {
+              if (selectedSavedIndices.size === 0) return;
+              savedFormats = savedFormats.filter((_, i) => !selectedSavedIndices.has(i));
+              localStorage.setItem('kg_saved_sort_formats', JSON.stringify(savedFormats));
+              selectedSavedIndices.clear();
+              renderPanel();
+            }
+          })
+        ])
+      ]);
+      box.appendChild(savedHeader);
+
+      if (isSavedExpanded) {
+        if (savedFormats.length === 0) {
+          box.appendChild(el('div', { text: '暂无收藏格式', style: { fontSize: '11px', color: 'var(--text-3)', marginBottom: '8px', paddingLeft: '4px' } }));
+        } else {
+          // 渲染已经保存的格式列表
+          savedFormats.forEach((fmt, i) => {
+            const isChecked = selectedSavedIndices.has(i);
+            const display = fmt.replace(/{n}/g, '1').replace('$', '');
+
+            box.appendChild(el('div', {
+              style: { display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 6px', background: isChecked ? 'rgba(142,202,230,0.2)' : 'var(--bg)', borderRadius: '4px', marginBottom: '3px', cursor: 'pointer', border: '1px solid ' + (isChecked ? 'var(--primary)' : 'transparent') },
+              onClick: () => { if (isChecked) selectedSavedIndices.delete(i); else selectedSavedIndices.add(i); renderPanel(); }
+            }, [
+              el('input', { type: 'checkbox', checked: isChecked, style: { pointerEvents: 'none', width: '12px', height: '12px', margin: 0 } }),
+              el('span', { text: display, style: { fontSize: '12px', flex: '1', fontWeight: 'bold' } }),
+              el('button', {
+                class: 'btn btn-sm btn-primary', text: '应用', style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '11px' },
+                onClick: (e) => {
+                  e.stopPropagation();
+                  // 记录到应用列表（如果你有写这个函数的话，没有的话可以忽略）
+                  if (typeof addToApplied === 'function') addToApplied(fmt);
+                  // 执行排版
+                  applySort((idx) => fmt.replace(/{n}/g, idx + startNumber) + ' ', startNumber);
+                }
+              })
+            ]));
+          });
+        }
+      }
+
+      // ================== 应用列表 ==================
+      const appliedHeader = el('div', {
+        style: { display: 'flex', justifyContent: 'space-between', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', color: 'var(--text-2)', marginTop: '12px', marginBottom: '6px', paddingBottom: '4px', borderBottom: '1px dashed rgba(0,0,0,0.05)' },
+        onClick: () => { isAppliedExpanded = !isAppliedExpanded; renderPanel(); }
+      }, [el('span', { text: '📋 应用列表' }), el('span', { text: isAppliedExpanded ? '▾' : '▸' })]);
+      box.appendChild(appliedHeader);
+
+      if (isAppliedExpanded) {
+        if (appliedFormats.length === 0) {
+          box.appendChild(el('div', { text: '暂无应用记录', style: { fontSize: '11px', color: 'var(--text-3)', marginBottom: '8px', paddingLeft: '4px' } }));
+        } else {
+          appliedFormats.forEach((fmt, i) => {
+            const display = fmt.replace(/{n}/g, '1').replace('$', '');
+            box.appendChild(el('div', {
+              style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '6px', background: 'var(--bg)', borderRadius: '4px', marginBottom: '4px' }
+            }, [
+              el('span', { text: display, style: { fontSize: '12px', flex: '1', fontWeight: 'bold' } }),
+              el('button', {
+                class: 'btn btn-sm btn-primary', text: '应用', style: { padding: '0 8px', height: '22px', minHeight: 'auto', fontSize: '11px' },
+                onClick: (e) => {
+                  e.stopPropagation();
+                  addToApplied(fmt); // 再次点击也刷新记录
+                  applySort((idx) => fmt.replace(/{n}/g, idx + startNumber) + ' ', startNumber);
+                }
+              })
+            ]));
+          });
+        }
+      }
+
+      // 记录应用到列表的核心方法
+      function addToApplied(fmt) {
+        appliedFormats = appliedFormats.filter(f => f !== fmt); // 去重
+        appliedFormats.unshift(fmt); // 放到最前面
+        if (appliedFormats.length > 10) appliedFormats.pop(); // 最多保留 10 条
+        localStorage.setItem('kg_applied_sort_formats', JSON.stringify(appliedFormats));
+      }
     }
 
     // 底部按钮

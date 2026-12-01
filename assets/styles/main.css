@@ -449,3 +449,7 @@ span.editor-link * {
   padding-left: 8px !important;
   padding-right: 8px !important;
 }
+
+#point-list span {
+  display: inline !important;
+}
