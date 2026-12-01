@@ -644,25 +644,25 @@ export function renderFolderDetail({ params, query }) {
       style: {
         display: 'flex',
         justifyContent: 'flex-end',
-        gap: '8px',
-        marginTop: '-8px',   // 强行往上提，吃掉顶部的留白
-        marginBottom: '4px',  // 压缩底部留白，让下面的卡片紧贴
+        gap: '6px',
 
-        // 让按钮栏悬浮固定
+        // 极限紧凑：清零所有边距
+        margin: '0px',
+        padding: '2px 4px',
+
+        // 悬浮设置
         position: 'sticky',
-        top: '-8px', // 吸附在顶部稍微偏上的位置（抵消原本的 marginTop）
-        zIndex: '50', // 保证它在卡片上方
-        background: 'var(--bg)', // 加上背景色，防止滑动时下方文字穿透
-        paddingTop: '8px',
-        paddingBottom: '8px',
-        paddingLeft: '4px',
-        borderRadius: '8px',
-        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)' // 加一点极其微弱的阴影，滑动时更有层次感
+        top: '0px',
+        zIndex: '50',
+        background: 'var(--bg)',
+        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
+        minHeight: '32px',   // 给一个最小高度，避免挤压按钮
+        alignItems: 'center'
       }
     }, [
       el('button', {
         class: 'btn btn-sm btn-primary', text: '🎯 开始复习',
-        style: { height: '28px', minHeight: '28px', padding: '0 10px', fontSize: '13px' }, // 稍微压扁一点按钮
+        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' }, // 按钮再压扁一点
         onClick: () => {
           if (points.length === 0) return toastError('当前文件夹没有卡片，无法复习');
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
@@ -681,7 +681,7 @@ export function renderFolderDetail({ params, query }) {
       el('button', {
         class: 'btn btn-sm btn-ghost',
         text: '☑ 批量',
-        style: { height: '28px', minHeight: '28px', padding: '0 10px', fontSize: '13px' }, // 稍微压扁一点按钮
+        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
         onClick: () => { ptMulti = true; renderFolderDetail({ params, query }); }
       }),
     ]));

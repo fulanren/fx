@@ -421,18 +421,15 @@ export function renderHome() {
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginTop: '-8px', // 吃掉上面的留白
-        marginBottom: '4px',
+        marginTop: '0px',
+        marginBottom: '0px',
 
-        // 让“我的文件夹”标题和“管理”按钮吸附在顶部
+        // 紧凑版悬浮
         position: 'sticky',
-        top: '-8px',
+        top: '0px', // 贴紧顶端
         zIndex: '50',
         background: 'var(--bg)',
-        paddingTop: '8px',
-        paddingBottom: '8px',
-        paddingLeft: '2px',
-        paddingRight: '2px',
+        padding: '4px 4px', // 上下左右内边距压缩到 4px
         borderRadius: '8px',
         boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)'
       }
