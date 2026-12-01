@@ -2051,7 +2051,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     syncActiveForm();
     saveExplainRange();
     queueSave();
-    pushHistory();
+    // 修复全局调用
+    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
     requestAnimationFrame(() => updateFormatStatus());
   };
 
@@ -2442,6 +2443,22 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     }));
 
     panel.appendChild(footer);
+    // 渲染完成后，强行计算并限制它的高度
+    setTimeout(() => {
+      const rect = panel.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.top;
+
+      // 如果下方空间不足以放下面板，就强制把面板往上顶，并开启内部滚动
+      if (rect.height > spaceBelow) {
+        panel.style.maxHeight = (spaceBelow - 20) + 'px';
+        panel.style.overflowY = 'auto';
+
+        // 如果还是太靠下，直接固定位置
+        if (rect.top > 100) {
+          panel.style.top = Math.max(10, window.innerHeight - rect.height - 20) + 'px';
+        }
+      }
+    }, 10);
   };
 
   // 收藏颜色管理器
