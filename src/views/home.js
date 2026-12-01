@@ -421,10 +421,20 @@ export function renderHome() {
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        // 用负的 marginTop 吃掉上面的留白
-        marginTop: '-8px',
+        marginTop: '-8px', // 吃掉上面的留白
         marginBottom: '4px',
-        padding: '0 2px'
+
+        // 让“我的文件夹”标题和“管理”按钮吸附在顶部
+        position: 'sticky',
+        top: '-8px',
+        zIndex: '50',
+        background: 'var(--bg)',
+        paddingTop: '8px',
+        paddingBottom: '8px',
+        paddingLeft: '2px',
+        paddingRight: '2px',
+        borderRadius: '8px',
+        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)'
       }
     }, [
       el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
