@@ -422,16 +422,16 @@ export function renderHome() {
         justifyContent: 'space-between',
         alignItems: 'center',
 
-        // 向上突破内边距，紧贴顶栏
-        margin: '-8px -16px 0 -16px', // 负 margin 吃掉默认留白
-        padding: '4px 16px',          // 重新给回左右
+        // 右侧也拉满
+        margin: '-8px -16px 0 -16px', // 保持不变
+        padding: '4px 16px',          // 保持不变
 
         position: 'sticky',
-        top: '-8px',                  // 吸附位置上移
+        top: '-8px',
         zIndex: '50',
         background: 'var(--bg)',
         boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
-        width: '100%',                // 保证宽度撑满
+        width: 'calc(100% + 32px)',   // 强行计算宽度，冲破父容器的包裹
         boxSizing: 'border-box'
       }
     }, [
