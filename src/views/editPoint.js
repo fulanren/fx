@@ -1270,8 +1270,8 @@ export function renderEditPoint({ params, query }) {
     get isPanelOpen() { return isPanelOpen; }, set isPanelOpen(v) { isPanelOpen = v; },
     get form() { return form; },
 
-    // DOM / 数据：直接引用（这些在 ctx 创建前已初始化）
-    explainInput, contentInput, docSignal, entityId,
+    // DOM / 数据：直接引用
+    explainInput, contentInput, docSignal, entityId: params.id,
 
     // 函数：全部用 getter 延迟读取，避免 TDZ
     get queueSave() { return queueSave; },
@@ -1284,31 +1284,36 @@ export function renderEditPoint({ params, query }) {
     get closePanels() { return closePanels; },
     get openFavoriteManager() { return openFavoriteManager; },
     get execFormat() { return execFormat; },
+
+    // 把连接管理弹窗注入进去
+    get openConnectionManager() { return typeof openConnectionManager !== 'undefined' ? openConnectionManager : null; }
   };
 
   // =================生成我们要移入工具栏的按钮 =================
   // 1. 搜索/替换按钮
   const searchReplaceBtn = el('button', {
-    class: 'btn btn-sm btn-ghost', text: '🔍 搜索/替换',
+    class: 'btn btn-sm btn-ghost', text: '🔍 搜/替',
     style: { padding: '2px 8px', fontSize: '12px' },
     onClick: (e) => { e.stopPropagation(); openSearchReplaceModal(); }
   });
 
-  // 2. 插入双向链接按钮（完整的弹窗逻辑）
+  // ================= 2合1：插入双向链接 + 连接管理 =================
   const insertLinkBtn = el('button', {
     class: 'btn btn-sm btn-ghost',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--primary)', flexShrink: '0' },
-    text: '🔗', title: '插入双向链接',
+    text: '🔗', title: '插入双向链接 / 管理连接',
     onMousedown: (e) => e.preventDefault(),
     onClick: (e) => {
       e.stopPropagation();
       e.preventDefault();
-      saveExplainRange();
+
+      if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
 
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
       const searchInput = el('input', { placeholder: '搜索要链接的知识点或文件夹...', style: { width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ccc', marginBottom: '12px', boxSizing: 'border-box', outline: 'none' } });
       const listWrap = el('div', { style: { maxHeight: '350px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' } });
+
       const allPoints = store.getPoints();
       const allTasks = store.getTasks();
       let searchKeyword = '';
@@ -1318,29 +1323,37 @@ export function renderEditPoint({ params, query }) {
         const renderNode = (node, level = 0, isPoint = false) => {
           const elDiv = document.createElement('div');
           elDiv.style.cssText = `margin-left: ${level > 0 ? 12 : 0}px; ${level > 0 ? 'border-left: 1px dashed #ccc; padding-left: 6px;' : ''}`;
+
           if (!isPoint) {
             const head = document.createElement('div');
             head.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--text-1); transition: background 0.2s;';
             head.onmouseenter = () => head.style.background = 'rgba(0,0,0,0.05)';
             head.onmouseleave = () => head.style.background = 'transparent';
+
             const subFolders = allTasks.filter(t => t.parentId === node.id || (t.taskId === node.id && t.id !== node.id));
             const childPoints = allPoints.filter(p => (p.taskId === node.id || p.chapterId === node.id));
             const hasChildren = subFolders.length > 0 || childPoints.length > 0;
+
             const arrow = document.createElement('span');
             arrow.style.cssText = 'width: 14px; font-size: 10px; color: #666; display: flex; justify-content: center;';
             arrow.textContent = hasChildren ? '▾' : '·';
+
             const title = document.createElement('span');
             title.innerHTML = `📁 ${node.name || '未命名'}`;
             title.style.cssText = 'flex: 1; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
             head.appendChild(arrow); head.appendChild(title);
+
             head.onclick = (e) => { e.stopPropagation(); insertLink({ id: node.id, name: node.name || '未命名文件夹', type: 'folder' }); };
+
             const childrenBox = document.createElement('div');
             childrenBox.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
             if (searchKeyword) { childrenBox.style.display = 'flex'; }
             else { childrenBox.style.display = 'none'; if (hasChildren) arrow.textContent = '▸'; }
+
             subFolders.forEach(sf => childrenBox.appendChild(renderNode(sf, level + 1, false)));
             childPoints.forEach(cp => childrenBox.appendChild(renderNode(cp, level + 1, true)));
             arrow.onclick = (e) => { e.stopPropagation(); if (!hasChildren) return; const isHidden = childrenBox.style.display === 'none'; childrenBox.style.display = isHidden ? 'flex' : 'none'; arrow.textContent = isHidden ? '▾' : '▸'; };
+
             elDiv.appendChild(head); elDiv.appendChild(childrenBox);
           } else {
             const cardWrap = document.createElement('div');
@@ -1354,10 +1367,12 @@ export function renderEditPoint({ params, query }) {
           }
           return elDiv;
         };
+
         const roots = allTasks.filter(t => !t.parentId || !allTasks.some(parent => parent.id === t.parentId));
         let rootNodes = roots.length > 0 ? roots : allTasks;
         const renderedIds = new Set();
         rootNodes.forEach(t => { if (!renderedIds.has(t.id)) { renderedIds.add(t.id); listWrap.appendChild(renderNode(t, 0, false)); } });
+
         const loosePoints = allPoints.filter(p => !p.taskId && !p.chapterId);
         if (loosePoints.length > 0) {
           const looseWrap = document.createElement('div');
@@ -1370,30 +1385,54 @@ export function renderEditPoint({ params, query }) {
 
       const insertLink = (item) => {
         const placeholder = `[[${item.type === 'folder' ? 'folder' : 'point'}:${item.id}:${item.name}]]`;
-        const targetEditor = (activeEditor === contentInput) ? contentInput : explainInput;
+        const targetEditor = (ctx.activeEditor === ctx.contentInput) ? ctx.contentInput : ctx.explainInput;
         targetEditor.focus();
+
         const sel = window.getSelection();
-        let textToInsert = ""; let isTextSelected = false;
+        let textToInsert = "";
+        let isTextSelected = false;
+
         const currentSelection = sel.toString().trim();
-        if (currentSelection && sel.rangeCount > 0 && targetEditor.contains(sel.anchorNode)) { textToInsert = currentSelection; isTextSelected = true; }
-        else if (savedRange && !savedRange.collapsed && targetEditor.contains(savedRange.startContainer)) {
-          textToInsert = savedRange.toString().trim(); isTextSelected = true; sel.removeAllRanges(); sel.addRange(savedRange);
+        if (currentSelection && sel.rangeCount > 0 && targetEditor.contains(sel.anchorNode)) {
+          textToInsert = currentSelection; isTextSelected = true;
+        } else if (ctx.savedRange && !ctx.savedRange.collapsed && targetEditor.contains(ctx.savedRange.startContainer)) {
+          textToInsert = ctx.savedRange.toString().trim(); isTextSelected = true;
+          sel.removeAllRanges(); sel.addRange(ctx.savedRange);
         } else {
-          textToInsert = item.name; const range = document.createRange(); range.selectNodeContents(targetEditor); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);
+          textToInsert = item.name;
+          const range = document.createRange();
+          range.selectNodeContents(targetEditor);
+          range.collapse(false);
+          sel.removeAllRanges(); sel.addRange(range);
         }
+
         const linkSpan = document.createElement('span');
-        linkSpan.className = 'editor-link'; linkSpan.setAttribute('data-link', placeholder); linkSpan.textContent = textToInsert;
+        linkSpan.className = 'editor-link';
+        linkSpan.setAttribute('data-link', placeholder);
+        linkSpan.textContent = textToInsert;
         linkSpan.style.cssText = 'color: #5C6BC0; font-size: inherit; line-height: inherit; font-weight: inherit; cursor: pointer;';
-        const range = sel.getRangeAt(0); range.deleteContents(); range.insertNode(linkSpan);
-        range.setStartAfter(linkSpan); range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
-        if (targetEditor === contentInput) form.content = contentInput.innerHTML; else form.explanation = explainInput.innerHTML;
-        if (typeof store !== 'undefined' && store.updatePoint) store.updatePoint(entityId, { content: form.content, explanation: form.explanation });
+
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(linkSpan);
+        range.setStartAfter(linkSpan);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+
+        if (targetEditor === ctx.contentInput) ctx.form.content = ctx.contentInput.innerHTML;
+        else ctx.form.explanation = ctx.explainInput.innerHTML;
+
+        if (typeof store !== 'undefined' && store.updatePoint) store.updatePoint(ctx.entityId, { content: ctx.form.content, explanation: ctx.form.explanation });
         targetEditor.dispatchEvent(new Event('input', { bubbles: true }));
-        if (typeof syncActiveForm === 'function') syncActiveForm();
-        if (targetEditor === explainInput) saveExplainRange();
-        if (typeof queueSave === 'function') queueSave();
+
+        if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+        if (targetEditor === ctx.explainInput && typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
+        if (typeof ctx.queueSave === 'function') ctx.queueSave();
+
         mask.remove();
-        toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
+        if (typeof ctx.toastSuccess === 'function') ctx.toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
+        else if (typeof toastSuccess === 'function') toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
       };
 
       searchInput.oninput = (e) => {
@@ -1409,33 +1448,62 @@ export function renderEditPoint({ params, query }) {
       };
 
       renderTree();
-      box.appendChild(el('h3', { text: '插入双向链接', style: { marginBottom: '12px', fontSize: '16px' } }));
-      box.appendChild(searchInput); box.appendChild(listWrap);
-      box.appendChild(el('button', { class: 'btn btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%', padding: '10px' }, onClick: () => mask.remove() }));
-      mask.appendChild(box); document.body.appendChild(mask);
-      setTimeout(() => searchInput.focus(), 100);
-    }
-  });
 
-  // 3. 连接管理按钮
-  const connectionBtn = el('button', {
-    class: 'btn btn-sm btn-ghost', text: '🔗 管理',
-    style: { color: 'var(--primary-dark)', background: 'rgba(142,202,230,.15)', padding: '2px 8px', fontSize: '12px' },
-    onClick: (e) => {
-      e.stopPropagation();
-      if (isNew) return toastError('请先保存卡片，再进行关联');
-      const latestContent = contentInput.tagName === 'TEXTAREA' ? contentInput.value : contentInput.innerHTML;
-      store.updatePoint(params.id, { content: latestContent, explanation: explainInput.innerHTML });
-      openConnectionManager(store.getPoint(params.id));
+      box.appendChild(el('h3', { text: '插入双向链接', style: { marginBottom: '12px', fontSize: '16px' } }));
+      box.appendChild(searchInput);
+      box.appendChild(listWrap);
+
+      // 底部按钮栏：管理 + 取消（紧凑版）
+      box.appendChild(el('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          text: '⚙️ 管理连接',
+          style: { flex: '1', height: '28px', minHeight: 'auto', padding: '0', fontSize: '12px', color: 'var(--primary-dark)', background: 'rgba(142,202,230,.15)' },
+          onClick: (e) => {
+            e.preventDefault();
+            mask.remove();
+            if (isNew) {
+              if (typeof ctx.toastSuccess === 'function') ctx.toastSuccess('请先保存卡片，再进行关联');
+              else if (typeof toastSuccess === 'function') toastSuccess('请先保存卡片，再进行关联');
+              return;
+            }
+
+            // 强行同步最新数据，防止管理页面看到旧内容
+            const latestContent = ctx.contentInput.tagName === 'TEXTAREA' ? ctx.contentInput.value : ctx.contentInput.innerHTML;
+            store.updatePoint(ctx.entityId, { content: latestContent, explanation: ctx.explainInput.innerHTML });
+
+            const latestPoint = store.getPoint(ctx.entityId);
+            if (latestPoint) {
+              if (typeof ctx.openConnectionManager === 'function') {
+                ctx.openConnectionManager(latestPoint);
+              } else if (typeof openConnectionManager === 'function') {
+                openConnectionManager(latestPoint);
+              } else {
+                if (typeof toastError === 'function') toastError('未找到管理入口');
+                else alert('未找到管理入口');
+              }
+            }
+          }
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          text: '取消',
+          style: { flex: '1', height: '28px', minHeight: 'auto', padding: '0', fontSize: '12px' },
+          onClick: () => mask.remove()
+        })
+      ]));
+
+      mask.appendChild(box);
+      document.body.appendChild(mask);
+      setTimeout(() => searchInput.focus(), 100);
     }
   });
 
   // 定义完了之后，再把它塞进 ctx (此时它已经存在，不会报错)
   ctx.linkBtn = insertLinkBtn;
 
-  // 构建工具栏：把上面三个按钮作为 extraButtons 传入，
-  // textToolbar 内部会把它们插入到「撤销」按钮之前（见 textToolbar.js 第 1054-1065 行）
-  const tb = buildTextToolbar(ctx, [searchReplaceBtn, insertLinkBtn, connectionBtn]);
+  // 去掉了 connectionBtn，只传入整合后的 insertLinkBtn（包含插入和管理功能）
+  const tb = buildTextToolbar(ctx, [searchReplaceBtn, insertLinkBtn]);
   const toolbarWrapper = tb.wrapper;
   const explainOcrBtn = tb.explainOcrBtn;
 
@@ -1787,8 +1855,16 @@ export function renderEditPoint({ params, query }) {
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '🔄内容互换', title: '内容互换',
             style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '12px', color: 'var(--primary)' },
-            onClick: (e) => {
+            onClick: async (e) => {
               e.preventDefault();
+
+              // 确认弹窗
+              const confirm = await confirmBox({
+                title: '内容互换',
+                message: '确定要将“内容区”和“解释区”的文字互换吗？'
+              });
+              if (!confirm) return;
+
               const temp = inputEl.innerHTML;
               inputEl.innerHTML = otherInputEl.innerHTML;
               otherInputEl.innerHTML = temp;
@@ -1809,10 +1885,17 @@ export function renderEditPoint({ params, query }) {
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '↪️移动到另一边', title: '移动到另一边',
             style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '12px', color: 'var(--primary)' },
-            onClick: (e) => {
+            onClick: async (e) => {
               e.preventDefault();
               const currentHtml = inputEl.innerHTML.trim();
               if (!currentHtml) return toastError('当前内容为空');
+
+              // 确认弹窗
+              const confirm = await confirmBox({
+                title: '移动到另一边',
+                message: '确定要将当前内容移动到另一边吗？'
+              });
+              if (!confirm) return;
 
               const otherHtml = otherInputEl.innerHTML;
               otherInputEl.innerHTML = otherHtml ? otherHtml + '<br>' + currentHtml : currentHtml;

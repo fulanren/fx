@@ -1,6 +1,6 @@
 import { el } from '../utils/dom.js';
 import * as store from '../store.js';
-import { toastSuccess } from '../ui/toast.js';
+import { toastSuccess, toastError } from '../ui/toast.js';
 
 export function createLinkBtn(ctx) {
   return el('button', {
@@ -11,10 +11,8 @@ export function createLinkBtn(ctx) {
     onMousedown: (e) => e.preventDefault(),
     onClick: (e) => {
       e.preventDefault();
-      // 如果 ctx 里有保存选区的函数，调用一下
       if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
 
-      // 弹窗逻辑开始...
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
 
@@ -27,18 +25,17 @@ export function createLinkBtn(ctx) {
 
       const allPoints = store.getPoints();
       const allTasks = store.getTasks();
-      
+
       let searchKeyword = '';
 
       const renderTree = () => {
         listWrap.innerHTML = '';
-        
+
         const renderNode = (node, level = 0, isPoint = false) => {
           const elDiv = document.createElement('div');
           elDiv.style.cssText = `margin-left: ${level > 0 ? 12 : 0}px; ${level > 0 ? 'border-left: 1px dashed #ccc; padding-left: 6px;' : ''}`;
-          
+
           if (!isPoint) {
-            // 渲染文件夹
             const head = document.createElement('div');
             head.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--text-1); transition: background 0.2s;';
             head.onmouseenter = () => head.style.background = 'rgba(0,0,0,0.05)';
@@ -51,14 +48,14 @@ export function createLinkBtn(ctx) {
             const arrow = document.createElement('span');
             arrow.style.cssText = 'width: 14px; font-size: 10px; color: #666; display: flex; justify-content: center;';
             arrow.textContent = hasChildren ? '▾' : '·';
-            
+
             const title = document.createElement('span');
             title.innerHTML = `📁 ${node.name || '未命名'}`;
             title.style.cssText = 'flex: 1; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
 
             head.appendChild(arrow);
             head.appendChild(title);
-            
+
             head.onclick = (e) => {
               e.stopPropagation();
               insertLink({ id: node.id, name: node.name || '未命名文件夹', type: 'folder' });
@@ -66,12 +63,12 @@ export function createLinkBtn(ctx) {
 
             const childrenBox = document.createElement('div');
             childrenBox.style.cssText = 'display: flex; flex-direction: column; gap: 2px;';
-            
+
             if (searchKeyword) {
-               childrenBox.style.display = 'flex';
+              childrenBox.style.display = 'flex';
             } else {
-               childrenBox.style.display = 'none';
-               if(hasChildren) arrow.textContent = '▸';
+              childrenBox.style.display = 'none';
+              if (hasChildren) arrow.textContent = '▸';
             }
 
             subFolders.forEach(sf => childrenBox.appendChild(renderNode(sf, level + 1, false)));
@@ -89,7 +86,6 @@ export function createLinkBtn(ctx) {
             elDiv.appendChild(childrenBox);
 
           } else {
-            // 渲染卡片
             const cardWrap = document.createElement('div');
             cardWrap.style.cssText = 'display: flex; align-items: center; padding: 6px 8px; cursor: pointer; border-radius: 6px; font-size: 13px; transition: background 0.2s;';
             cardWrap.onmouseenter = () => cardWrap.style.background = 'rgba(142,202,230,0.15)';
@@ -98,9 +94,9 @@ export function createLinkBtn(ctx) {
             const plainText = node.content ? node.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
             cardWrap.innerHTML = `<span style="color:var(--primary);margin-right:6px;font-size:14px;">📄</span><span style="word-break:break-all; flex:1;">${plainText || '无内容'}</span>`;
 
-            cardWrap.onclick = (e) => { 
+            cardWrap.onclick = (e) => {
               e.stopPropagation();
-              insertLink({ id: node.id, name: plainText || '卡片', type: 'point' }); 
+              insertLink({ id: node.id, name: plainText || '卡片', type: 'point' });
             };
             elDiv.appendChild(cardWrap);
           }
@@ -112,7 +108,7 @@ export function createLinkBtn(ctx) {
 
         const renderedIds = new Set();
         rootNodes.forEach(t => {
-          if(!renderedIds.has(t.id)) {
+          if (!renderedIds.has(t.id)) {
             renderedIds.add(t.id);
             listWrap.appendChild(renderNode(t, 0, false));
           }
@@ -125,19 +121,18 @@ export function createLinkBtn(ctx) {
           loosePoints.forEach(p => looseWrap.appendChild(renderNode(p, 0, true)));
           listWrap.appendChild(looseWrap);
         }
-        
+
         if (listWrap.children.length === 0) {
-           listWrap.appendChild(el('div', { text: '暂无数据', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
+          listWrap.appendChild(el('div', { text: '暂无数据', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
         }
       };
 
       const insertLink = (item) => {
         const placeholder = `[[${item.type === 'folder' ? 'folder' : 'point'}:${item.id}:${item.name}]]`;
-        
-        // 完全依赖 ctx
+
         const targetEditor = (ctx.activeEditor === ctx.contentInput) ? ctx.contentInput : ctx.explainInput;
         targetEditor.focus();
-        
+
         const sel = window.getSelection();
         let textToInsert = "";
         let isTextSelected = false;
@@ -146,13 +141,13 @@ export function createLinkBtn(ctx) {
         if (currentSelection && sel.rangeCount > 0 && targetEditor.contains(sel.anchorNode)) {
           textToInsert = currentSelection;
           isTextSelected = true;
-        } 
+        }
         else if (ctx.savedRange && !ctx.savedRange.collapsed && targetEditor.contains(ctx.savedRange.startContainer)) {
           textToInsert = ctx.savedRange.toString().trim();
           isTextSelected = true;
           sel.removeAllRanges();
           sel.addRange(ctx.savedRange);
-        } 
+        }
         else {
           textToInsert = item.name;
           const range = document.createRange();
@@ -177,20 +172,19 @@ export function createLinkBtn(ctx) {
         sel.removeAllRanges();
         sel.addRange(range);
 
-        // 实时保存同步
         if (targetEditor === ctx.contentInput) {
           ctx.form.content = ctx.contentInput.innerHTML;
         } else {
           ctx.form.explanation = ctx.explainInput.innerHTML;
         }
         if (typeof store !== 'undefined' && store.updatePoint) {
-           store.updatePoint(ctx.entityId, { content: ctx.form.content, explanation: ctx.form.explanation });
+          store.updatePoint(ctx.entityId, { content: ctx.form.content, explanation: ctx.form.explanation });
         }
         targetEditor.dispatchEvent(new Event('input', { bubbles: true }));
         if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
         if (targetEditor === ctx.explainInput && typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
         if (typeof ctx.queueSave === 'function') ctx.queueSave();
-        
+
         mask.remove();
         toastSuccess(isTextSelected ? `已将「${textToInsert}」设为链接` : '已插入链接');
       };
@@ -201,24 +195,24 @@ export function createLinkBtn(ctx) {
           listWrap.innerHTML = '';
           const matchedTasks = allTasks.filter(t => (t.name || '').toLowerCase().includes(searchKeyword));
           const matchedPoints = allPoints.filter(p => (p.content || '').toLowerCase().includes(searchKeyword));
-          
+
           matchedTasks.forEach(t => {
-             const d = document.createElement('div');
-             d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px; font-weight: 600;';
-             d.innerHTML = `📁 ${t.name}`;
-             d.onclick = () => insertLink({ id: t.id, name: t.name, type: 'folder' });
-             listWrap.appendChild(d);
+            const d = document.createElement('div');
+            d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px; font-weight: 600;';
+            d.innerHTML = `📁 ${t.name}`;
+            d.onclick = () => insertLink({ id: t.id, name: t.name, type: 'folder' });
+            listWrap.appendChild(d);
           });
           matchedPoints.forEach(p => {
-             const plainText = p.content.replace(/<[^>]+>/g, '').trim().substring(0, 30);
-             const d = document.createElement('div');
-             d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px;';
-             d.innerHTML = `📄 ${plainText}`;
-             d.onclick = () => insertLink({ id: p.id, name: plainText, type: 'point' });
-             listWrap.appendChild(d);
+            const plainText = p.content.replace(/<[^>]+>/g, '').trim().substring(0, 30);
+            const d = document.createElement('div');
+            d.style.cssText = 'padding: 8px; cursor: pointer; border-radius: 6px; font-size: 13px;';
+            d.innerHTML = `📄 ${plainText}`;
+            d.onclick = () => insertLink({ id: p.id, name: plainText, type: 'point' });
+            listWrap.appendChild(d);
           });
           if (listWrap.children.length === 0) {
-             listWrap.appendChild(el('div', { text: '没有找到匹配项', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
+            listWrap.appendChild(el('div', { text: '没有找到匹配项', style: { textAlign: 'center', padding: '20px', color: '#999' } }));
           }
         } else {
           renderTree();
@@ -230,7 +224,42 @@ export function createLinkBtn(ctx) {
       box.appendChild(el('h3', { text: '插入双向链接', style: { marginBottom: '12px', fontSize: '16px' } }));
       box.appendChild(searchInput);
       box.appendChild(listWrap);
-      box.appendChild(el('button', { class: 'btn btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%', padding: '10px' }, onClick: () => mask.remove() }));
+
+      // 【核心整合】：将管理入口和取消按钮放在同一行
+      box.appendChild(el('div', { style: { display: 'flex', gap: '8px', marginTop: '16px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          text: '⚙️ 管理已连接项',
+          style: { flex: '1', padding: '10px', fontSize: '13px', color: 'var(--primary-dark)', background: 'rgba(142,202,230,0.15)' },
+          onClick: () => {
+            mask.remove();
+
+            // 1. 强行同步最新内容到 form
+            if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+
+            // 2. 强行把 form 里的最新内容写进本地数据库，防止去管理页看到的是旧数据
+            const latestContent = ctx.contentInput.tagName === 'TEXTAREA' ? ctx.contentInput.value : ctx.contentInput.innerHTML;
+            store.updatePoint(ctx.entityId, {
+              content: latestContent,
+              explanation: ctx.explainInput.innerHTML
+            });
+
+            // 3. 调取最新数据打开管理弹窗
+            const pointData = store.getPoint(ctx.entityId);
+            if (pointData && ctx.openConnectionManager) {
+              ctx.openConnectionManager(pointData);
+            } else {
+              toastError('未找到管理入口');
+            }
+          }
+        }),
+        el('button', {
+          class: 'btn btn-ghost',
+          text: '取消',
+          style: { flex: '1', padding: '10px', fontSize: '13px' },
+          onClick: () => mask.remove()
+        })
+      ]));
 
       mask.appendChild(box);
       document.body.appendChild(mask);

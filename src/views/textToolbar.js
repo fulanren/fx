@@ -291,7 +291,101 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     }
   });
 
-  // ================== 2. 粘贴按钮（保持你原来的弹窗体验） ==================
+  // ================== 缩进（空格）按钮 ==================
+  const indentBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '␣',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
+    title: '插入空格缩进',
+    onMousedown: (e) => e.preventDefault(),
+    onClick: () => {
+      const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+      let count = 2; // 默认 2 格
+
+      const countInput = el('input', {
+        type: 'number', min: '1', max: '50', value: count,
+        style: { width: '50px', height: '28px', textAlign: 'center', padding: '0', borderRadius: '4px', border: '1px solid var(--primary)', fontSize: '13px', outline: 'none' }
+      });
+
+      countInput.addEventListener('input', (e) => {
+        count = Math.max(1, parseInt(e.target.value) || 1);
+      });
+
+      const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px', textAlign: 'center' } }, [
+        el('h3', { text: '插入空格', style: { fontSize: '14px', marginBottom: '10px' } }),
+
+        // 【新增】快捷选择按钮
+        el('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', marginBottom: '12px', flexWrap: 'wrap' } },
+          [1, 2, 4, 8, 12].map(num =>
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: `${num}格`,
+              style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px', background: 'var(--bg)', border: '1px solid rgba(0,0,0,0.05)' },
+              onClick: () => { count = num; countInput.value = num; }
+            })
+          )
+        ),
+
+        // 自定义加减区
+        el('div', { style: { display: 'flex', gap: '6px', justifyContent: 'center', alignItems: 'center', marginBottom: '16px' } }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '-',
+            style: { width: '28px', height: '28px', padding: '0', fontSize: '16px', background: 'var(--bg)' },
+            onClick: () => { count = Math.max(1, count - 1); countInput.value = count; }
+          }),
+          countInput,
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '+',
+            style: { width: '28px', height: '28px', padding: '0', fontSize: '16px', background: 'var(--bg)' },
+            onClick: () => { count = Math.min(50, count + 1); countInput.value = count; }
+          }),
+          el('span', { text: '格', style: { fontSize: '12px', color: 'var(--text-2)' } })
+        ]),
+
+        // 底部操作
+        el('div', { style: { display: 'flex', gap: '8px' } }, [
+          el('button', {
+            class: 'btn btn-sm btn-primary', text: '插入',
+            style: { flex: '1', height: '28px', minHeight: '28px', fontSize: '13px' },
+            onClick: () => {
+              mask.remove();
+              if (typeof activeEditor !== 'undefined' && activeEditor) {
+                activeEditor.focus();
+                const sel = window.getSelection();
+                if (savedRange && activeEditor.contains(savedRange.startContainer)) {
+                  sel.removeAllRanges();
+                  sel.addRange(savedRange);
+                }
+
+                const spaces = '\u3000'.repeat(count);
+                document.execCommand('insertText', false, spaces);
+
+                if (typeof syncActiveForm === 'function') syncActiveForm();
+                if (typeof saveExplainRange === 'function') saveExplainRange();
+                if (typeof queueSave === 'function') queueSave();
+                if (typeof pushHistory === 'function') pushHistory();
+                else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+
+                toastSuccess(`已插入 ${count} 格空格`);
+              } else {
+                toastError('未找到活动输入框');
+              }
+            }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '取消',
+            style: { flex: '1', height: '28px', minHeight: '28px', fontSize: '13px', background: 'var(--bg)' },
+            onClick: () => mask.remove()
+          })
+        ])
+      ]);
+
+      mask.appendChild(box);
+      document.body.appendChild(mask);
+
+      setTimeout(() => { countInput.focus(); countInput.select(); }, 100);
+    }
+  });
+
+  // ================== 2. 粘贴按钮 ==================
   const pasteBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📥',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '粘贴',
@@ -302,7 +396,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
-        el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '12px' } }, [
+
+        // 核心按钮区
+        el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '4px' } }, [
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
             style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
@@ -363,9 +459,21 @@ export function buildTextToolbar(ctx, extraButtons = []) {
             }
           })
         ]),
+
+        // 把取消按钮移到纯文本粘贴的下面
+        el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' } }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '取消',
+            style: { padding: '4px 12px', fontSize: '12px', color: 'var(--text-3)', minHeight: '24px' },
+            onClick: () => mask.remove()
+          })
+        ]),
+
         el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginBottom: '12px' } }),
         el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅影响纯文本粘贴）：' }),
-        el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center', marginBottom: '16px' } }, [
+
+        // 净化选项区
+        el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' } }, [
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
             el('input', { type: 'radio', name: 'cleanMode', value: 'none', onChange: () => cleanMode = 'none' }), '保留空格、换行'
           ]),
@@ -378,23 +486,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
             el('input', { type: 'radio', name: 'cleanMode', value: 'all', checked: true, onChange: () => cleanMode = 'all' }), '彻底净化'
           ])
-        ]),
-        el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center' } }, [
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '全选',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
-            onClick: () => {
-              mask.remove(); ctx.activeEditor.focus();
-              const range = document.createRange(); range.selectNodeContents(ctx.activeEditor);
-              const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-              saveExplainRange(); toastSuccess('已全选内容');
-            }
-          }),
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '取消',
-            style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
-            onClick: () => mask.remove()
-          })
         ])
       ]);
       mask.appendChild(box); document.body.appendChild(mask);
@@ -1209,6 +1300,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 把这 6 个按钮放进左侧滚动区
   toolbarInner.appendChild(pasteBtn);
   toolbarInner.appendChild(cutBtn);
+  toolbarInner.appendChild(indentBtn);
   toolbarInner.appendChild(formatPainterBtn);
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
   toolbarInner.appendChild(quoteBtn);
@@ -1217,35 +1309,76 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 把复制按钮放在最前面
   toolbarInner.insertBefore(copyBtn, toolbarInner.firstChild);
 
-  // 收起按钮
+  // 收起按钮（小箭头版，带浅色胶囊底）
   const toggleToolbarBtn = el('button', {
     class: 'btn btn-sm btn-ghost',
-    style: { padding: '0 8px', fontSize: '12px', color: 'var(--text-2)', flexShrink: '0', marginLeft: 'auto', whiteSpace: 'nowrap' }, // 👈 改成 marginLeft: 'auto' 强制推到最右侧
-    text: '收起',
+    style: {
+      padding: '0 8px',
+      fontSize: '14px', // 稍微调大一点，因为 ▴ 字体本身较小
+      color: 'var(--text-2)',
+      height: '22px',
+      minHeight: '22px',
+      borderRadius: '6px',
+      background: 'rgba(0,0,0,0.03)', // 极浅的底色，让它在白底上显眼一点
+      border: '1px solid rgba(0,0,0,0.06)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center'
+    },
+    text: '▴', // 默认收起状态
+    title: '收起工具栏',
     onClick: (e) => {
+      e.preventDefault();
       isToolbarExpanded = !isToolbarExpanded;
+
+      // 控制原本的工具栏隐藏/显示
       toolbarInner.style.display = isToolbarExpanded ? 'flex' : 'none';
-      e.target.textContent = isToolbarExpanded ? '收起' : '展开';
+
+      // 切换图标和提示
+      toggleToolbarBtn.textContent = isToolbarExpanded ? '▴' : '▾';
+      toggleToolbarBtn.title = isToolbarExpanded ? '收起工具栏' : '展开工具栏';
+
+      // 如果收起时，外层没有了按钮高度，容器可能会塌陷。我们给外层加点最小高度
+      if (toolbarWrapper) {
+        toolbarWrapper.style.minHeight = isToolbarExpanded ? 'auto' : '32px';
+      }
     }
   });
 
   // ================== 组装 Header ==================
   // 1. 把包含（复制、引用、挖空、公式、加粗...等）的 toolbarInner 塞进去
   toolbarHeader.appendChild(toolbarInner);
-  // 3. 把收起按钮固定在最右侧
-  toolbarHeader.appendChild(toggleToolbarBtn);
+
+  // 2. 给外层容器加相对定位和右内边距，防止长按钮被挡住
+  toolbarWrapper.style.position = 'relative';
+  toolbarWrapper.style.paddingRight = '24px';
+
+  // 3. 用一个绝对定位的包裹层，把箭头死死锁在右上角
+  const toggleWrap = el('div', {
+    style: {
+      position: 'absolute',
+      top: '4px',
+      right: '4px',
+      zIndex: '10',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center'
+    }
+  }, [toggleToolbarBtn]);
+
+  toolbarHeader.appendChild(toggleWrap);
   toolbarWrapper.appendChild(toolbarHeader);
 
 
-    // ==================== 历史占位守卫（安全修复版） ====================
+  // ==================== 历史占位守卫（安全修复版） ====================
   let _panelPushed = false;
   let _skipNextPop = false;
 
   function pushPanelGuard() {
     if (_panelPushed) return;
     _panelPushed = true;
-    try { 
-      history.pushState({ __panelGuard: true }, ''); 
+    try {
+      history.pushState({ __panelGuard: true }, '');
     } catch (e) { }
   }
 
@@ -1253,21 +1386,21 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     if (!_panelPushed) return;
     _panelPushed = false;
     _skipNextPop = true;
-    try { 
+    try {
       // 【核心修复】：仅当当前历史记录是由我们压入的占位符时，才执行后退
       if (history.state && history.state.__panelGuard) {
-        history.back(); 
+        history.back();
       }
     } catch (e) { }
   }
 
   window.addEventListener('popstate', function () {
-    if (_skipNextPop) { 
-      _skipNextPop = false; 
-      return; 
+    if (_skipNextPop) {
+      _skipNextPop = false;
+      return;
     }
-    if (ctx.isPanelOpen) { 
-      closePanels(); 
+    if (ctx.isPanelOpen) {
+      closePanels();
     }
   });
 
@@ -3055,9 +3188,35 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 分隔符
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
-  // 把复制按钮放在最前面
+  // ================== 独立的「全选」按钮 ==================
+  const selectAllBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '☑️',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
+    title: '全选',
+    onMousedown: (e) => e.preventDefault(),
+    onClick: (e) => {
+      e.preventDefault();
+      const targetEditor = (typeof activeEditor !== 'undefined' ? activeEditor : ctx.activeEditor);
+      if (!targetEditor) return;
+
+      targetEditor.focus();
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(targetEditor);
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      if (typeof saveExplainRange === 'function') saveExplainRange();
+      toastSuccess('已全选内容');
+    }
+  });
+
+  // 先把全选按钮插到最前面
+  toolbarInner.insertBefore(selectAllBtn, toolbarInner.firstChild);
+
+  // 再把复制按钮插到全选按钮的后面
   if (typeof copyBtn !== 'undefined' && copyBtn) {
-    toolbarInner.insertBefore(copyBtn, toolbarInner.firstChild);
+    toolbarInner.insertBefore(copyBtn, selectAllBtn.nextSibling);
   }
 
   // ==================== 5. 格式状态显示 ====================
@@ -3134,7 +3293,13 @@ export function buildTextToolbar(ctx, extraButtons = []) {
             el('button', {
               class: 'btn btn-sm btn-primary', text: '复制',
               style: { padding: '4px 16px', fontSize: '12px', height: '28px', minHeight: '28px' },
-              onClick: copyContent
+              onClick: (e) => {
+                e.preventDefault();
+                // 执行原本的复制逻辑
+                copyContent();
+                // 【核心改动】：复制完成后自动关闭面板
+                mask.remove();
+              }
             }),
             el('button', {
               class: 'btn btn-sm btn-ghost', text: '取消',
