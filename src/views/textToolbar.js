@@ -3084,21 +3084,46 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       onClick: () => {
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
 
-        // 1. 先创建空的 textarea 元素
         const textareaEl = document.createElement('textarea');
         textareaEl.readOnly = true;
         textareaEl.style.cssText = 'width: 100%; height: 120px; padding: 8px; border-radius: 6px; border: 1px solid #ccc; font-size: 12px; resize: none; background: var(--bg); color: var(--text); outline: none; box-sizing: border-box; margin-bottom: 10px;';
-        // 直接通过 DOM 属性赋值，保证百分百显示
         textareaEl.value = text;
+
+        // 复制功能的实现
+        const copyContent = () => {
+          textareaEl.focus();
+          textareaEl.select();
+          textareaEl.setSelectionRange(0, 999999); // 兼容 iOS
+
+          let success = false;
+          try {
+            success = document.execCommand('copy');
+          } catch (e) {
+            console.warn('execCommand 复制失败');
+          }
+
+          if (success) {
+            toastSuccess('内容已复制！');
+            localStorage.setItem('kg_clipboard_text', text);
+          } else {
+            toastError('复制失败，请长按文本手动复制');
+          }
+        };
 
         const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } }, [
           el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } }, [
             el('h3', { text: '📋 剪切板完整内容', style: { fontSize: '14px', margin: 0 } })
           ]),
-          textareaEl, // 挂载刚才创建的 textarea
-          el('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, [
+          textareaEl,
+          // 底部按钮区域
+          el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px' } }, [
             el('button', {
-              class: 'btn btn-sm btn-primary', text: '取消',
+              class: 'btn btn-sm btn-primary', text: '复制',
+              style: { padding: '4px 16px', fontSize: '12px', height: '28px', minHeight: '28px' },
+              onClick: copyContent
+            }),
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: '取消',
               style: { padding: '4px 16px', fontSize: '12px', height: '28px', minHeight: '28px' },
               onClick: () => mask.remove()
             })
@@ -3108,7 +3133,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         mask.appendChild(box);
         document.body.appendChild(mask);
 
-        // 聚焦并选中，方便用户直接 Ctrl+C
+        // 自动全选，方便直接 Ctrl+C
         setTimeout(() => {
           textareaEl.focus();
           textareaEl.select();
