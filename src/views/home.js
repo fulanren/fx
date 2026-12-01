@@ -421,17 +421,18 @@ export function renderHome() {
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginTop: '0px',
-        marginBottom: '0px',
 
-        // 紧凑版悬浮
+        // 向上突破内边距，紧贴顶栏
+        margin: '-8px -16px 0 -16px', // 负 margin 吃掉默认留白
+        padding: '4px 16px',          // 重新给回左右
+
         position: 'sticky',
-        top: '0px', // 贴紧顶端
+        top: '-8px',                  // 吸附位置上移
         zIndex: '50',
         background: 'var(--bg)',
-        padding: '4px 4px', // 上下左右内边距压缩到 4px
-        borderRadius: '8px',
-        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)'
+        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
+        width: '100%',                // 保证宽度撑满
+        boxSizing: 'border-box'
       }
     }, [
       el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),

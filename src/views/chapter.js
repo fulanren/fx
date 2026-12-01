@@ -646,18 +646,19 @@ export function renderFolderDetail({ params, query }) {
         justifyContent: 'flex-end',
         gap: '6px',
 
-        // 极限紧凑：清零所有边距
-        margin: '0px',
-        padding: '2px 4px',
+        // 向上突破内边距，紧贴顶栏
+        margin: '-8px -16px 0 -16px', // 负 margin 吃掉 #view 默认的 16px 左右边距和 8px 顶部边距
+        padding: '4px 16px',          // 重新给回左右边距，让按钮不贴边
 
-        // 悬浮设置
         position: 'sticky',
-        top: '0px',
+        top: '-8px',                  // 吸附位置也要上移 8px
         zIndex: '50',
         background: 'var(--bg)',
         boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
-        minHeight: '32px',   // 给一个最小高度，避免挤压按钮
-        alignItems: 'center'
+        minHeight: '32px',
+        alignItems: 'center',
+        width: '100%',                // 保证宽度撑满
+        boxSizing: 'border-box'
       }
     }, [
       el('button', {
