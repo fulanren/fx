@@ -286,19 +286,27 @@ export function renderEditPoint({ params, query }) {
       whiteSpace: 'pre-wrap', fontSize: '15px', lineHeight: '1.6', userSelect: 'text',
       pointerEvents: 'auto', WebkitTouchCallout: 'none'
     },
-    onInput: (e) => { form.content = e.target.innerHTML; queueSave(); },
+    onInput: (e) => {
+      form.content = e.target.innerHTML;
+      queueSave();
+
+      // 内容框也加上 800ms 的防抖记录，与解释框保持一致
+      if (window.__debouncedHistory) clearTimeout(window.__debouncedHistory);
+      window.__debouncedHistory = setTimeout(() => {
+        if (typeof window.pushHistoryGlobal === 'function') {
+          window.pushHistoryGlobal();
+        }
+      }, 800);
+    },
     onKeyDown: (e) => {
       if (e.key === 'Enter') {
-        // 如果有弹窗遮罩，直接拦截 Enter
-        if (document.querySelector('.confirm-mask')) {
-          e.preventDefault();
-          return;
-        }
-
+        if (document.querySelector('.confirm-mask')) { e.preventDefault(); return; }
         e.preventDefault();
         document.execCommand('insertLineBreak', false, null);
         form.content = contentInput.innerHTML;
         queueSave();
+        // 回车换行时立刻记录
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
       }
     },
     onPaste: (e) => {
@@ -307,8 +315,14 @@ export function renderEditPoint({ params, query }) {
       document.execCommand('insertText', false, t);
       form.content = contentInput.innerHTML;
       queueSave();
+      if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
     },
     onBlur: () => { form.content = contentInput.innerHTML; }
+  });
+
+  // 内容框也监听
+  contentInput.addEventListener('beforeinput', () => {
+    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
   });
 
   // 内容框失去焦点时，自动格式化纯文本链接
@@ -607,33 +621,31 @@ export function renderEditPoint({ params, query }) {
     class: 'rich-text-editor',
     style: {
       width: '100%', minHeight: '100px', padding: '12px', border: '1px solid rgba(0,0,0,.1)',
-      borderRadius: '10px',
-      background: 'transparent',
-      outline: 'none', overflowY: 'auto',
-      whiteSpace: 'pre-wrap', fontSize: '15px', lineHeight: '1.6',
-      userSelect: 'text',
-      pointerEvents: 'auto',
-      WebkitTouchCallout: 'default' // 把 none 改成 default，恢复系统默认长按行为
+      borderRadius: '10px', background: 'transparent', outline: 'none', overflowY: 'auto',
+      whiteSpace: 'pre-wrap', fontSize: '15px', lineHeight: '1.6', userSelect: 'text',
+      pointerEvents: 'auto', WebkitTouchCallout: 'default'
     },
-
     onInput: (e) => {
       form.explanation = e.target.innerHTML;
       queueSave();
-    },
 
+      // 把防抖时间设为 800ms，手感更像传统编辑器
+      if (window.__debouncedHistory) clearTimeout(window.__debouncedHistory);
+      window.__debouncedHistory = setTimeout(() => {
+        if (typeof window.pushHistoryGlobal === 'function') {
+          window.pushHistoryGlobal();
+        }
+      }, 800);
+    },
     onKeyDown: (e) => {
       if (e.key === 'Enter') {
-        // 如果有弹窗遮罩，直接拦截 Enter
-        if (document.querySelector('.confirm-mask')) {
-          e.preventDefault();
-          return;
-        }
-
+        if (document.querySelector('.confirm-mask')) { e.preventDefault(); return; }
         e.preventDefault();
         document.execCommand('insertLineBreak', false, null);
         form.explanation = explainInput.innerHTML;
         saveExplainRange();
         queueSave();
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
       }
     },
     onPaste: (e) => {
@@ -642,14 +654,18 @@ export function renderEditPoint({ params, query }) {
       document.execCommand('insertText', false, text);
       form.explanation = explainInput.innerHTML;
       queueSave();
+      if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
     },
-    // 失焦时防止点击长按菜单或弹窗导致内容重排消失
     onBlur: (e) => {
-      if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#global-link-menu, .confirm-mask')) {
-        return;
-      }
+      if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#global-link-menu, .confirm-mask')) return;
       form.explanation = explainInput.innerHTML;
     }
+  });
+
+  // 监听原生输入事件（每次按键、每次删除都会触发）
+  explainInput.addEventListener('beforeinput', () => {
+    // 在文字发生变化前，把上一步的状态存下来
+    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
   });
 
   // 解释框失去焦点时，自动格式化纯文本链接
@@ -1764,34 +1780,93 @@ export function renderEditPoint({ params, query }) {
       if (typeof window.__contentCollapsed === 'undefined') window.__contentCollapsed = false;
       if (typeof window.__explainCollapsed === 'undefined') window.__explainCollapsed = false;
 
+      // 通用操作按钮组（互换 / 移动）
+      const createFieldActions = (inputEl, otherInputEl, isContent) => {
+        return el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } }, [
+          // 1. 互换按钮
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '🔄内容互换', title: '内容互换',
+            style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '12px', color: 'var(--primary)' },
+            onClick: (e) => {
+              e.preventDefault();
+              const temp = inputEl.innerHTML;
+              inputEl.innerHTML = otherInputEl.innerHTML;
+              otherInputEl.innerHTML = temp;
+
+              if (isContent) {
+                form.content = inputEl.innerHTML;
+                form.explanation = otherInputEl.innerHTML;
+              } else {
+                form.explanation = inputEl.innerHTML;
+                form.content = otherInputEl.innerHTML;
+              }
+              queueSave();
+              if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+              toastSuccess('已互换内容');
+            }
+          }),
+          // 2. 移过去按钮
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '↪️移动到另一边', title: '移动到另一边',
+            style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '12px', color: 'var(--primary)' },
+            onClick: (e) => {
+              e.preventDefault();
+              const currentHtml = inputEl.innerHTML.trim();
+              if (!currentHtml) return toastError('当前内容为空');
+
+              const otherHtml = otherInputEl.innerHTML;
+              otherInputEl.innerHTML = otherHtml ? otherHtml + '<br>' + currentHtml : currentHtml;
+              inputEl.innerHTML = '';
+
+              if (isContent) {
+                form.content = '';
+                form.explanation = otherInputEl.innerHTML;
+              } else {
+                form.explanation = '';
+                form.content = otherInputEl.innerHTML;
+              }
+              queueSave();
+              if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+              toastSuccess('已移动到另一边');
+            }
+          })
+        ]);
+      };
+
       // 1. 内容区 Label + 按钮
       const contentLabelRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
         el('label', { text: '内容', style: { marginBottom: '0' } }),
-        el('button', {
-          class: 'btn btn-sm btn-ghost',
-          style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
-          text: window.__contentCollapsed ? '▾' : '▴',
-          onClick: (e) => {
-            e.preventDefault();
-            window.__contentCollapsed = !window.__contentCollapsed;
-            renderBasicSection();
-          }
-        })
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+          createFieldActions(contentInput, explainInput, true),
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
+            text: window.__contentCollapsed ? '▾' : '▴',
+            onClick: (e) => {
+              e.preventDefault();
+              window.__contentCollapsed = !window.__contentCollapsed;
+              renderBasicSection();
+            }
+          })
+        ])
       ]);
 
       // 2. 解释区 Label + 按钮
       const explainLabelRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
         el('label', { text: '文字解释', style: { marginBottom: '0' } }),
-        el('button', {
-          class: 'btn btn-sm btn-ghost',
-          style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
-          text: window.__explainCollapsed ? '▾' : '▴',
-          onClick: (e) => {
-            e.preventDefault();
-            window.__explainCollapsed = !window.__explainCollapsed;
-            renderBasicSection();
-          }
-        })
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+          createFieldActions(explainInput, contentInput, false),
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
+            text: window.__explainCollapsed ? '▾' : '▴',
+            onClick: (e) => {
+              e.preventDefault();
+              window.__explainCollapsed = !window.__explainCollapsed;
+              renderBasicSection();
+            }
+          })
+        ])
       ]);
 
       // 3. 根据折叠状态决定是否渲染输入框
@@ -1805,10 +1880,10 @@ export function renderEditPoint({ params, query }) {
           window.__explainCollapsed ? null : explainRow
         ]),
       ];
-      // 工具栏紧贴「文字解释」字段下方（仍在展开区域内，折叠时随内容一起隐藏）
+
+      // 工具栏紧贴「文字解释」字段下方（只推入一次，修复了原代码重复推入的问题）
       if (toolbarWrapper && !window.__explainCollapsed) bodyChildren.push(toolbarWrapper);
-      // 工具栏紧贴「文字解释」字段下方（仍在展开区域内，折叠时随内容一起隐藏）
-      if (toolbarWrapper) bodyChildren.push(toolbarWrapper);
+
       basicSection.appendChild(el('div', { class: 'section-body' }, bodyChildren));
     }
   }
@@ -2989,7 +3064,15 @@ export function renderEditPoint({ params, query }) {
       toastSuccess('已保存');
     }
 
+    // 彻底清空草稿，并阻止后续自动保存
     clearDraft('point', entityId);
+    localStorage.removeItem(`kg_history_${entityId}`);
+    if (finalPointId && finalPointId !== entityId) {
+      clearDraft('point', finalPointId); // 确保清空真实 ID 的草稿
+    }
+
+    draftRejected = true; // 拒绝后续自动保存草稿
+    isDraftResolved = true; // 标记草稿已处理完毕
 
     document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
 

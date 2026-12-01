@@ -150,102 +150,158 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   let isToolbarExpanded = true;
 
-  // ================== 1. 复制按钮 ==================
+  // ================== 复制按钮 ==================
   const copyBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📋',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
     title: '复制',
     onMousedown: (e) => e.preventDefault(),
     onClick: () => {
+      ctx.activeEditor.focus();
+      const sel = window.getSelection();
+      if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
+
+      // 在弹窗打开前，立刻把纯文本和 HTML 缓存下来
+      let plainText = '';
+      let htmlText = '';
+      if (sel.rangeCount > 0 && !sel.isCollapsed) {
+        const tempDiv = document.createElement('div');
+        tempDiv.appendChild(sel.getRangeAt(0).cloneContents());
+        plainText = tempDiv.textContent || tempDiv.innerText || '';
+        htmlText = tempDiv.innerHTML;
+      } else {
+        plainText = ctx.activeEditor.innerText || '';
+        htmlText = ctx.activeEditor.innerHTML;
+      }
+
+      if (!plainText.trim()) return toastError('没有可复制的文字');
+
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', width: '90%', padding: '20px', textAlign: 'center' } }, [
         el('h3', { text: '选择复制格式', style: { marginBottom: '16px', fontSize: '16px' } }),
         el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center' } }, [
+          // 纯文本复制
           el('button', {
             class: 'btn btn-ghost', text: '纯文本',
             style: { flex: '1', padding: '12px' },
             onClick: () => {
-              ctx.activeEditor.focus();
-              const sel = window.getSelection();
-              if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
-              let plainText = '';
-              if (sel.rangeCount > 0 && !sel.isCollapsed) {
-                const tempDiv = document.createElement('div');
-                tempDiv.appendChild(sel.getRangeAt(0).cloneContents());
-                plainText = tempDiv.textContent || tempDiv.innerText || '';
-              } else {
-                plainText = ctx.activeEditor.innerText || '';
-              }
-              navigator.clipboard.writeText(plainText).then(() => {
-                toastSuccess(sel.isCollapsed ? '全框已复制' : '选中文字已复制');
-                localStorage.setItem('kg_clipboard_text', plainText);
-              }).catch(() => toastError('复制失败'));
+              navigator.clipboard.writeText(plainText)
+                .then(() => {
+                  toastSuccess(sel.isCollapsed ? '全框已复制' : '选中文字已复制');
+                  localStorage.setItem('kg_clipboard_text', plainText);
+                  if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
+                })
+                .catch(() => toastError('复制失败'));
               mask.remove();
             }
           }),
+          // 带格式复制
           el('button', {
             class: 'btn btn-primary', text: '带格式文本',
             style: { flex: '1', padding: '12px' },
             onClick: () => {
-              ctx.activeEditor.focus();
-              const sel = window.getSelection();
-              if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
               try {
-                if (sel.rangeCount > 0 && !sel.isCollapsed) {
-                  const tempDiv = document.createElement('div');
-                  tempDiv.appendChild(sel.getRangeAt(0).cloneContents());
-                  const tempWrapper = document.createElement('div');
-                  tempWrapper.appendChild(tempDiv);
-                  tempWrapper.style.position = 'fixed'; tempWrapper.style.left = '-9999px';
-                  document.body.appendChild(tempWrapper);
-                  const rangeToCopy = document.createRange();
-                  rangeToCopy.selectNodeContents(tempDiv);
-                  sel.removeAllRanges(); sel.addRange(rangeToCopy);
-                  const success = document.execCommand('copy');
-                  sel.removeAllRanges(); document.body.removeChild(tempWrapper);
-                  if (success) toastSuccess('选中的带格式文本已复制');
-                  else toastError('复制失败');
+                const tempDiv = document.createElement('div');
+                tempDiv.innerHTML = htmlText;
+                tempDiv.style.position = 'fixed';
+                tempDiv.style.left = '-9999px';
+                document.body.appendChild(tempDiv);
+
+                const range = document.createRange();
+                range.selectNodeContents(tempDiv);
+                const newSel = window.getSelection();
+                newSel.removeAllRanges();
+                newSel.addRange(range);
+
+                const success = document.execCommand('copy');
+                newSel.removeAllRanges();
+                document.body.removeChild(tempDiv);
+
+                if (success) {
+                  toastSuccess('带格式文本已复制');
+                  localStorage.setItem('kg_clipboard_text', plainText);
+                  if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
                 } else {
-                  const tempDiv = document.createElement('div');
-                  tempDiv.innerHTML = ctx.activeEditor.innerHTML;
-                  tempDiv.style.position = 'fixed'; tempDiv.style.left = '-9999px';
-                  document.body.appendChild(tempDiv);
-                  const range = document.createRange();
-                  range.selectNodeContents(tempDiv);
-                  sel.removeAllRanges(); sel.addRange(range);
-                  const success = document.execCommand('copy');
-                  sel.removeAllRanges(); document.body.removeChild(tempDiv);
-                  if (success) toastSuccess('全框带格式文本已复制');
-                  else toastError('复制失败');
+                  toastError('复制失败');
                 }
-              } catch (err) { toastError('复制失败'); }
+              } catch (err) {
+                toastError('复制失败');
+                console.error(err);
+              }
               mask.remove();
             }
           })
         ]),
         el('button', {
-          class: 'btn btn-sm btn-ghost', text: '取消', style: { marginTop: '16px', width: '100%' }, onClick: () => mask.remove()
+          class: 'btn btn-sm btn-ghost', text: '取消',
+          style: { marginTop: '16px', width: '100%' },
+          onClick: () => mask.remove()
         })
       ]);
-      mask.appendChild(box); document.body.appendChild(mask);
+      mask.appendChild(box);
+      document.body.appendChild(mask);
     }
   });
 
-  // ================== 2. 粘贴按钮 ==================
+  // ================== 剪切按钮 ==================
+  const cutBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '✂️',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
+    title: '剪切',
+    onMousedown: (e) => e.preventDefault(),
+    onClick: async () => {
+      // 获取当前激活编辑器的选区
+      const sel = window.getSelection();
+      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) {
+        return toastError('请先选中要剪切的内容');
+      }
+
+      try {
+        // 1. 复制到剪贴板
+        const range = sel.getRangeAt(0);
+        const div = document.createElement('div');
+        div.appendChild(range.cloneContents());
+
+        await navigator.clipboard.writeText(div.innerText);
+
+        if (navigator.clipboard.write) {
+          const blob = new Blob([div.innerHTML], { type: 'text/html' });
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': blob,
+              'text/plain': new Blob([div.innerText], { type: 'text/plain' })
+            })
+          ]);
+        }
+
+        // 2. 从编辑器中删除选区
+        range.deleteContents();
+
+        // 3. 同步保存
+        syncActiveForm();
+        queueSave();
+        toastSuccess('已剪切到剪贴板');
+
+        localStorage.setItem('kg_clipboard_text', div.innerText);
+        if (typeof updateClipboardStatus === 'function') updateClipboardStatus();
+      } catch (err) {
+        console.error(err);
+        toastError('剪切失败：' + err.message);
+      }
+    }
+  });
+
+  // ================== 2. 粘贴按钮（保持你原来的弹窗体验） ==================
   const pasteBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📥',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '粘贴',
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-
-      // 状态变量：默认选择“不处理”
-      let cleanMode = 'none';
+      let cleanMode = 'all';
 
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
-
-        // 第一排：带格式粘贴 / 纯文本粘贴
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '12px' } }, [
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
@@ -287,7 +343,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
                 if (cleanMode === 'newline') finalText = text.replace(/[\r\n]+/g, '');
                 if (cleanMode === 'all') finalText = text.replace(/\s+/g, '').trim();
 
-                // 抛弃 execCommand，使用原生的 Range 插入，防止样式污染导致换行
                 const sel = window.getSelection();
                 if (sel.rangeCount > 0) {
                   const range = sel.getRangeAt(0);
@@ -308,36 +363,22 @@ export function buildTextToolbar(ctx, extraButtons = []) {
             }
           })
         ]),
-
-        // 分割线与单选提示
         el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginBottom: '12px' } }),
         el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅影响纯文本粘贴）：' }),
-
-        // 单选组
         el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center', marginBottom: '16px' } }, [
-          // 保留原样
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-            el('input', { type: 'radio', name: 'cleanMode', value: 'none', checked: true, onChange: () => cleanMode = 'none' }),
-            '保留空格、换行'
+            el('input', { type: 'radio', name: 'cleanMode', value: 'none', onChange: () => cleanMode = 'none' }), '保留空格、换行'
           ]),
-          // 仅去空格
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-            el('input', { type: 'radio', name: 'cleanMode', value: 'space', onChange: () => cleanMode = 'space' }),
-            '仅去空格'
+            el('input', { type: 'radio', name: 'cleanMode', value: 'space', onChange: () => cleanMode = 'space' }), '仅去空格'
           ]),
-          // 仅去换行
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-            el('input', { type: 'radio', name: 'cleanMode', value: 'newline', onChange: () => cleanMode = 'newline' }),
-            '仅去换行'
+            el('input', { type: 'radio', name: 'cleanMode', value: 'newline', onChange: () => cleanMode = 'newline' }), '仅去换行'
           ]),
-          // 彻底净化
           el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-            el('input', { type: 'radio', name: 'cleanMode', value: 'all', onChange: () => cleanMode = 'all' }),
-            '彻底净化'
+            el('input', { type: 'radio', name: 'cleanMode', value: 'all', checked: true, onChange: () => cleanMode = 'all' }), '彻底净化'
           ])
         ]),
-
-        // 第三排：全选 / 取消
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center' } }, [
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '全选',
@@ -357,28 +398,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         ])
       ]);
       mask.appendChild(box); document.body.appendChild(mask);
-    }
-  });
-
-  // ================== 3. 剪切按钮 ==================
-  const cutBtn = el('button', {
-    class: 'btn btn-sm btn-ghost', text: '✂️',
-    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '剪切',
-    onMousedown: (e) => e.preventDefault(),
-    onClick: async () => {
-      const sel = window.getSelection();
-      if (!sel.rangeCount || sel.isCollapsed || !ctx.activeEditor.contains(sel.anchorNode)) return toastError('请先选中要剪切的内容');
-      try {
-        const range = sel.getRangeAt(0);
-        const div = document.createElement('div'); div.appendChild(range.cloneContents());
-        await navigator.clipboard.writeText(div.innerText);
-        if (navigator.clipboard.write) {
-          const blob = new Blob([div.innerHTML], { type: 'text/html' });
-          await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob, 'text/plain': new Blob([div.innerText], { type: 'text/plain' }) })]);
-        }
-        range.deleteContents();
-        syncActiveForm(); queueSave(); toastSuccess('已剪切到剪贴板');
-      } catch (err) { toastError('剪切失败：' + err.message); }
     }
   });
 
@@ -2502,88 +2521,103 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     document.body.appendChild(mask);
   }
 
-  // ==================== 历史记录系统 ====================
-  let historyStack = [];
-  let historyIndex = -1;
-  let isUndoRedoAction = false;
+  // ==================== 历史记录系统（3天持久化版） ====================
+  const HISTORY_KEY = `kg_history_${ctx.entityId || 'new'}`;
+  const EXPIRE_TIME = 3 * 24 * 60 * 60 * 1000; // 3天过期
 
-  // 初始化历史记录（捕获最原始的内容，只记录一次）
+  window.historyStack = [];
+  window.historyIndex = -1;
+  window.isUndoRedoAction = false;
+
   function initHistory() {
-    historyStack = [{
-      contentHtml: ctx.activeEditor.innerHTML,
-      bg: ctx.activeEditor.style.background,
-      bgImage: ctx.activeEditor.style.backgroundImage,
-      border: ctx.activeEditor.style.border
-    }];
-    historyIndex = 0;
+    // 1. 尝试从本地读取
+    let savedData = null;
+    try {
+      savedData = JSON.parse(localStorage.getItem(HISTORY_KEY));
+    } catch (e) { }
+
+    // 2. 如果有记录，且未过期，且内容有效
+    if (savedData && savedData.timestamp && (Date.now() - savedData.timestamp < EXPIRE_TIME) && savedData.stack && savedData.stack.length > 0) {
+      window.historyStack = savedData.stack;
+      window.historyIndex = savedData.index !== undefined ? savedData.index : window.historyStack.length - 1;
+    } else {
+      // 3. 否则重新初始化
+      window.historyStack = [];
+      window.historyIndex = -1;
+      if (ctx.activeEditor) {
+        window.historyStack.push({
+          contentHtml: ctx.activeEditor.innerHTML,
+          bg: ctx.activeEditor.style.background,
+          bgImage: ctx.activeEditor.style.backgroundImage,
+          border: ctx.activeEditor.style.border,
+          offset: null
+        });
+        window.historyIndex = 0;
+        saveHistoryToDisk();
+      }
+    }
   }
 
-  // 等 DOM 挂载完再初始化，防止初始抓取为空
-  setTimeout(initHistory, 0);
+  // 保存到硬盘
+  function saveHistoryToDisk() {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify({
+        stack: window.historyStack,
+        index: window.historyIndex,
+        timestamp: Date.now() // 每次保存刷新时间戳
+      }));
+    } catch (e) {
+      console.warn('历史记录保存失败（可能超出存储限制）');
+    }
+  }
 
-  function pushHistory() {
-    if (isUndoRedoAction) return;
+  setTimeout(initHistory, 50);
+
+  window.pushHistoryGlobal = function () {
+    if (window.isUndoRedoAction || !ctx.activeEditor) return;
     const currentEditor = ctx.activeEditor;
+    const sel = window.getSelection();
+
+    let savedOffset = null;
+    if (sel.rangeCount > 0 && currentEditor.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      savedOffset = { start: range.startOffset, end: range.endOffset };
+    }
 
     const currentData = {
       contentHtml: currentEditor.innerHTML,
       bg: currentEditor.style.background,
       bgImage: currentEditor.style.backgroundImage,
-      border: currentEditor.style.border
+      border: currentEditor.style.border,
+      offset: savedOffset
     };
 
-    if (historyStack.length > 0) {
-      const last = historyStack[historyIndex];
-      // 如果当前状态和上一步完全一样，就不压栈
-      if (last && last.contentHtml === currentData.contentHtml && last.bg === currentData.bg && last.bgImage === currentData.bgImage) return;
-    }
-
-    // 压入新状态，并截断后面的“重做”分支
-    historyStack = historyStack.slice(0, historyIndex + 1);
-    historyStack.push(currentData);
-
-    // 限制最大历史记录数为 50，超出则丢弃最早的
-    if (historyStack.length > 50) historyStack.shift();
-    else historyIndex++;
-  }
-
-  function doUndo() {
-    if (historyIndex > 0) {
-      isUndoRedoAction = true;
-      historyIndex--;
-
-      const state = historyStack[historyIndex];
-      const currentEditor = ctx.activeEditor;
-
-      if (state) {
-        // 如果记录里是空的，但当前编辑器里有字，说明是初始空状态，禁止覆盖！
-        if (state.contentHtml === '' && currentEditor.innerHTML.trim() !== '') {
-          toastError('已到底部，无法继续撤回');
-          historyIndex++; // 回退索引
-        } else {
-          currentEditor.innerHTML = state.contentHtml || '';
-          currentEditor.style.background = state.bg || '';
-          currentEditor.style.backgroundImage = state.bgImage || '';
-          currentEditor.style.border = state.border || '';
-
-          syncActiveForm();
-          queueSave();
-        }
+    // 如果和上一步完全一样，不记录
+    if (window.historyStack.length > 0 && window.historyIndex >= 0) {
+      const last = window.historyStack[window.historyIndex];
+      if (last && last.contentHtml === currentData.contentHtml && last.bg === currentData.bg && last.bgImage === currentData.bgImage) {
+        return;
       }
-
-      // 延迟一下解除标志，防止 syncActiveForm 触发的 input 又压栈
-      setTimeout(() => { isUndoRedoAction = false; }, 50);
-    } else {
-      toastError('没有可撤回的操作了');
     }
+
+    // 只要变了，就果断切断重做分支并压栈
+    window.historyStack = window.historyStack.slice(0, window.historyIndex + 1);
+    window.historyStack.push(currentData);
+
+    if (window.historyStack.length > 50) {
+      window.historyStack.shift();
+    } else {
+      window.historyIndex++;
+    }
+
+    saveHistoryToDisk(); // 每次记录后存盘
   };
 
-  function doRedo() {
-    if (historyIndex < historyStack.length - 1) {
-      isUndoRedoAction = true;
-      historyIndex++;
-
-      const state = historyStack[historyIndex];
+  window.doUndoGlobal = function () {
+    if (window.historyIndex > 0) {
+      window.isUndoRedoAction = true;
+      window.historyIndex--;
+      const state = window.historyStack[window.historyIndex];
       const currentEditor = ctx.activeEditor;
 
       if (state) {
@@ -2592,15 +2626,69 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         currentEditor.style.backgroundImage = state.bgImage || '';
         currentEditor.style.border = state.border || '';
 
+        // 尝试恢复光标
+        if (state.offset) {
+          try {
+            const range = document.createRange();
+            const textNode = currentEditor.childNodes[0] || currentEditor;
+            const maxOffset = textNode.textContent ? textNode.textContent.length : 0;
+            range.setStart(textNode, Math.min(state.offset.start, maxOffset));
+            range.setEnd(textNode, Math.min(state.offset.end, maxOffset));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } catch (e) { }
+        }
+
         syncActiveForm();
         queueSave();
+        saveHistoryToDisk(); // 撤销后存盘
       }
+      setTimeout(() => { window.isUndoRedoAction = false; }, 50);
+    } else {
+      toastError('没有可撤回的操作了');
+    }
+  };
 
-      setTimeout(() => { isUndoRedoAction = false; }, 50);
+  window.doRedoGlobal = function () {
+    if (window.historyIndex < window.historyStack.length - 1) {
+      window.isUndoRedoAction = true;
+      window.historyIndex++;
+      const state = window.historyStack[window.historyIndex];
+      const currentEditor = ctx.activeEditor;
+
+      if (state) {
+        currentEditor.innerHTML = state.contentHtml || '';
+        currentEditor.style.background = state.bg || '';
+        currentEditor.style.backgroundImage = state.bgImage || '';
+        currentEditor.style.border = state.border || '';
+
+        // 恢复光标
+        if (state.offset) {
+          try {
+            const range = document.createRange();
+            const textNode = currentEditor.childNodes[0] || currentEditor;
+            const maxOffset = textNode.textContent ? textNode.textContent.length : 0;
+            range.setStart(textNode, Math.min(state.offset.start, maxOffset));
+            range.setEnd(textNode, Math.min(state.offset.end, maxOffset));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          } catch (e) { }
+        }
+
+        syncActiveForm();
+        queueSave();
+        saveHistoryToDisk(); // 重做后存盘
+      }
+      setTimeout(() => { window.isUndoRedoAction = false; }, 50);
     } else {
       toastError('没有可重做的操作了');
     }
   };
+
+  // 等 DOM 挂载完再初始化，防止初始抓取为空
+  setTimeout(initHistory, 50);
   // ==================== 插入形状/符号面板（必须先定义） ====================
   const symbolPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,.1)', width: '260px' } });
   document.body.appendChild(symbolPanel);
@@ -2905,8 +2993,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 分隔线
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
-  toolbarInner.appendChild(createToolBtn(icons.undo, '撤销', doUndo));
-  toolbarInner.appendChild(createToolBtn(icons.redo, '重做', doRedo));
+  toolbarInner.appendChild(createToolBtn(icons.undo, '撤销', () => { window.doUndoGlobal(); }));
+  toolbarInner.appendChild(createToolBtn(icons.redo, '重做', () => { window.doRedoGlobal(); }));
   // 替换原本的 createToolBtn(icons.clear...)
   toolbarInner.appendChild(el('button', {
     class: 'btn btn-sm btn-ghost',
@@ -2972,12 +3060,42 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
     const displayText = text.length > 6 ? text.substring(0, 6) + '…' : text;
 
-    // 文本展示
+    // 文本展示（点击直接弹窗查看完整内容）
     clipboardStatus.appendChild(el('span', {
       style: { color: 'var(--primary-dark)', cursor: 'pointer' },
       title: '点击查看完整内容',
       onClick: () => {
-        // 查看完整内容的弹窗逻辑（如果原来有，就保留）
+        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+
+        // 1. 先创建空的 textarea 元素
+        const textareaEl = document.createElement('textarea');
+        textareaEl.readOnly = true;
+        textareaEl.style.cssText = 'width: 100%; height: 120px; padding: 8px; border-radius: 6px; border: 1px solid #ccc; font-size: 12px; resize: none; background: var(--bg); color: var(--text); outline: none; box-sizing: border-box; margin-bottom: 10px;';
+        // 直接通过 DOM 属性赋值，保证百分百显示
+        textareaEl.value = text;
+
+        const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } }, [
+          el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } }, [
+            el('h3', { text: '📋 剪切板完整内容', style: { fontSize: '14px', margin: 0 } })
+          ]),
+          textareaEl, // 挂载刚才创建的 textarea
+          el('div', { style: { display: 'flex', justifyContent: 'flex-end' } }, [
+            el('button', {
+              class: 'btn btn-sm btn-primary', text: '取消',
+              style: { padding: '4px 16px', fontSize: '12px', height: '28px', minHeight: '28px' },
+              onClick: () => mask.remove()
+            })
+          ])
+        ]);
+
+        mask.appendChild(box);
+        document.body.appendChild(mask);
+
+        // 聚焦并选中，方便用户直接 Ctrl+C
+        setTimeout(() => {
+          textareaEl.focus();
+          textareaEl.select();
+        }, 100);
       }
     }, [`📋 ${displayText}`]));
 
@@ -2996,7 +3114,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     }));
   };
   updateClipboardStatus();
-  toolbarInner.appendChild(clipboardStatus); // 塞进工具栏
+  toolbarInner.appendChild(clipboardStatus);
 
   function updateFormatStatus() {
     requestAnimationFrame(() => {

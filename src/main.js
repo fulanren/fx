@@ -166,9 +166,16 @@ async function boot() {
     };
   }
 
-  // ============ 全局剪贴板嗅探 ============
+    // ============ 全局剪贴板嗅探（智能放行编辑器版） ============
   window.addEventListener('paste', (e) => {
+    // 1. 如果是普通的 input/textarea，直接放行，让浏览器原生粘贴
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    
+    // 2. 如果焦点在富文本编辑器里，或者在任何 contenteditable 元素里，直接放行！
+    if (document.activeElement.isContentEditable || document.activeElement.closest('.rich-text-editor')) {
+      return; // 不加 e.preventDefault()，让原来的粘贴逻辑正常工作
+    }
+
     const text = e.clipboardData.getData('text');
     const items = e.clipboardData.items;
     let hasImage = false;
@@ -176,6 +183,8 @@ async function boot() {
       if (items[i].type.indexOf('image') !== -1) { hasImage = true; break; }
     }
     if (!text && !hasImage) return;
+    
+    // 只有不在富文本里，也没有选输入框的时候，才弹“极速记录”小窗
     e.preventDefault();
     openPasteCreateModal(text, hasImage);
   });
