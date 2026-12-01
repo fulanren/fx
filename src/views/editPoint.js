@@ -1760,10 +1760,53 @@ export function renderEditPoint({ params, query }) {
     ]));
 
     if (!isInfoCollapsed) {
+      // 内容与解释的折叠状态
+      if (typeof window.__contentCollapsed === 'undefined') window.__contentCollapsed = false;
+      if (typeof window.__explainCollapsed === 'undefined') window.__explainCollapsed = false;
+
+      // 1. 内容区 Label + 按钮
+      const contentLabelRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
+        el('label', { text: '内容', style: { marginBottom: '0' } }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
+          text: window.__contentCollapsed ? '▾' : '▴',
+          onClick: (e) => {
+            e.preventDefault();
+            window.__contentCollapsed = !window.__contentCollapsed;
+            renderBasicSection();
+          }
+        })
+      ]);
+
+      // 2. 解释区 Label + 按钮
+      const explainLabelRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
+        el('label', { text: '文字解释', style: { marginBottom: '0' } }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '14px', color: 'var(--text-2)' },
+          text: window.__explainCollapsed ? '▾' : '▴',
+          onClick: (e) => {
+            e.preventDefault();
+            window.__explainCollapsed = !window.__explainCollapsed;
+            renderBasicSection();
+          }
+        })
+      ]);
+
+      // 3. 根据折叠状态决定是否渲染输入框
       const bodyChildren = [
-        el('div', { class: 'field' }, [el('label', { text: '内容' }), contentRow]),
-        el('div', { class: 'field' }, [el('label', { text: '文字解释' }), explainRow]),
+        el('div', { class: 'field' }, [
+          contentLabelRow,
+          window.__contentCollapsed ? null : contentRow
+        ]),
+        el('div', { class: 'field' }, [
+          explainLabelRow,
+          window.__explainCollapsed ? null : explainRow
+        ]),
       ];
+      // 工具栏紧贴「文字解释」字段下方（仍在展开区域内，折叠时随内容一起隐藏）
+      if (toolbarWrapper && !window.__explainCollapsed) bodyChildren.push(toolbarWrapper);
       // 工具栏紧贴「文字解释」字段下方（仍在展开区域内，折叠时随内容一起隐藏）
       if (toolbarWrapper) bodyChildren.push(toolbarWrapper);
       basicSection.appendChild(el('div', { class: 'section-body' }, bodyChildren));

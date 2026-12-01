@@ -1998,8 +1998,10 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       const range = sel.getRangeAt(0);
       const frag = range.extractContents();
       const span = document.createElement('span');
-      // 强制行内显示，禁止断裂
-      span.style.cssText = `display: inline-block; white-space: nowrap; ${styleStr}`;
+
+      // 只用 inline，加上 box-decoration-break 保证长文字换行时下划线依然连贯
+      span.style.cssText = `display: inline; box-decoration-break: clone; -webkit-box-decoration-break: clone; ${styleStr}`;
+
       span.appendChild(frag);
 
       range.insertNode(span);

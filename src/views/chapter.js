@@ -913,11 +913,9 @@ function pointCard(p, folderId) {
             fontWeight: '600',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            display: 'flex',
-            flexDirection: 'column', // 改成垂直排列，避免富文本节点被横向切断
-            alignItems: 'flex-start', // 左对齐
-            width: '100%', // 撑满剩余空间
-            minWidth: '0', // 极其重要，防止 Flex 子项在平板/窄屏下被撑破
+            display: 'block', // 改为 block，让文字像流水一样自动排版
+            width: '100%',
+            minWidth: '0',
             minHeight: '20px',
             lineHeight: '1.5'
           },
