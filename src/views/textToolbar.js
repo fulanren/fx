@@ -1237,23 +1237,38 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarWrapper.appendChild(toolbarHeader);
 
 
-  // ==================== 历史占位守卫 ====================
+    // ==================== 历史占位守卫（安全修复版） ====================
   let _panelPushed = false;
   let _skipNextPop = false;
+
   function pushPanelGuard() {
     if (_panelPushed) return;
     _panelPushed = true;
-    try { history.pushState({ __panelGuard: true }, ''); } catch (e) { }
+    try { 
+      history.pushState({ __panelGuard: true }, ''); 
+    } catch (e) { }
   }
+
   function releasePanelGuard() {
     if (!_panelPushed) return;
     _panelPushed = false;
     _skipNextPop = true;
-    try { history.back(); } catch (e) { }
+    try { 
+      // 【核心修复】：仅当当前历史记录是由我们压入的占位符时，才执行后退
+      if (history.state && history.state.__panelGuard) {
+        history.back(); 
+      }
+    } catch (e) { }
   }
+
   window.addEventListener('popstate', function () {
-    if (_skipNextPop) { _skipNextPop = false; return; }
-    if (ctx.isPanelOpen) { closePanels(); }
+    if (_skipNextPop) { 
+      _skipNextPop = false; 
+      return; 
+    }
+    if (ctx.isPanelOpen) { 
+      closePanels(); 
+    }
   });
 
   function closePanels() {
@@ -1278,7 +1293,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   document.body.appendChild(themePanel);
 
   const showPanelAtBtn = (panel, btn, htmlBuilder) => {
-    // 每次打开任何新面板之前，暴力隐藏所有挂载的悬浮面板！
     document.querySelectorAll('.edit-point-panel').forEach(p => p.style.display = 'none');
     const isHidden = panel.style.display === 'none';
     if (isHidden && panel.dataset.lastTop && panel.dataset.lastLeft) {
