@@ -865,23 +865,31 @@ function pointCard(p, folderId) {
       isExpanded = !isExpanded;
       contentBox.style.display = isExpanded ? 'block' : 'none';
 
-      // 精准滚到当前卡片的底部
+      // 精准滚到当前卡片的中间，并防止因为高度不够导致跳到底部
       if (isExpanded) {
         setTimeout(() => {
           const viewContainer = document.getElementById('view');
           if (viewContainer) {
-            // 获取当前卡片的物理位置
             const cardRect = card.getBoundingClientRect();
             const viewRect = viewContainer.getBoundingClientRect();
 
-            // 计算卡片底部相对于视口底部的差值
-            const scrollDistance = cardRect.bottom - viewRect.bottom + 60;
+            // 算出卡片中心点，并让屏幕中心对齐它
+            // cardRect.top 是卡片距离屏幕顶部的距离，viewContainer.scrollTop 是当前滚过的距离
+            const cardCenterY = cardRect.top + viewContainer.scrollTop + (cardRect.height / 2);
+            const targetScroll = cardCenterY - (viewRect.height / 2);
 
-            // 在当前滚动位置的基础上，加上这段差值
-            viewContainer.scrollTo({
-              top: viewContainer.scrollTop + scrollDistance,
-              behavior: 'smooth'
-            });
+            // 加上平滑滚动，并兜底防止超出页面最底部
+            const maxScroll = Math.max(0, viewContainer.scrollHeight - viewContainer.clientHeight);
+            const finalScroll = Math.max(0, Math.min(targetScroll, maxScroll));
+
+            try {
+              viewContainer.scrollTo({
+                top: finalScroll,
+                behavior: 'smooth'
+              });
+            } catch (err) {
+              viewContainer.scrollTop = finalScroll;
+            }
           }
         }, 50);
       }
@@ -2747,28 +2755,32 @@ export function taskCard(task, currentFolderId, depth = 0) {
 
       // ================= 右侧操作区 =================
       el('div', { class: 'card-actions', style: { display: 'flex', gap: '4px', alignItems: 'center' } }, [
-        // 左侧：卡片数量统计
-        el('span', { style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' }, text: `💡 ${totalPointCount} 张卡片` }),
+
+        // 左侧：卡片数量统计（永远显示，字号缩小到 11px）
+        el('span', { style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' } }, `💡 ${totalPointCount} 张卡片`),
 
         // 中间：展开后的操作按钮组
         isActionsExpanded && !isBatchMode ? el('div', {
           style: {
             display: 'flex',
-            gap: '6px', // 【修改点1】拉开按钮之间的间隙
+            gap: '6px',
             alignItems: 'center',
             marginRight: '6px',
             animation: 'fadeIn 0.15s ease'
           }
         }, [
+          // 子文件夹统计也放进抽屉里，排在最前面
+          hasSub ? el('span', { style: { fontSize: '10px', color: 'var(--text-2)', whiteSpace: 'nowrap', marginRight: '2px' } }, `📁 ${subFolders.length} 个文件夹`) : null,
+
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '🏷️',
-            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点2】拉宽按钮
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
             title: '管理状态标签',
             onClick: (e) => { e.stopPropagation(); showStatusTagManager(task); }
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '➕📁',
-            style: { padding: '0', height: '24px', minHeight: '24px', width: '38px', minWidth: '38px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点3】这个双图标按钮再拉宽一点
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '38px', minWidth: '38px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
             title: '新建子文件夹',
             onClick: (e) => {
               e.stopPropagation();
@@ -2804,13 +2816,13 @@ export function taskCard(task, currentFolderId, depth = 0) {
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '✏️',
-            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点4】拉宽按钮
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
             title: '编辑文件夹',
             onClick: (e) => { e.stopPropagation(); navigate(`#/edit-task/${task.id}`); }
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '🗑',
-            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)' }, // 【修改点5】拉宽按钮
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)' },
             title: '删除文件夹',
             onClick: async (e) => {
               e.stopPropagation();
@@ -2823,10 +2835,9 @@ export function taskCard(task, currentFolderId, depth = 0) {
           }),
         ]) : null,
 
-        // 最右侧：小箭头/三个点按钮（绝对固定位置）
+        // 最右侧：小箭头/三个点按钮
         !isBatchMode ? el('button', {
           class: 'btn btn-sm btn-ghost',
-          // 固定宽高，绝对居中，并拉伸到最右侧
           style: { width: '24px', minWidth: '24px', height: '24px', minHeight: '24px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: '14px', flexShrink: '0' },
           text: isActionsExpanded ? '‹' : '⋮',
           title: isActionsExpanded ? '收起操作' : '展开操作',

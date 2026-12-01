@@ -3045,7 +3045,6 @@ export async function renderPdfViewer({ params, query }) {
                 // 更改 Hash 强制刷新
                 window.location.hash = `#/pdf-viewer/${pdfId}?pointId=${pointId || ''}&page=${targetPageAfterInsert}`;
             }, 300);
-            // 👆👆👆 【把上面这整个 setTimeout 替换掉】 👆👆👆
 
         } catch (error) {
             console.error('插入页面失败:', error);

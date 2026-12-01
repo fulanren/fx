@@ -3419,11 +3419,12 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         ])
       ]));
 
-      // 预设：按符号选择（最全断句符号）
+            // 预设：按符号选择（最全断句符号）
       const defaultSeps = [
         '。', '！', '？', '；', '，', '、', '：', '…',
         '.', '!', '?', ';', ',', ':', '\n', '—'
       ];
+      
       let savedSeps = [];
       try { savedSeps = JSON.parse(localStorage.getItem('kg_custom_seps') || '[]'); } catch (e) { savedSeps = []; }
       if (savedSeps.length === 0) savedSeps = [...defaultSeps];
@@ -3433,12 +3434,14 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       try {
         const savedSelected = JSON.parse(localStorage.getItem('kg_selected_seps') || '[]');
         if (savedSelected.length > 0) {
+          // 过滤掉已经被删掉的符号
           savedSelected.forEach(s => { if (savedSeps.includes(s)) selectedSeps.add(s); });
         } else {
-          selectedSeps = new Set(['。', '！', '？', '；', '，']);
+          // 默认只选中句号
+          selectedSeps = new Set(['。']);
         }
       } catch (e) {
-        selectedSeps = new Set(['。', '！', '？', '；', '，']);
+        selectedSeps = new Set(['。']);
       }
 
       const saveSelected = () => { localStorage.setItem('kg_selected_seps', JSON.stringify(Array.from(selectedSeps))); };
@@ -3514,62 +3517,101 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       } catch (e) { sentenceSeps = []; }
       if (sentenceSeps.length === 0) sentenceSeps = [...defaultSentenceSeps];
 
-      const createNumControl = (label, initialVal, setter, actionText, actionMode, saveKey, isSentenceMode) => {
+          const createNumControl = (label, initialVal, setter, actionText, actionMode, saveKey, isSentenceMode) => {
         const inputEl = el('input', {
-          type: 'number', value: initialVal, min: '1',
-          style: {
-            width: '38px', height: '24px', textAlign: 'center', padding: '0',
-            borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px',
-            outline: 'none', background: 'var(--card)', color: 'var(--text)'
+          type: 'number', value: initialVal, min: '1', max: '999',
+          style: { 
+            width: '40px', height: '26px', textAlign: 'center', padding: '0', 
+            borderRadius: '4px', border: '1px solid #ccc', fontSize: '13px', 
+            outline: 'none', background: 'var(--card)', color: 'var(--text)',
+            flexShrink: '0', WebkitAppearance: 'none', margin: '0'
           }
         });
-
+        
         inputEl.style.setProperty('-moz-appearance', 'textfield');
         inputEl.style.setProperty('appearance', 'textfield');
 
-        const handleUpdate = (val) => {
-          setter(val);
-          inputEl.value = val;
-          localStorage.setItem(saveKey, val);
-        };
-
         inputEl.addEventListener('input', (e) => {
-          const v = Math.max(1, parseInt(e.target.value) || 1);
-          handleUpdate(v);
+          const raw = e.target.value.trim();
+          if (raw === '') { setter(1); return; }
+          const v = parseInt(raw) || 1;
+          setter(v);
         });
 
-        // 如果是按句选择模式，标题旁边带一个小齿轮管理按钮
-        const headerRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+        inputEl.addEventListener('blur', () => {
+          let v = parseInt(inputEl.value);
+          if (isNaN(v) || v < 1) v = 1;
+          inputEl.value = v;
+          setter(v);
+        });
+
+        const handleUpdate = (val) => {
+          const v = Math.max(1, Math.min(999, val));
+          setter(v);
+          inputEl.value = v;
+          localStorage.setItem(saveKey, v);
+        };
+
+        // 给标题行强制高度，确保左右对齐
+        const headerRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '22px' } }, [
           el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: label }),
+          // 齿轮按钮：强制 16x16，极小
           isSentenceMode ? el('button', {
             class: 'btn btn-sm btn-ghost', text: '⚙️',
-            style: { padding: '0 2px', height: '18px', minHeight: '18px', fontSize: '10px', color: 'var(--primary-dark)' },
+            style: { padding: '0', width: '16px', height: '16px', minHeight: '16px', fontSize: '10px', color: 'var(--primary-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
             title: '管理按句拦截符号',
-            // 统一调用：
             onClick: (e) => { e.preventDefault(); openTagManager('sentence'); }
-          }) : null
+          }) 
+          // 如果不是齿轮，放一个透明的占位符，保证高度一致
+          : el('div', { style: { width: '16px', height: '16px' } }) 
         ]);
-
-        return el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', gap: '6px', minWidth: '0' } }, [
+        
+        return el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '0' } }, [
           headerRow,
           el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px' } }, [
-            el('button', {
-              class: 'btn btn-sm btn-ghost', text: '-',
-              style: { width: '24px', height: '24px', minHeight: '24px', padding: '0', fontSize: '14px', background: 'var(--bg)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-              onClick: () => handleUpdate(Math.max(1, initialVal - 1))
+            el('button', { 
+              class: 'btn btn-sm btn-ghost', text: '-', 
+              style: { 
+                width: '24px', height: '26px', minHeight: '26px', padding: '0', fontSize: '14px', 
+                background: 'var(--bg)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', 
+                flexShrink: '0', touchAction: 'manipulation', border: '1px solid rgba(0,0,0,0.05)'
+              }, 
+              onMousedown: (e) => e.preventDefault(),
+              onClick: (e) => { 
+                e.preventDefault(); 
+                let current = parseInt(inputEl.value) || 1;
+                if (current > 1) handleUpdate(current - 1); 
+              }
             }),
             inputEl,
-            el('button', {
-              class: 'btn btn-sm btn-ghost', text: '+',
-              style: { width: '24px', height: '24px', minHeight: '24px', padding: '0', fontSize: '14px', background: 'var(--bg)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-              onClick: () => handleUpdate(initialVal + 1)
+            el('button', { 
+              class: 'btn btn-sm btn-ghost', text: '+', 
+              style: { 
+                width: '24px', height: '26px', minHeight: '26px', padding: '0', fontSize: '14px', 
+                background: 'var(--bg)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', 
+                flexShrink: '0', touchAction: 'manipulation', border: '1px solid rgba(0,0,0,0.05)'
+              }, 
+              onMousedown: (e) => e.preventDefault(),
+              onClick: (e) => { 
+                e.preventDefault(); 
+                let current = parseInt(inputEl.value) || 1;
+                handleUpdate(current + 1); 
+              }
             })
           ]),
-
-          el('button', {
-            class: 'btn btn-sm btn-primary', text: actionText,
-            style: { height: '26px', minHeight: '26px', fontSize: '11px', width: '100%', borderRadius: '6px' },
-            onClick: () => actionMode()
+          
+          el('button', { 
+            class: 'btn btn-sm btn-primary', text: actionText, 
+            style: { height: '26px', minHeight: '26px', fontSize: '11px', width: '100%', borderRadius: '4px', marginTop: '2px' }, 
+            onClick: () => {
+              let finalVal = parseInt(inputEl.value);
+              if (isNaN(finalVal) || finalVal < 1) {
+                finalVal = 1;
+                inputEl.value = 1;
+                setter(1);
+              }
+              actionMode(finalVal); 
+            } 
           })
         ]);
       };
