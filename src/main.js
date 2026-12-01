@@ -166,11 +166,11 @@ async function boot() {
     };
   }
 
-    // ============ 全局剪贴板嗅探（智能放行编辑器版） ============
+  // ============ 全局剪贴板嗅探（智能放行编辑器版） ============
   window.addEventListener('paste', (e) => {
     // 1. 如果是普通的 input/textarea，直接放行，让浏览器原生粘贴
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-    
+
     // 2. 如果焦点在富文本编辑器里，或者在任何 contenteditable 元素里，直接放行！
     if (document.activeElement.isContentEditable || document.activeElement.closest('.rich-text-editor')) {
       return; // 不加 e.preventDefault()，让原来的粘贴逻辑正常工作
@@ -183,7 +183,7 @@ async function boot() {
       if (items[i].type.indexOf('image') !== -1) { hasImage = true; break; }
     }
     if (!text && !hasImage) return;
-    
+
     // 只有不在富文本里，也没有选输入框的时候，才弹“极速记录”小窗
     e.preventDefault();
     openPasteCreateModal(text, hasImage);
@@ -631,15 +631,50 @@ globalBackToTop.onclick = () => {
 };
 
 function updateBackToTopVisibility() {
-  if (localStorage.getItem('kg_hide_back_to_top') === '1') { globalBackToTop.style.display = 'none'; return; }
+  // 如果用户设置里隐藏了回到顶部，就直接返回
+  if (localStorage.getItem('kg_hide_back_to_top') === '1') {
+    const btn = document.getElementById('fab-back-to-top');
+    if (btn) btn.style.display = 'none';
+    return;
+  }
+
   let scrollTop = 0;
   const pdfContainer = document.querySelector('.pdf-scroll-container');
   const viewContainer = document.getElementById('view');
-  if (pdfContainer && viewContainer && viewContainer.contains(pdfContainer)) scrollTop = pdfContainer.scrollTop;
-  else if (viewContainer) scrollTop = viewContainer.scrollTop;
-  else scrollTop = window.scrollY;
-  if (scrollTop > 300) { if (globalBackToTop.style.display !== 'flex') { globalBackToTop.style.display = 'flex'; setTimeout(() => globalBackToTop.style.opacity = '1', 10); } }
-  else { if (globalBackToTop.style.display !== 'none') { globalBackToTop.style.opacity = '0'; setTimeout(() => globalBackToTop.style.display = 'none', 200); } }
+
+  if (pdfContainer && viewContainer && viewContainer.contains(pdfContainer)) {
+    scrollTop = pdfContainer.scrollTop;
+  } else if (viewContainer) {
+    scrollTop = viewContainer.scrollTop;
+  } else {
+    scrollTop = window.scrollY;
+  }
+
+  // 寻找我们新做的抽屉里的“回到顶部”按钮
+  const fabBackToTop = document.getElementById('fab-back-to-top');
+
+  if (fabBackToTop) {
+    if (scrollTop > 300) {
+      // 如果滚动超过 300px，并且当前是隐藏状态，就显示它
+      if (fabBackToTop.style.display === 'none') {
+        fabBackToTop.style.display = 'flex';
+      }
+    } else {
+      // 如果滚回顶部，就隐藏它
+      if (fabBackToTop.style.display !== 'none') {
+        fabBackToTop.style.display = 'none';
+      }
+    }
+  } else {
+    // 如果因为页面没渲染出 FAB，但旧的全局火箭还存在，就让旧火箭按原逻辑工作
+    if (globalBackToTop) {
+      if (scrollTop > 300) {
+        if (globalBackToTop.style.display !== 'flex') { globalBackToTop.style.display = 'flex'; setTimeout(() => globalBackToTop.style.opacity = '1', 10); }
+      } else {
+        if (globalBackToTop.style.display !== 'none') { globalBackToTop.style.opacity = '0'; setTimeout(() => globalBackToTop.style.display = 'none', 200); }
+      }
+    }
+  }
 }
 
 window.addEventListener('scroll', updateBackToTopVisibility, true);
@@ -996,89 +1031,355 @@ export function renderFAB(viewContainer, currentFolderId = null) {
   const oldFab = document.getElementById('global-fab-group');
   if (oldFab) oldFab.remove();
 
+  let isExpanded = false;
+  const btnSize = '36px';
+
   const fabGroup = el('div', {
     id: 'global-fab-group',
     style: {
-      position: 'fixed', bottom: '30px', right: '30px',
-      display: 'flex', flexDirection: 'column', gap: '10px', zIndex: 99999, alignItems: 'center'
+      position: 'fixed',
+      bottom: '24px',
+      right: '20px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px',
+      zIndex: 99999,
+      alignItems: 'center'
     }
   });
 
-  // 新建卡片按钮（蓝）
-  fabGroup.appendChild(el('button', {
-    class: 'fab', text: '+', 'aria-label': '新建卡片', title: '新建卡片',
+  // ================= 1. 隐藏抽屉区 =================
+  const hiddenDrawer = el('div', {
+    id: 'fab-hidden-drawer',
     style: {
-      width: '40px', height: '40px', minHeight: '40px', padding: '0',
-      fontSize: '24px', background: 'var(--primary)', color: '#fff',
+      display: 'none',
+      flexDirection: 'column',
+      gap: '8px',
+      alignItems: 'center'
+    }
+  }, [
+    // 回到顶部
+    el('div', {
+      id: 'fab-back-to-top',
+      title: '回到顶部',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#FFE5E9', color: '#EF476F',
+        display: 'none', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
+      onClick: () => {
+        const scrollContainer = document.querySelector('.pdf-scroll-container') || document.getElementById('view') || window;
+        if (scrollContainer === window) window.scrollTo({ top: 0, behavior: 'smooth' });
+        else scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }),
+    // 批量新建（绿色，文件夹带加号）
+    el('div', {
+      title: '批量新建',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#B5E48C', color: '#1F4E31',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      // 批量新建（绿色，文件夹中心带加号）
+      innerHTML: `
+        <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <!-- 文件夹外框 -->
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          <!-- 正中心的加号 -->
+          <line x1="12" y1="11" x2="12" y2="17"></line>
+          <line x1="9" y1="14" x2="15" y2="14"></line>
+        </svg>
+      `,
+      onClick: () => openBatchCreateModal(currentFolderId)
+    }),
+    // 新建文件夹（黄色）
+    el('div', {
+      title: '新建文件夹',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#FFD166', color: '#2B2D42',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      // 新建文件夹（纯图标）
+      innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`,
+      onClick: () => {
+        let folderName = prompt('请输入新建文件夹的名称：');
+        if (!folderName || !folderName.trim()) return;
+        let finalName = folderName.trim();
+        const currentTaskId = window.location.hash.includes('#/folder/') ? window.location.hash.split('#/folder/')[1].split('?')[0] : null;
+        const siblings = currentTaskId ? store.getTasks().filter(t => t.parentId === currentTaskId) : store.getTasks().filter(t => !t.parentId);
+        let baseName = finalName;
+        let counter = 1;
+        while (siblings.some(t => t.name === finalName)) {
+          finalName = `${baseName} (${counter})`;
+          counter++;
+        }
+        const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
+        toastSuccess(`文件夹「${finalName}」已创建`);
+        if (currentTaskId) navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
+        else navigate(`#/?focusId=${newTask.id}`);
+        setTimeout(() => {
+          const allCards = Array.from(document.querySelectorAll('.card'));
+          const targetCard = allCards.find(card => card.textContent.includes(finalName));
+          if (targetCard) {
+            targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            targetCard.style.transition = 'background 0.5s';
+            targetCard.style.background = 'rgba(142,202,230,0.3)';
+            setTimeout(() => { targetCard.style.background = 'transparent'; }, 1500);
+          }
+        }, 200);
+      }
+    })
+  ]);
+  fabGroup.appendChild(hiddenDrawer);
+
+  // ================= 2. 固定按钮：新建卡片 =================
+  fabGroup.appendChild(el('div', {
+    title: '新建卡片',
+    style: {
+      width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+      background: 'var(--primary)', color: '#fff',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      boxShadow: '0 4px 12px rgba(142, 202, 230, 0.4)', position: 'relative', right: '0', bottom: '0'
+      borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+      boxShadow: 'none', border: 'none', outline: 'none'
     },
+    innerHTML: `<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`,
     onClick: () => {
-      // 直接携带当前文件夹的 ID
       const url = currentFolderId ? `#/edit-point/new?taskId=${currentFolderId}` : '#/edit-point/new';
       navigate(url);
     },
   }));
 
-  // 新建文件夹按钮（黄）
-  fabGroup.appendChild(el('button', {
-    class: 'fab', title: '新建文件夹',
+  // ================= 3. 展开/收起小箭头 =================
+  const toggleBtn = el('div', {
+    title: '更多操作',
     style: {
-      width: '40px', height: '40px', minHeight: '40px', padding: '0',
-      background: '#FFD166', color: '#2B2D42',
+      width: '24px', height: '24px', minHeight: '24px', padding: '0',
+      background: 'var(--card)', color: 'var(--text-2)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      boxShadow: '0 4px 12px rgba(255, 209, 102, 0.4)', position: 'relative', right: '0', bottom: '0'
+      borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+      boxShadow: 'none', border: '1px solid rgba(0,0,0,0.1)', outline: 'none',
+      marginTop: '2px'
     },
-    innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>`,
-    onClick: () => {
-      let folderName = prompt('请输入新建文件夹的名称：');
-      if (!folderName || !folderName.trim()) return;
-      let finalName = folderName.trim();
-
-      // 强行从 URL 中提取当前的文件夹 ID
-      const currentTaskId = window.location.hash.includes('#/folder/')
-        ? window.location.hash.split('#/folder/')[1].split('?')[0]
-        : null;
-
-      // 严格限定在当前层级查重（只找同一个 parentId 下的）
-      const siblings = currentTaskId
-        ? store.getTasks().filter(t => t.parentId === currentTaskId)
-        : store.getTasks().filter(t => !t.parentId);
-
-      let baseName = finalName;
-      let counter = 1;
-      while (siblings.some(t => t.name === finalName)) {
-        finalName = `${baseName} (${counter})`;
-        counter++;
-      }
-
-      // 创建文件夹，注意这里传的 parentId
-      const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
-      toastSuccess(`文件夹「${finalName}」已创建`);
-
-      // 刷新页面
-      if (currentTaskId) {
-        navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
-      } else {
-        navigate(`#/?focusId=${newTask.id}`);
-      }
-
-      // 页面刷新后，强行把视觉滚动到刚刚建好的那个文件夹上
-      setTimeout(() => {
-        // 查找页面上所有包含这个新名字的卡片
-        const allCards = Array.from(document.querySelectorAll('.card'));
-        const targetCard = allCards.find(card => card.textContent.includes(finalName));
-
-        if (targetCard) {
-          targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          // 加个淡蓝色闪烁，告诉用户“我在这里”
-          targetCard.style.transition = 'background 0.5s';
-          targetCard.style.background = 'rgba(142,202,230,0.3)';
-          setTimeout(() => { targetCard.style.background = 'transparent'; }, 1500);
-        }
-      }, 200); // 延迟 200ms 等待 DOM 渲染完毕
+    innerHTML: `<svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s; transform: rotate(${isExpanded ? '180deg' : '0deg'});"><polyline points="18 15 12 9 6 15"></polyline></svg>`,
+    onClick: (e) => {
+      e.stopPropagation();
+      isExpanded = !isExpanded;
+      hiddenDrawer.style.display = isExpanded ? 'flex' : 'none';
+      const svg = toggleBtn.querySelector('svg');
+      if (svg) svg.style.transform = `rotate(${isExpanded ? '180deg' : '0deg'})`;
     }
-  }));
+  });
+
+  fabGroup.appendChild(toggleBtn);
 
   viewContainer.appendChild(fabGroup);
+}
+
+// ================= 批量新建模态框 =================
+function openBatchCreateModal(folderId) {
+  let type = 'point'; // 'point' | 'folder'
+  let mode = 'list';  // 'list' (按行输入) | 'count' (按数量生成)
+  let autoSuffix = true;
+  let tempFolders = [];
+
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+  const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
+
+  const renderPanel = () => {
+    box.innerHTML = '';
+    box.appendChild(el('h3', { text: '📦 批量新建', style: { fontSize: '16px', marginBottom: '12px' } }));
+
+    // 双色区分风：左侧浅蓝，右侧浅绿
+    box.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '16px', fontSize: '12px', flexWrap: 'nowrap' } }, [
+
+      // 左侧：新建类型（浅蓝色系）
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+        el('span', { text: '新建类型：', style: { color: 'var(--text-2)', whiteSpace: 'nowrap' } }),
+        el('div', { style: { display: 'flex', gap: '4px' } }, [
+          el('div', {
+            text: '卡片',
+            style: { padding: '4px 12px', cursor: 'pointer', borderRadius: '6px', border: `1px solid ${type === 'point' ? 'var(--primary)' : 'rgba(142, 202, 230, 0.3)'}`, fontWeight: type === 'point' ? '600' : '400', background: type === 'point' ? 'var(--primary)' : 'rgba(142, 202, 230, 0.15)', color: type === 'point' ? '#fff' : 'var(--primary-dark)', transition: 'all 0.2s' },
+            onClick: () => { type = 'point'; renderPanel(); }
+          }),
+          el('div', {
+            text: '文件夹',
+            style: { padding: '4px 12px', cursor: 'pointer', borderRadius: '6px', border: `1px solid ${type === 'folder' ? 'var(--primary)' : 'rgba(142, 202, 230, 0.3)'}`, fontWeight: type === 'folder' ? '600' : '400', background: type === 'folder' ? 'var(--primary)' : 'rgba(142, 202, 230, 0.15)', color: type === 'folder' ? '#fff' : 'var(--primary-dark)', transition: 'all 0.2s' },
+            onClick: () => { type = 'folder'; renderPanel(); }
+          })
+        ])
+      ]),
+
+      // 右侧：命名形式（浅绿色系）
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+        el('span', { text: '命名形式：', style: { color: 'var(--text-2)', whiteSpace: 'nowrap' } }),
+        el('div', { style: { display: 'flex', gap: '4px' } }, [
+          el('div', {
+            text: '按行',
+            style: { padding: '4px 12px', cursor: 'pointer', borderRadius: '6px', border: `1px solid ${mode === 'list' ? '#9ED373' : 'rgba(158, 211, 115, 0.4)'}`, fontWeight: mode === 'list' ? '600' : '400', background: mode === 'list' ? '#9ED373' : 'rgba(158, 211, 115, 0.15)', color: mode === 'list' ? '#fff' : '#4E7E2D', transition: 'all 0.2s' },
+            onClick: () => { mode = 'list'; renderPanel(); }
+          }),
+          el('div', {
+            text: '按量',
+            style: { padding: '4px 12px', cursor: 'pointer', borderRadius: '6px', border: `1px solid ${mode === 'count' ? '#9ED373' : 'rgba(158, 211, 115, 0.4)'}`, fontWeight: mode === 'count' ? '600' : '400', background: mode === 'count' ? '#9ED373' : 'rgba(158, 211, 115, 0.15)', color: mode === 'count' ? '#fff' : '#4E7E2D', transition: 'all 0.2s' },
+            onClick: () => { mode = 'count'; renderPanel(); }
+          })
+        ])
+      ])
+
+    ]));
+
+    // 输入区
+    const inputWrapper = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' } });
+
+    let textarea, baseNameInput, countInput;
+
+    if (mode === 'list') {
+      textarea = el('textarea', {
+        placeholder: '每行输入一个名称，支持直接粘贴多行...',
+        style: { width: '100%', height: '120px', padding: '10px', borderRadius: '8px', border: '1px solid #ccc', fontSize: '13px', resize: 'vertical', outline: 'none' }
+      });
+      inputWrapper.appendChild(textarea);
+    } else {
+      baseNameInput = el('input', { type: 'text', placeholder: '基础名称 (如：第1题)', style: { width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px', outline: 'none' } });
+      inputWrapper.appendChild(baseNameInput);
+    }
+    box.appendChild(inputWrapper);
+
+    // 底部极简一行（数量 + 勾选 + 按钮）
+    const footerRow = el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '4px' } }, [
+      // 左侧：数量与自动后缀
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+        mode === 'count' ? el('input', { type: 'number', min: '1', max: '100', value: '10', style: { width: '45px', padding: '4px 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none' } }) : null,
+        el('label', { style: { display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' } }, [
+          el('input', { type: 'checkbox', checked: autoSuffix, onChange: (e) => autoSuffix = e.target.checked, style: { width: '14px', height: '14px', margin: 0 } }),
+          el('span', { text: '自动加后缀' })
+        ])
+      ]),
+      // 右侧：操作按钮
+      el('div', { style: { display: 'flex', gap: '6px', flexShrink: 0 } }, [
+        el('button', { class: 'btn btn-ghost btn-sm', text: '取消', style: { padding: '0 10px', fontSize: '12px', minHeight: '28px' }, onClick: () => mask.remove() }),
+        el('button', {
+          class: 'btn btn-primary btn-sm', text: '开始生成', style: { padding: '0 12px', fontSize: '12px', minHeight: '28px' },
+          onClick: () => {
+            let names = [];
+            if (mode === 'list') {
+              names = textarea.value.split('\n').map(s => s.trim()).filter(Boolean);
+            } else {
+              const baseName = baseNameInput.value.trim();
+              const countEl = footerRow.querySelector('input[type="number"]');
+              const count = countEl ? parseInt(countEl.value) : 0;
+
+              if (!baseName) return toastError('请输入基础名称');
+              if (!count || count < 1) return toastError('请输入正确的数量');
+              for (let i = 1; i <= count; i++) {
+                names.push(`${baseName} (${i})`);
+              }
+            }
+
+            if (names.length === 0) return toastError('请输入内容');
+
+            if (type === 'point') {
+              const existingPoints = store.getPoints(folderId || null) || [];
+              const existingContents = new Set(existingPoints.map(p => p.content));
+              let count = 0;
+
+              names.forEach(name => {
+                let finalName = name;
+                if (autoSuffix) {
+                  let counter = 1;
+                  while (existingContents.has(finalName)) {
+                    finalName = `${name} (${counter})`;
+                    counter++;
+                  }
+                }
+                existingContents.add(finalName);
+                store.createPoint({ taskId: folderId || null, content: finalName });
+                count++;
+              });
+              toastSuccess(`成功创建 ${count} 张卡片`);
+              mask.remove();
+              if (window.currentPageRefresh) window.currentPageRefresh();
+              else if (typeof renderHome === 'function') renderHome();
+
+            } else {
+              tempFolders = [...names];
+              renderFolderReview();
+            }
+          }
+        })
+      ])
+    ]);
+    box.appendChild(footerRow);
+  };
+
+  const renderFolderReview = () => {
+    box.innerHTML = '';
+    box.appendChild(el('h3', { text: '📁 确认文件夹名称', style: { fontSize: '16px', marginBottom: '12px' } }));
+    box.appendChild(el('div', { text: '你可以点击旁边的笔修改名字', style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '12px' } }));
+
+    const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '250px', overflowY: 'auto', marginBottom: '16px' } });
+
+    tempFolders.forEach((name, i) => {
+      list.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px', background: 'var(--bg)', borderRadius: '6px' } }, [
+        el('span', { text: '📁', style: { fontSize: '16px' } }),
+        el('span', { text: name, style: { flex: '1', fontSize: '13px', fontWeight: '500' } }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '✏️', style: { padding: '0 4px', height: '24px', minHeight: 'auto' },
+          onClick: () => {
+            const newName = prompt('修改名称：', name);
+            if (newName && newName.trim()) {
+              tempFolders[i] = newName.trim();
+              renderFolderReview();
+            }
+          }
+        })
+      ]));
+    });
+    box.appendChild(list);
+
+    box.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, [
+      el('button', { class: 'btn btn-ghost btn-sm', text: '返回', onClick: renderPanel }),
+      el('button', {
+        class: 'btn btn-primary btn-sm', text: '确认创建',
+        onClick: () => {
+          const existingTasks = store.getTasks() || [];
+          const existingNames = new Set(existingTasks.map(t => t.name));
+          let count = 0;
+
+          tempFolders.forEach(name => {
+            let finalName = name;
+            if (autoSuffix) {
+              let counter = 1;
+              while (existingNames.has(finalName)) {
+                finalName = `${name} (${counter})`;
+                counter++;
+              }
+            }
+            existingNames.add(finalName);
+            store.createTask({ name: finalName, parentId: folderId || null });
+            count++;
+          });
+
+          toastSuccess(`成功创建 ${count} 个文件夹`);
+          mask.remove();
+          if (window.currentPageRefresh) window.currentPageRefresh();
+          else if (typeof renderHome === 'function') renderHome();
+        }
+      })
+    ]));
+  };
+
+  renderPanel();
+  mask.appendChild(box);
+  mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  document.body.appendChild(mask);
 }

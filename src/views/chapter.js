@@ -2617,6 +2617,10 @@ export function taskCard(task, currentFolderId, depth = 0) {
   const isBatchMode = window.multiSelectMode === true;
   const isSelected = isBatchMode && window.selectedIds && window.selectedIds.has(task.id);
 
+  // 使用全局集合记录状态，避免重绘后状态丢失
+  if (!window.__expandedTaskActions) window.__expandedTaskActions = new Set();
+  const isActionsExpanded = window.__expandedTaskActions.has(task.id);
+
   const subFolders = store.getTasks().filter(t => t.parentId === task.id);
   const hasSub = subFolders.length > 0;
 
@@ -2643,15 +2647,11 @@ export function taskCard(task, currentFolderId, depth = 0) {
       borderLeft: depth > 0 ? '2px solid rgba(142,202,230,0.3)' : 'none',
       padding: '4px 10px',
       background: 'rgba(0,0,0,0.02)',
-
-      // 去掉下边框，改成顶部高亮
       border: isSelected ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.04)',
       borderTop: depth === 0 ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.04)',
-
       boxSizing: 'border-box'
     },
     onClick: (e) => {
-
       if (e.target.closest('.toggle-btn') || e.target.closest('.card-actions') || e.target.closest('input')) return;
 
       if (isBatchMode) {
@@ -2703,42 +2703,25 @@ export function taskCard(task, currentFolderId, depth = 0) {
               subContainer.style.display = isHidden ? 'flex' : 'none';
               e.target.textContent = isHidden ? '▾' : '▸';
 
-              // 如果是展开状态，精准滚动到当前文件夹的最后一个子项刚好可见
               if (isHidden) {
                 const scrollToLastChild = () => {
                   const viewContainer = document.getElementById('view');
                   if (!viewContainer) return;
-
-                  // 用内容坐标系计算，避免 iOS 的 rect.bottom 受橡皮筋/动态视口影响
                   const viewRect = viewContainer.getBoundingClientRect();
                   const subRect = subContainer.getBoundingClientRect();
-
-                  // 子容器底部在「#view 内容坐标系」中的绝对位置
                   const subBottomInContent = (subRect.bottom - viewRect.top) + viewContainer.scrollTop;
-
-                  // 目标：子容器底部之上留 60px 可视区（即"最后一个子项刚好可见 + 留白"）
                   const padding = 60;
                   const maxScroll = Math.max(0, viewContainer.scrollHeight - viewContainer.clientHeight);
                   let targetY = subBottomInContent - viewContainer.clientHeight + padding;
-
-                  // 显式 clamp，杜绝 iOS 把 targetY 顶到 scrollHeight 造成"滚到底"
                   targetY = Math.max(0, Math.min(targetY, maxScroll));
-
-                  // 若几乎无需滚动，直接跳过，避免 iOS smooth 无意义抖动
                   if (Math.abs(targetY - viewContainer.scrollTop) < 2) return;
-
                   try {
                     viewContainer.scrollTo({ top: targetY, behavior: 'smooth' });
                   } catch (err) {
-                    // 极老 iOS 不支持 smooth 选项时降级
                     viewContainer.scrollTop = targetY;
                   }
                 };
-
-                // 双 rAF 等布局稳定；再补一次 120ms 兜底，防止解释区/图片撑开后高度再变
-                requestAnimationFrame(() => {
-                  requestAnimationFrame(scrollToLastChild);
-                });
+                requestAnimationFrame(() => { requestAnimationFrame(scrollToLastChild); });
                 setTimeout(scrollToLastChild, 120);
               }
 
@@ -2762,72 +2745,104 @@ export function taskCard(task, currentFolderId, depth = 0) {
         ])
       ]),
 
-      el('div', { class: 'card-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } }, [
-        // 卡片数量统计
+      // ================= 右侧操作区 =================
+      el('div', { class: 'card-actions', style: { display: 'flex', gap: '4px', alignItems: 'center' } }, [
+        // 左侧：卡片数量统计
         el('span', { style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' }, text: `💡 ${totalPointCount} 张卡片` }),
 
-        !isBatchMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '🏷️', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '管理状态标签', onClick: (e) => { e.stopPropagation(); showStatusTagManager(task); } }) : null,
-        !isBatchMode ? el('button', {
-          class: 'btn btn-sm btn-ghost', text: '➕📁', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '新建子文件夹',
-          onClick: (e) => {
-            e.stopPropagation();
-            let folderName = prompt('输入子文件夹名称：');
-            if (!folderName || !folderName.trim()) return;
-            let finalName = folderName.trim();
-
-            // 在当前父级（task.id）下进行重名查重
-            const siblings = store.getTasks().filter(t => t.parentId === task.id && !t.deletedAt);
-            let baseName = finalName;
-            let counter = 1;
-            while (siblings.some(t => t.name === finalName)) {
-              finalName = `${baseName} (${counter})`;
-              counter++;
-            }
-
-            // 强制把 parentId 设为当前 task.id
-            const newTask = store.createTask({ name: finalName, parentId: task.id });
-            toastSuccess(`子文件夹「${finalName}」已创建`);
-
-            // 展开当前父文件夹，防止建了看不见
-            let collapsedList = [];
-            try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (err) { }
-            const set = new Set(collapsedList);
-            if (set.has(task.id)) {
-              set.delete(task.id);
-              localStorage.setItem('kg_collapsed_folders', JSON.stringify([...set]));
-            }
-
-            // 局部刷新当前 DOM，不跳转页面
-            if (typeof window.currentPageRefresh === 'function') {
-              window.currentPageRefresh();
-            } else if (window.location.hash.includes('#/folder/')) {
-              const currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
-              window.location.hash = `#/folder/${currentFolderId}`;
-            } else {
-              window.location.reload();
-            }
-
-            // 新建后，自动滚到下方，让你一眼看到它
-            setTimeout(() => {
-              const viewContainer = document.getElementById('view');
-              if (viewContainer) {
-                viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });
-              }
-            }, 100);
+        // 中间：展开后的操作按钮组
+        isActionsExpanded && !isBatchMode ? el('div', {
+          style: {
+            display: 'flex',
+            gap: '6px', // 【修改点1】拉开按钮之间的间隙
+            alignItems: 'center',
+            marginRight: '6px',
+            animation: 'fadeIn 0.15s ease'
           }
-        }) : null,
-        !isBatchMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '✏️', style: { padding: '0 4px', height: '24px', minHeight: '24px' }, title: '编辑文件夹', onClick: (e) => { e.stopPropagation(); navigate(`#/edit-task/${task.id}`); } }) : null,
-        !isBatchMode ? el('button', {
-          class: 'btn btn-sm btn-ghost', text: '🗑', style: { padding: '0 4px', height: '24px', minHeight: '24px', color: 'var(--danger)' }, title: '删除文件夹',
-          onClick: async (e) => {
-            e.stopPropagation();
-            if (await confirmBox({ title: '删除文件夹', message: `「${task.name}」及其卡片将进入回收站`, danger: true, confirmText: '删除' })) {
-              store.deleteTask(task.id);
-              toastSuccess('已移入回收站');
-              if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal(); else window.location.reload();
+        }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '🏷️',
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点2】拉宽按钮
+            title: '管理状态标签',
+            onClick: (e) => { e.stopPropagation(); showStatusTagManager(task); }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '➕📁',
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '38px', minWidth: '38px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点3】这个双图标按钮再拉宽一点
+            title: '新建子文件夹',
+            onClick: (e) => {
+              e.stopPropagation();
+              let folderName = prompt('输入子文件夹名称：');
+              if (!folderName || !folderName.trim()) return;
+              let finalName = folderName.trim();
+              const siblings = store.getTasks().filter(t => t.parentId === task.id && !t.deletedAt);
+              let baseName = finalName;
+              let counter = 1;
+              while (siblings.some(t => t.name === finalName)) {
+                finalName = `${baseName} (${counter})`;
+                counter++;
+              }
+              const newTask = store.createTask({ name: finalName, parentId: task.id });
+              toastSuccess(`子文件夹「${finalName}」已创建`);
+              let collapsedList = [];
+              try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (err) { }
+              const set = new Set(collapsedList);
+              if (set.has(task.id)) {
+                set.delete(task.id);
+                localStorage.setItem('kg_collapsed_folders', JSON.stringify([...set]));
+              }
+              if (typeof window.currentPageRefresh === 'function') window.currentPageRefresh();
+              else if (window.location.hash.includes('#/folder/')) {
+                const currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
+                window.location.hash = `#/folder/${currentFolderId}`;
+              } else { window.location.reload(); }
+              setTimeout(() => {
+                const viewContainer = document.getElementById('view');
+                if (viewContainer) viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });
+              }, 100);
             }
-          },
-        }) : null,
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '✏️',
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, // 【修改点4】拉宽按钮
+            title: '编辑文件夹',
+            onClick: (e) => { e.stopPropagation(); navigate(`#/edit-task/${task.id}`); }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '🗑',
+            style: { padding: '0', height: '24px', minHeight: '24px', width: '32px', minWidth: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)' }, // 【修改点5】拉宽按钮
+            title: '删除文件夹',
+            onClick: async (e) => {
+              e.stopPropagation();
+              if (await confirmBox({ title: '删除文件夹', message: `「${task.name}」及其卡片将进入回收站`, danger: true, confirmText: '删除' })) {
+                store.deleteTask(task.id);
+                toastSuccess('已移入回收站');
+                if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal(); else window.location.reload();
+              }
+            },
+          }),
+        ]) : null,
+
+        // 最右侧：小箭头/三个点按钮（绝对固定位置）
+        !isBatchMode ? el('button', {
+          class: 'btn btn-sm btn-ghost',
+          // 固定宽高，绝对居中，并拉伸到最右侧
+          style: { width: '24px', minWidth: '24px', height: '24px', minHeight: '24px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: '14px', flexShrink: '0' },
+          text: isActionsExpanded ? '‹' : '⋮',
+          title: isActionsExpanded ? '收起操作' : '展开操作',
+          onClick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (isActionsExpanded) {
+              window.__expandedTaskActions.delete(task.id);
+            } else {
+              window.__expandedTaskActions.add(task.id);
+            }
+            if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal();
+            else if (typeof window.currentPageRefresh === 'function') window.currentPageRefresh();
+            else window.location.reload();
+          }
+        }) : null
       ])
     ]),
 
@@ -2836,7 +2851,6 @@ export function taskCard(task, currentFolderId, depth = 0) {
 
   // 递归渲染子文件夹
   if (hasSub) {
-    // 无论折叠与否，我们都在 DOM 里生成这个容器，只是控制它的 display
     const subContainer = el('div', {
       class: 'sub-folder-container',
       style: { display: isCollapsed ? 'none' : 'flex', flexDirection: 'column', paddingLeft: '0px' }
