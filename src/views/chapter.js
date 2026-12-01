@@ -646,7 +646,18 @@ export function renderFolderDetail({ params, query }) {
         justifyContent: 'flex-end',
         gap: '8px',
         marginTop: '-8px',   // 强行往上提，吃掉顶部的留白
-        marginBottom: '4px'  // 压缩底部留白，让下面的卡片紧贴
+        marginBottom: '4px',  // 压缩底部留白，让下面的卡片紧贴
+
+        // 让按钮栏悬浮固定
+        position: 'sticky',
+        top: '-8px', // 吸附在顶部稍微偏上的位置（抵消原本的 marginTop）
+        zIndex: '50', // 保证它在卡片上方
+        background: 'var(--bg)', // 加上背景色，防止滑动时下方文字穿透
+        paddingTop: '8px',
+        paddingBottom: '8px',
+        paddingLeft: '4px',
+        borderRadius: '8px',
+        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)' // 加一点极其微弱的阴影，滑动时更有层次感
       }
     }, [
       el('button', {
