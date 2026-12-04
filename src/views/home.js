@@ -424,36 +424,140 @@ export function renderHome() {
   if (tasks.length > 0) {
     view.appendChild(el('div', {
       style: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-
-        // 右侧也拉满
-        margin: '-8px -16px 0 -16px', // 保持不变
-        padding: '4px 16px',          // 保持不变
-
-        position: 'sticky',
-        top: '-8px',
-        zIndex: '50',
-        background: 'var(--bg)',
-        boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
-        width: 'calc(100% + 32px)',   // 强行计算宽度，冲破父容器的包裹
-        boxSizing: 'border-box'
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        margin: '-8px -16px 0 -16px', padding: '4px 16px',
+        position: 'sticky', top: '-8px', zIndex: '50',
+        background: 'var(--bg)', boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
+        width: 'calc(100% + 32px)', boxSizing: 'border-box'
       }
     }, [
       el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
 
-      el('button', {
-        class: `btn btn-sm ${multiSelectMode ? 'btn-danger' : 'btn-ghost'}`,
-        text: multiSelectMode ? '✖ 退出管理' : '⚙️ 管理',
-        style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
-        onClick: () => {
-          multiSelectMode = !multiSelectMode;
-          selectedIds.clear();
-          window.multiSelectMode = multiSelectMode;
-          renderHome();
-        }
-      })
+      // 把排序按钮和管理按钮用 flex 包起来，并让它们紧贴
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+
+        // ================= 排序按钮 =================
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          text: '📁 文件夹排序',
+          style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+          onClick: () => {
+            const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
+            const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', width: '90%', padding: '16px' } });
+            const close = () => mask.remove();
+
+            const currentHash = window.location.hash;
+            const isFolderView = currentHash.includes('#/folder/');
+            const parentId = isFolderView ? currentHash.split('#/folder/')[1].split('?')[0] : null;
+            const targetFolders = store.getTasks().filter(t => t.parentId === parentId && !t.deletedAt);
+
+            const folderWeight = (f) => {
+              return (f.name || '').length;
+            };
+
+            const doSort = (type) => {
+              let sortedFolders = [...targetFolders];
+              if (type === 'manual') {
+                // 保持原状
+              } else if (type === 'size_desc') {
+                sortedFolders.sort((x, y) => folderWeight(y) - folderWeight(x));
+              } else if (type === 'size_asc') {
+                sortedFolders.sort((x, y) => folderWeight(x) - folderWeight(y));
+              } else if (type === 'name_asc') {
+                sortedFolders.sort((x, y) => (x.name || '').localeCompare(y.name || '', 'zh-CN'));
+              } else if (type === 'name_desc') {
+                sortedFolders.sort((x, y) => (y.name || '').localeCompare(x.name || '', 'zh-CN'));
+              } else if (type === 'createdAt_asc') {
+                sortedFolders.sort((x, y) => new Date(x.createdAt || 0) - new Date(y.createdAt || 0));
+              } else if (type === 'createdAt_desc') {
+                sortedFolders.sort((x, y) => new Date(y.createdAt || 0) - new Date(x.createdAt || 0));
+              } else if (type === 'updatedAt_asc') {
+                sortedFolders.sort((x, y) => new Date(x.updatedAt || x.createdAt || 0) - new Date(y.updatedAt || y.createdAt || 0));
+              } else if (type === 'updatedAt_desc') {
+                sortedFolders.sort((x, y) => new Date(y.updatedAt || y.createdAt || 0) - new Date(x.updatedAt || x.createdAt || 0));
+              }
+
+              sortedFolders.forEach((f, index) => {
+                store.updateTask(f.id, { order: index });
+              });
+
+              toastSuccess('文件夹排序已应用');
+              close();
+
+              if (isFolderView) {
+                setTimeout(() => renderFolderDetail({ params: { taskId: parentId }, query: {} }), 100);
+              } else {
+                setTimeout(() => { if (typeof renderHome === 'function') renderHome(); }, 100);
+              }
+            };
+
+            box.appendChild(el('h3', { text: '📁 文件夹排序', style: { marginTop: 0, marginBottom: '12px', fontSize: '15px', textAlign: 'center' } }));
+
+            // 修复排版拥挤：增大间距，撑开高度
+            const options = [
+              { id: 'manual', text: '✋ 手动排序 (保持原状)', desc: '保留原有的手动顺序' },
+              { id: 'size_desc', text: '📦 大小 (大 → 小)', desc: '字数最多的文件夹排前面' },
+              { id: 'size_asc', text: '📦 大小 (小 → 大)', desc: '字数最少的文件夹排前面' },
+              { id: 'name_asc', text: '🔤 名称 (拼音 A-Z)', desc: '拼音升序' },
+              { id: 'name_desc', text: '🔤 名称 (拼音 Z-A)', desc: '拼音降序' },
+              { id: 'createdAt_asc', text: '⏱️ 创建 (最旧优先)', desc: '老文件夹排前面' },
+              { id: 'createdAt_desc', text: '⏱️ 创建 (最新优先)', desc: '新文件夹排前面' },
+              { id: 'updatedAt_asc', text: '✏️ 修改 (最早优先)', desc: '最久没动过的排前面' },
+              { id: 'updatedAt_desc', text: '✏️ 修改 (最近修改)', desc: '刚刚动过的排前面' }
+            ];
+
+            // 修改了 maxHeight、gap，让整体更紧凑
+            const scrollWrap = el('div', { style: { maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', paddingRight: '2px' } });
+
+            options.forEach(opt => {
+              scrollWrap.appendChild(el('button', {
+                class: 'btn btn-ghost',
+                style: {
+                  width: '100%',
+                  // 文字绝对居中，靠左对齐
+                  justifyContent: 'center',
+                  alignItems: 'flex-start',
+                  flexDirection: 'column',
+
+                  padding: '6px 12px',
+                  border: '1px solid rgba(0,0,0,0.06)',
+                  height: 'auto !important',
+                  minHeight: '44px',
+                  lineHeight: '1.4',
+                  boxSizing: 'border-box',
+                  borderRadius: '8px',
+                  background: 'var(--bg-card)'
+                },
+                onClick: () => doSort(opt.id)
+              }, [
+                // 让标题和副标题自带一点行距
+                el('div', { text: opt.text, style: { fontSize: '14px', fontWeight: '600', color: 'var(--text-1)', marginBottom: '2px' } }),
+                el('div', { text: opt.desc, style: { fontSize: '11px', color: 'var(--text-2)' } })
+              ]));
+            });
+
+            box.appendChild(scrollWrap);
+            box.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { width: '100%', marginTop: '12px', height: '32px', fontSize: '13px' }, onClick: close }));
+            mask.appendChild(box);
+            mask.onclick = (e) => { if (e.target === mask) close(); };
+            document.body.appendChild(mask);
+          }
+        }),
+
+        // ================= 管理按钮 =================
+        el('button', {
+          class: `btn btn-sm ${multiSelectMode ? 'btn-danger' : 'btn-ghost'}`,
+          text: multiSelectMode ? '✖ 退出管理' : '⚙️ 管理',
+          style: { padding: '0 8px', height: '26px', minHeight: '26px', fontSize: '12px' }, // 高度和排序按钮统一
+          onClick: () => {
+            multiSelectMode = !multiSelectMode;
+            selectedIds.clear();
+            window.multiSelectMode = multiSelectMode;
+            renderHome();
+          }
+        })
+
+      ])
     ]));
 
     const list = el('div', { id: 'task-list', style: { marginTop: '0' } }); // 确保列表也没缝隙
@@ -492,208 +596,209 @@ export function renderSidebar() {
   const tree = document.getElementById('sidebar-tree');
   if (!tree) return;
 
-  let state;
-  try { state = JSON.parse(localStorage.getItem('kg_sidebar_tree_state') || '{}'); } catch { state = {}; }
-  if (!state.tasks) state.tasks = [];
-  // 用于记录展开了哪些卡片的解释
-  if (!state.points) state.points = [];
+  // [FIX-1] 折叠状态键
+  let collapsed = [];
+  try { collapsed = JSON.parse(localStorage.getItem('kg_sidebar_collapsed_v2') || '[]'); } catch (e) { collapsed = []; }
+  if (!Array.isArray(collapsed)) collapsed = [];
 
-  function saveState() { localStorage.setItem('kg_sidebar_tree_state', JSON.stringify(state)); }
+  let openPoints = [];
+  try { openPoints = JSON.parse(localStorage.getItem('kg_sidebar_open_points') || '[]'); } catch (e) { openPoints = []; }
+  if (!Array.isArray(openPoints)) openPoints = [];
 
-  function toggleTask(id) {
-    const i = state.tasks.indexOf(id);
-    if (i >= 0) state.tasks.splice(i, 1); else state.tasks.push(id);
-    saveState();
+  function toggleFold(id) {
+    const i = collapsed.indexOf(id);
+    if (i >= 0) collapsed.splice(i, 1); else collapsed.push(id);
+    try { localStorage.setItem('kg_sidebar_collapsed_v2', JSON.stringify(collapsed)); } catch (e) { }
+    renderSidebar();
+  }
+  function togglePointState(id) {
+    const i = openPoints.indexOf(id);
+    if (i >= 0) openPoints.splice(i, 1); else openPoints.push(id);
+    try { localStorage.setItem('kg_sidebar_open_points', JSON.stringify(openPoints)); } catch (e) { }
     renderSidebar();
   }
 
-  function togglePoint(id) {
-    const i = state.points.indexOf(id);
-    if (i >= 0) state.points.splice(i, 1); else state.points.push(id);
-    saveState();
-    renderSidebar();
-  }
+  tree.innerHTML = '';
 
-  clear(tree);
-
-  // ================= 1. 获取侧边栏设置 =================
+  // ============ 1. 侧边栏小组件设置 ============
   let config = { errorBookPos: 'bottom', countdownPos: 'bottom', countdownSize: 'medium' };
   try {
     const saved = JSON.parse(localStorage.getItem('kg_sidebar_config'));
     if (saved) config = { ...config, ...saved };
   } catch (e) { }
 
-  // ================= 2. 生成小组件 DOM =================
-  const errorBookWidget = el('div', {
-    style: { marginTop: '24px', paddingTop: '12px', borderTop: '1px dashed rgba(0,0,0,.08)' }
-  }, [
-    el('div', {
-      style: { padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', color: 'var(--danger)', fontSize: '12px', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '6px', opacity: 0.85 },
-      onClick: () => { navigate('#/error-book'); if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open'); }
-    }, [el('span', { text: '❗', style: { fontSize: '10px' } }), el('span', { text: '错题本' })])
-  ]);
-
-  const countdownWidget = el('div', { style: { marginTop: '12px', marginBottom: '12px' } });
-  try {
-    const countdowns = JSON.parse(localStorage.getItem('kg_exam_countdowns') || '[]');
-    countdowns.forEach(cd => {
-      if (cd.isPinned === false) return;
-      const diff = new Date(cd.date).getTime() - Date.now();
-      if (diff > 0) {
-        const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-        countdownWidget.appendChild(el('div', {
-          style: { padding: '8px', background: 'rgba(142,202,230,.15)', borderRadius: '8px', marginBottom: '6px', textAlign: 'center', fontWeight: '600', color: 'var(--primary-dark)', fontSize: config.countdownSize === 'small' ? '12px' : config.countdownSize === 'large' ? '18px' : '14px' }
-        }, [
-          el('div', { text: cd.name, style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '2px' } }),
-          el('div', { text: `距离还有 ${days} 天` })
-        ]));
-      }
-    });
-  } catch (e) { }
-
-  // ================= 3. 组装侧边栏 =================
-  const folderContainer = el('div', { style: { marginTop: '8px' } });
-
-  const insertWidgets = (position, container) => {
-    if (config.errorBookPos === position) container.appendChild(errorBookWidget);
-    if (config.countdownPos === position) container.appendChild(countdownWidget);
+  const createErrorBook = () => {
+    const div = document.createElement('div');
+    div.style.cssText = "margin-top: 16px; padding: 6px 10px; color: var(--danger); font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 6px; cursor: pointer; border-top: 1px solid rgba(0,0,0,.06); padding-top: 10px; opacity: 0.9; transition: background 0.2s;";
+    div.onmouseenter = () => div.style.background = 'rgba(231, 76, 60, 0.05)';
+    div.onmouseleave = () => div.style.background = 'transparent';
+    div.innerHTML = '<span style="font-size: 12px;">❗</span> <span>错题本</span>';
+    div.onclick = () => { navigate('#/error-book'); if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open'); };
+    return div;
   };
 
-  const topWrapper = el('div');
-  insertWidgets('top', topWrapper);
-  if (topWrapper.hasChildNodes()) tree.appendChild(topWrapper);
-
-  const middleWrapper = el('div');
-  insertWidgets('middle', middleWrapper);
-  if (middleWrapper.hasChildNodes()) tree.appendChild(middleWrapper);
-
-  // 渲染侧边栏的迷你卡片
-  const renderMiniPoints = (taskId, depth) => {
-    const points = store.getPoints(taskId); // 获取该文件夹下的所有卡片
-    points.forEach(p => {
-      const isExpanded = state.points.includes(p.id);
-      const hasExplanation = p.explanation && p.explanation.trim() !== '';
-
-      // 卡片行
-      const pointRow = el('div', {
-        style: {
-          display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
-          paddingLeft: (depth * 16 + 24) + 'px', paddingTop: '4px', paddingBottom: '4px',
-          fontSize: '12px', color: 'var(--text-2)', borderBottom: '1px dashed rgba(0,0,0,.04)'
-        },
-        onClick: () => {
-          if (hasExplanation) {
-            togglePoint(p.id);
-          } else {
-            navigate(`#/edit-point/${p.id}`);
-            if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open');
-          }
+  const createCountdown = () => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = "margin-top: 10px; margin-bottom: 10px; padding: 0 6px;";
+    try {
+      const countdowns = JSON.parse(localStorage.getItem('kg_exam_countdowns') || '[]');
+      countdowns.forEach(cd => {
+        if (cd.isPinned === false) return;
+        const diff = new Date(cd.date).getTime() - Date.now();
+        if (diff > 0) {
+          const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+          const item = document.createElement('div');
+          const fSize = config.countdownSize === 'small' ? '11px' : config.countdownSize === 'large' ? '16px' : '13px';
+          item.style.cssText = 'padding: 8px; background: rgba(142,202,230,.1); border-radius: 6px; margin-bottom: 6px; text-align: center; font-weight: 600; color: var(--primary-dark); font-size: ' + fSize + '; border: 1px solid rgba(142,202,230,.15);';
+          item.innerHTML = '<div style="font-size: 10px; color: var(--text-2); margin-bottom: 2px; font-weight: 500;">' + cd.name + '</div><div>' + days + ' 天</div>';
+          wrap.appendChild(item);
         }
-      }, [
-        // 展开箭头
-        el('span', {
-          style: { width: '12px', textAlign: 'center', fontSize: '10px' },
-          text: hasExplanation ? (isExpanded ? '▾' : '▸') : '•'
-        }),
-        // 卡片内容（截断）
-        el('span', {
-          style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-          text: p.content.replace(/<[^>]+>/g, '').slice(0, 20) // 去除 HTML 标签并截断
-        })
-      ]);
-
-      folderContainer.appendChild(pointRow);
-
-      // 如果展开了解释，渲染解释内容
-      if (isExpanded && hasExplanation) {
-        folderContainer.appendChild(el('div', {
-          style: {
-            paddingLeft: (depth * 16 + 40) + 'px',
-            paddingRight: '12px',
-            // 彻底移除背景和内边距，只保留文字样式
-            paddingTop: '0',
-            paddingBottom: '0',
-            fontSize: '14px',
-            color: 'var(--text-1)',
-            lineHeight: '1.6',
-            whiteSpace: 'normal',
-            wordBreak: 'break-word',
-            background: 'none', // 强行清空
-            marginBottom: '4px'
-          },
-          innerHTML: p.explanation // 保留富文本格式
-        }));
-      }
-    });
+      });
+    } catch (e) { }
+    return wrap;
   };
 
-  // 渲染文件夹树
+  if (config.errorBookPos === 'top') tree.appendChild(createErrorBook());
+  if (config.countdownPos === 'top') tree.appendChild(createCountdown());
+
+  // ============ 2. 文件夹树 ============
+  const folderContainer = document.createElement('div');
+  folderContainer.style.cssText = 'margin-top: 6px; padding: 0 4px;';
+
+  // [FIX-6] 实时从 store 获取最新数据，确保删除后立即生效
   const tasks = store.getTasks();
-  const renderTree = (parentId, depth) => {
-    const currentLevel = tasks.filter(t => (t.parentId || null) === parentId);
-    currentLevel.forEach(task => {
-      const taskOpen = state.tasks.includes(task.id);
-      const subFolders = tasks.filter(t => t.parentId === task.id);
-      // 只要该文件夹下有卡片，就允许展开
-      const hasPoints = store.getPoints(task.id).length > 0;
-      const hasSub = subFolders.length > 0 || hasPoints;
+  const taskIds = new Set(tasks.map(t => t.id));
 
-      const taskRow = el('div', {
-        class: 'tree-task-name',
-        style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', paddingLeft: (depth * 16) + 'px', paddingTop: '6px', paddingBottom: '6px' },
-        onClick: () => {
-          // 如果点击文件夹名字，依然跳转到主界面
-          navigate(`#/folder/${task.id}`);
-          if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open');
-        }
-      }, [
-        el('span', {
-          style: { width: '18px', textAlign: 'center', flexShrink: '0', color: 'var(--text-2)', fontSize: '12px' },
-          text: hasSub ? (taskOpen ? '▾' : '▸') : '',
-          onClick: (e) => {
-            e.stopPropagation(); // 阻止跳转
-            if (hasSub) toggleTask(task.id);
-          },
-        }),
-        el('span', {
-          style: { flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '14px' },
-          text: `📁 ${task.name}`
-        }),
-      ]);
-
-      folderContainer.appendChild(taskRow);
-
-      // 如果展开了，先渲染子文件夹，再渲染卡片
-      if (taskOpen) {
-        if (subFolders.length > 0) {
-          // 渲染子文件夹树
-          subFolders.forEach(sub => {
-            // 如果你这里的渲染是基于数据递归，这样写；
-            // 如果是基于 DOM 插入，请保持你原本 renderTree 的调用方式
-            renderTree(sub.id, depth + 1);
-          });
-        }
-        if (hasPoints) {
-          // 渲染当前文件夹下的卡片
-          renderMiniPoints(task.id, depth + 1);
-        }
-      }
-    });
+  const effectiveParent = (t) => {
+    const p = t.parentId || null;
+    return (p && taskIds.has(p)) ? p : null;
   };
 
-  renderTree(null, 0);
-  tree.appendChild(folderContainer);
-
-  if (tasks.length === 0) {
-    folderContainer.appendChild(el('div', {
-      style: { marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed rgba(0,0,0,.08)', fontSize: '12px', color: 'var(--text-2)', padding: '6px 10px' },
-      text: '还没有文件夹'
-    }));
+  function pointsOfTask(taskId) {
+    let pts = store.getPoints(taskId) || [];
+    if (!pts.length) {
+      const chs = store.getChapters(taskId) || [];
+      pts = [];
+      chs.forEach(c => { pts = pts.concat(store.getPoints(c.id) || []); });
+    }
+    return pts.filter(p => p && !p.deletedAt);
   }
 
-  const bottomWrapper = el('div');
-  insertWidgets('bottom', bottomWrapper);
-  if (bottomWrapper.hasChildNodes()) tree.appendChild(bottomWrapper);
+  const seen = new Set();
+  const INDENT = 6; // 统一缩进常量
+
+  // --- 渲染卡片/知识点行 ---
+  const renderPointRow = (p, depth) => {
+    const hasExpl = !!(p.explanation && String(p.explanation).trim() !== '');
+    const isOpen = openPoints.includes(p.id);
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 6px;padding-left:' + (depth * INDENT + 12) + 'px;cursor:pointer;font-size:12px;color:var(--text-2);border-radius:4px;transition:all 0.15s;margin: 1px 0;background:transparent;';
+
+    const iconChar = hasExpl ? (isOpen ? '▾' : '▸') : '·';
+    const iconColor = hasExpl ? 'var(--primary)' : '#ccc';
+
+    row.innerHTML = '<span style="width:10px;text-align:center;font-size:9px;color:' + iconColor + ';font-weight:bold;">' + iconChar + '</span>'
+      + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">'
+      + String(p.content || '').replace(/<[^>]+>/g, '').slice(0, 20) + '</span>';
+
+    row.onmouseenter = () => { row.style.background = 'rgba(0,0,0,0.04)'; row.style.color = 'var(--text)'; };
+    row.onmouseleave = () => { row.style.background = 'transparent'; row.style.color = 'var(--text-2)'; };
+
+    row.onclick = (e) => {
+      e.stopPropagation();
+      if (hasExpl) { togglePointState(p.id); return; }
+      navigate('#/edit-point/' + p.id);
+      if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open');
+    };
+    folderContainer.appendChild(row);
+
+    if (hasExpl && isOpen) {
+      const body = document.createElement('div');
+      body.style.cssText = 'padding:2px 8px 6px ' + (depth * INDENT + 24) + 'px;font-size:11px;line-height:1.5;color:var(--text-2);white-space:normal;word-break:break-word;background:rgba(0,0,0,0.015);border-radius:0 0 4px 4px;margin-bottom:2px;';
+      body.innerHTML = p.explanation;
+      folderContainer.appendChild(body);
+    }
+  };
+
+  const renderChildren = (parentId, depth) => {
+    if (depth > 20) return;
+    tasks.filter(t => effectiveParent(t) === parentId).forEach(t => renderNode(t, depth));
+  };
+
+  // --- 渲染文件夹节点 ---
+  const renderNode = (task, depth) => {
+    if (seen.has(task.id)) return;
+    seen.add(task.id);
+
+    const isFolded = collapsed.includes(task.id);
+    const hasSub = tasks.some(t => effectiveParent(t) === task.id) || pointsOfTask(task.id).length > 0;
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 6px;padding-left:' + (depth * INDENT) + 'px;cursor:pointer;font-size:13px;color:var(--text);border-radius:4px;transition:all 0.15s;margin: 1px 0;background:transparent;';
+
+    row.onmouseenter = () => { row.style.background = 'rgba(0,0,0,0.04)'; };
+    row.onmouseleave = () => { row.style.background = 'transparent'; };
+
+    row.onclick = (e) => {
+      e.stopPropagation();
+      navigate('#/folder/' + task.id);
+      if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open');
+    };
+
+    const arrow = document.createElement('span');
+    arrow.style.cssText = 'width:12px;text-align:center;color:var(--text-2);font-size:9px;user-select:none;flex-shrink:0;transition:transform 0.2s;';
+    arrow.textContent = hasSub ? (isFolded ? '▸' : '▾') : '';
+    arrow.onclick = (e) => { e.stopPropagation(); if (hasSub) toggleFold(task.id); };
+
+    const folderIcon = document.createElement('span');
+    folderIcon.textContent = '📁'; // 永远显示黄色文件夹
+    folderIcon.style.cssText = 'font-size:12px;flex-shrink:0;margin-right:2px;';
+
+    const name = document.createElement('span');
+    name.textContent = task.name;
+    name.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;';
+
+    row.appendChild(arrow);
+    row.appendChild(folderIcon);
+    row.appendChild(name);
+    folderContainer.appendChild(row);
+
+    if (isFolded) return;
+
+    renderChildren(task.id, depth + 1);
+    pointsOfTask(task.id).forEach(p => renderPointRow(p, depth + 1));
+  };
+
+  renderChildren(null, 0);
+
+  // [FIX-5b] 补挂逻辑：严格限定为"parentId 成环"的文件夹
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  const inCycle = (t) => {
+    let cur = t, guard = 0;
+    while (effectiveParent(cur)) {
+      cur = taskMap.get(effectiveParent(cur));
+      if (!cur) return false;
+      if (++guard > tasks.length + 1) return true;
+    }
+    return false;
+  };
+  tasks.filter(t => !seen.has(t.id) && inCycle(t)).forEach(t => renderNode(t, 0));
+
+  if (tasks.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'margin-top:8px;padding:10px;text-align:center;font-size:11px;color:var(--text-2);background:rgba(0,0,0,0.02);border-radius:6px;border:1px dashed rgba(0,0,0,.08);';
+    empty.textContent = '还没有文件夹';
+    folderContainer.appendChild(empty);
+  }
+
+  if (config.errorBookPos === 'middle') tree.appendChild(createErrorBook());
+  if (config.countdownPos === 'middle') tree.appendChild(createCountdown());
+
+  tree.appendChild(folderContainer);
+
+  if (config.errorBookPos === 'bottom') tree.appendChild(createErrorBook());
+  if (config.countdownPos === 'bottom') tree.appendChild(createCountdown());
 }
 
 function openDueManager(due) {
@@ -870,7 +975,7 @@ async function openQuickImagePreview(imageIds, title) {
   mask.appendChild(el('h3', { text: title + ' - 附件预览', style: { color: '#fff', textAlign: 'center', marginTop: '20px' } }));
   mask.appendChild(imgWrap);
   for (const id of imageIds) {
-    const rec = await store.dbGet('images', id);
+    const rec = await dbGet('images', id);
     if (rec && (rec.annotatedBlob || rec.originalBlob)) {
       const url = URL.createObjectURL(rec.annotatedBlob || rec.originalBlob);
       imgWrap.appendChild(el('img', { src: url, style: { maxWidth: '100%', maxHeight: '60vh', borderRadius: '8px', objectFit: 'contain' }, onLoad: () => URL.revokeObjectURL(url) }));
@@ -952,3 +1057,10 @@ function openMoveToFolderModal(selectedCardIds, onSuccess) {
 }
 
 window.renderHomeGlobal = renderHome;
+
+// 全局侧边栏刷新钩子：任意页面（含文件夹页）新建/移动文件夹后都能立即刷新侧栏
+window.renderSidebarGlobal = renderSidebar;
+// [FIX-6] chapter.js 的刷新调用写的是 window.renderSidebar，旧版只挂了 Global，导致那些调用被 typeof 静默跳过
+window.renderSidebar = renderSidebar;
+// 模块加载即渲染一次：保证当前不在首页时，侧边栏也读的是最新文件夹数据
+setTimeout(function () { try { renderSidebar(); } catch (e) { } }, 0);

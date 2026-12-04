@@ -3990,8 +3990,35 @@ export async function renderAnnotator({ params, query }) {
         // 擦除纸张笔迹（用 requestAnimationFrame 节流，不卡顿）
         paperLayer.getPapers().forEach(p => {
           if (!p.strokes || p.locked) return;
-          // 这里的逻辑保持你原有的，但我将其放在了 RAF 外面，保证擦除效果
-          // ... (省略原有的复杂切割逻辑，你可以保留你原版的那一段) ...
+          let changed = false;
+          const newStrokes = [];
+          const eraserLeft = pt.x - p.x - eraserRadius;
+          const eraserRight = pt.x - p.x + eraserRadius;
+          const eraserTop = pt.y - p.y - eraserRadius;
+          const eraserBottom = pt.y - p.y + eraserRadius;
+
+          p.strokes.forEach(s => {
+            if (!s.points || s.points.length < 2) { newStrokes.push(s); return; }
+            const segments = [];
+            let current = [];
+            s.points.forEach(sp => {
+              const hit = sp.x >= eraserLeft && sp.x <= eraserRight && sp.y >= eraserTop && sp.y <= eraserBottom;
+              if (hit) {
+                if (current.length >= 2) segments.push(current);
+                current = [];
+              } else {
+                current.push(sp);
+              }
+            });
+            if (current.length >= 2) segments.push(current);
+            if (segments.length === 0) { changed = true; return; }
+            if (segments.length === 1 && segments[0].length === s.points.length) { newStrokes.push(s); return; }
+            changed = true;
+            newStrokes.push({ ...s, points: segments[0] });
+            for (let i = 1; i < segments.length; i++) newStrokes.push({ ...s, points: segments[i] });
+          });
+          p.strokes = newStrokes;
+          if (changed) { paperLayer.save(); paperLayer.redraw(); }
         });
 
         // 预览圆圈

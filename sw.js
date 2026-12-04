@@ -125,7 +125,6 @@ self.addEventListener('install', (e) => {
       try {
         await cache.add(new Request(abs(rel), { cache: 'reload' }));
       } catch (err) {
-        console.warn('[SW] 预缓存跳过', rel, err && err.message);
       }
     }
     await self.skipWaiting();

@@ -35,14 +35,12 @@ function loadPdfMain() {
 /**
  * 同步守卫：pdf.js 已加载时把 worker 指向本地 vendor，返回是否可用。
  * 所有 getDocument 之前调它；返回 false 时调用方必须中止并提示（不要继续渲染）。
- * 注意：这里绝不能调用自己（那是无限递归，栈溢出）。
  */
 export function ensurePdfJs() {
   if (!window.pdfjsLib) return false;
   try {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER;
   } catch (e) {
-    console.warn('[deps] 设置 pdf workerSrc 失败', e);
     return false;
   }
   return true;

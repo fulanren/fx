@@ -453,3 +453,35 @@ span.editor-link * {
 #point-list span {
   display: inline !important;
 }
+
+.insert-line {
+  width: 100%;
+  height: 1px;
+  background-color: transparent;
+  border-top: 1px dashed var(--primary);
+  opacity: 0.5; /* 默认半透明 */
+  transition: all 0.1s ease;
+}
+
+/* 当鼠标悬停在这条线上时，才变粗变亮 */
+.point-card-container > div:hover > .insert-line {
+  border-top: 2px solid var(--primary);
+  opacity: 1;
+}
+
+/* 强制清除 #task-list 里文件夹卡片的所有非透明底色（只对主页/文件夹页的列表生效，不影响卡片内容页） */
+#task-list .card,
+#task-list .card.selected,
+#task-list .card:hover,
+#task-list .card:focus,
+#task-list .card:active {
+  background-color: transparent !important;
+  background: transparent !important;
+  outline: none !important;
+}
+
+/* 如果它的子层级里也被加了底色，一并清掉 */
+#task-list .sub-folder-container .card {
+  background-color: transparent !important;
+  background: transparent !important;
+}

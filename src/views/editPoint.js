@@ -236,6 +236,7 @@ export function renderEditPoint({ params, query }) {
   let showDifficultyBeforeExpand = original?.showDifficultyBeforeExpand || false;
   let isDraftResolved = false; // 是否已经处理过草稿弹窗
   let draftRejected = false;   // 用户在弹窗里点了“放弃”   
+  let draftBase = original;    // 草稿基准：保存/恢复/放弃后刷新，pending的保存定时器据此判断是否还要写草稿
   let currentColor = '#EF476F';  // 全局颜色变量     
 
   const view = document.getElementById('view');
@@ -260,11 +261,11 @@ export function renderEditPoint({ params, query }) {
   //   original / form / entityId / isDraftResolved / draftRejected / setStatus
   const queueSave = debounce(() => {
     // 已处理过草稿弹窗，且无新改动 -> 不操作
-    if (isDraftResolved && !hasChanges(original, form)) return;
+    if (isDraftResolved && !hasChanges(draftBase, form)) return; // 用 draftBase 判断
 
     // 用户点了"放弃/取消"：仅当重新产生改动才解除拒绝、恢复自动保存
     if (draftRejected) {
-      if (hasChanges(original, form)) {
+      if (hasChanges(draftBase, form)) { // 用 draftBase 判断
         draftRejected = false;
         isDraftResolved = false; // 恢复自动保存
       } else {
@@ -1460,7 +1461,7 @@ export function renderEditPoint({ params, query }) {
       box.appendChild(searchInput);
       box.appendChild(listWrap);
 
-      // 底部按钮栏：管理 + 取消（紧凑版）
+      // 底部按钮栏：管理 + 取消
       box.appendChild(el('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } }, [
         el('button', {
           class: 'btn btn-sm btn-ghost',
@@ -1516,7 +1517,7 @@ export function renderEditPoint({ params, query }) {
 
   // 工具栏作为独立一行放在「基本信息」板块底部（带顶部分隔线）
   if (toolbarWrapper) {
-    toolbarWrapper.style.cssText += 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;margin-top:12px;border-top:1px solid #eee;padding-top:8px;background:transparent;';
+    toolbarWrapper.style.cssText += 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;margin-top:6px;margin-bottom:0;border:1px solid #eee;border-radius:8px;padding:6px;background:var(--bg);box-sizing:border-box;';
   }
 
   // 最终组装
@@ -1619,11 +1620,13 @@ export function renderEditPoint({ params, query }) {
         const rawContent = form.content || '';
         contentInput.innerHTML = formatTextLinks(rawContent);
         form.content = contentInput.innerHTML; // 同步更新 form，确保保存的是带外壳的
+        draftBase = { ...form }; // 内容同步后立刻刷新基准
 
         // 2. 洗解释区
         hydrateExplainImgs(form.explanation || '').then(h => {
           explainInput.innerHTML = formatTextLinks(h);
           form.explanation = explainInput.innerHTML;
+          draftBase = { ...form }; // 异步解释同步完成后再次刷新基准
         });
         difficultyBtns.forEach((b, idx) => {
           b.className = `btn btn-sm ${idx + 1 === form.difficulty ? 'btn-primary' : 'btn-ghost'}`;
@@ -1635,6 +1638,7 @@ export function renderEditPoint({ params, query }) {
           manualRow.style.display = 'flex';
           manualBtn.textContent = '隐藏手动设置';
         }
+        draftBase = { ...form }; // 恢复完成后基准=当前表单，无新改动离开就不再写草稿
       } else {
         // 如果点了取消或放弃，把表单恢复成原始状态
         form.content = original ? original.content : '';
@@ -1648,6 +1652,7 @@ export function renderEditPoint({ params, query }) {
           explainInput.innerHTML = formatTextLinks(form.explanation);
           form.explanation = explainInput.innerHTML;
         }
+        draftBase = { ...form }; // 放弃后基准与表单一致，pending定时器不会再写回
       }
     }, 300);
   }
@@ -1753,35 +1758,25 @@ export function renderEditPoint({ params, query }) {
           const folderName = prompt('新建文件夹名称：');
           if (!folderName || !folderName.trim()) return;
           let finalName = folderName.trim();
-
-          // 重名检测机制
           const allTasks = store.getTasks() || [];
           let counter = 1;
           let baseName = finalName;
-          // 如果已经存在这个名字，就自动加 (1)、(2)
           while (allTasks.some(t => t.name === finalName && !t.deletedAt)) {
             finalName = `${baseName} (${counter})`;
             counter++;
           }
-
-          // 1. 真正创建文件夹
           const newTask = store.createTask({ name: finalName });
-
-          // 2. 将当前卡片绑定到新文件夹
           currentTaskId = newTask.id;
-
-          // 3. 如果是编辑已经存在的卡片，立刻把它的 taskId 更新到数据库
+          // 同步 hash，让 goBack 永远读到最新归属
+          try {
+            const base = location.hash.split('?')[0] || `#/edit-point/${params.id || 'new'}`;
+            history.replaceState(null, '', `${base}?taskId=${newTask.id}`);
+          } catch (e) { }
           if (params.id && !isNew) {
-            store.updatePoint(params.id, {
-              taskId: newTask.id,
-              chapterId: newTask.id
-            });
+            store.updatePoint(params.id, { taskId: newTask.id, chapterId: newTask.id });
           }
-
           toastSuccess(`文件夹「${finalName}」已创建，并关联当前卡片`);
           renderFolderSelector();
-
-          // 4. 图片迁移逻辑保持原样
           const pt = store.getPoint(params.id);
           if (pt && pt.imageIds && pt.imageIds.length > 0) {
             Promise.all(pt.imageIds.map(id => dbGet('images', id))).then(async recs => {
@@ -1797,6 +1792,21 @@ export function renderEditPoint({ params, query }) {
         onClick: () => {
           openFolderSelectModal((selectedChapterId) => {
             chapterId = selectedChapterId;
+            currentTaskId = selectedChapterId;  // 同步全局变量，保持唯一真相源
+
+            // 同步 hash 的 taskId，让 goBack 永远读到最新归属
+            try {
+              const base = location.hash.split('?')[0] || `#/edit-point/${params.id || 'new'}`;
+              if (selectedChapterId) {
+                history.replaceState(null, '', `${base}?taskId=${selectedChapterId}`);
+              } else {
+                // 用户选了个空（理论上不该发生，但兜底）
+                history.replaceState(null, '', base);
+              }
+            } catch (e) {
+              console.warn('[folderSelector] replaceState 失败', e);
+            }
+
             renderFolderSelector();
             toastSuccess('已切换归属文件夹');
           });
@@ -1806,10 +1816,20 @@ export function renderEditPoint({ params, query }) {
         class: 'btn btn-sm btn-ghost', text: '📤 移出文件夹', style: { fontSize: '12px', padding: '0 8px', height: '26px', minHeight: 'auto', color: 'var(--danger)' },
         onClick: () => {
           chapterId = null;
+          currentTaskId = null;  // 同步全局变量，防止 goBack fallback 读旧值
+
+          // 从 hash 中删掉 taskId，让 goBack 走「无归属 → 回首页」分支
+          try {
+            const base = location.hash.split('?')[0] || `#/edit-point/${params.id || 'new'}`;
+            history.replaceState(null, '', base);
+          } catch (e) {
+            console.warn('[folderSelector] replaceState 失败', e);
+          }
+
           renderFolderSelector();
           toastSuccess('已移出，保存后回到首页散落区');
         }
-      }) : null
+      }) : null,
     ]);
 
     body.appendChild(actionRow);
@@ -1974,7 +1994,7 @@ export function renderEditPoint({ params, query }) {
       // 工具栏紧贴「文字解释」字段下方（只推入一次，修复了原代码重复推入的问题）
       if (toolbarWrapper && !window.__explainCollapsed) bodyChildren.push(toolbarWrapper);
 
-      basicSection.appendChild(el('div', { class: 'section-body' }, bodyChildren));
+      basicSection.appendChild(el('div', { class: 'section-body', style: { padding: '8px 12px 4px', boxSizing: 'border-box' } }, bodyChildren));
     }
   }
 
@@ -2713,7 +2733,7 @@ export function renderEditPoint({ params, query }) {
     function renderAudioSection() {
       audioSection.innerHTML = '';
 
-      // 头部去掉 section-head 类，强行紧凑
+      // 头部去掉 section-head 类
       audioSection.appendChild(el('div', {
         style: {
           cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -2946,11 +2966,15 @@ export function renderEditPoint({ params, query }) {
     }),
     el('button', {
       class: 'btn btn-ghost',
-      text: '取消',
+      text: '退出',
       style: { flex: '1', minHeight: '36px', fontSize: '13px' },
-      onClick: () => goBack()
+      onClick: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        // 直接调用上面写好的最强 goBack 函数
+        goBack();
+      }
     }),
-
     el('button', {
       class: 'btn btn-primary',
       text: '保存',
@@ -3114,17 +3138,75 @@ export function renderEditPoint({ params, query }) {
       }
     }
 
-    // 动态获取归属文件夹
-    let finalTaskId = currentTaskId;
-    if (typeof finalTaskId === 'undefined') {
-      finalTaskId = null;
+    // 动态获取归属文件夹：多源解析（保留稳定版语义——解析不到时为 null，代表未归类，仍可保存）
+    let finalTaskId = currentTaskId || params.taskId || params.chapterId || null;
+    if (!finalTaskId && original) finalTaskId = original.taskId || original.chapterId || null;
+    if (finalTaskId && store.getValidChapterId) {
+      finalTaskId = store.getValidChapterId(finalTaskId) || finalTaskId;
+    }
+
+    // 重名自动重命名保护网（仅新建时触发；前面的重名确认弹窗流程保持不变，这里是弹窗后的双重保险）
+    let finalContent = form.content ? form.content.trim() : '';
+    if (isNew && finalContent) {
+      const folderPoints = store.getPoints(finalTaskId) || [];
+      const getPureText = (html) => {
+        if (!html) return '';
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        return (div.textContent || div.innerText || '').replace(/\s+/g, '').trim();
+      };
+      const existingTexts = folderPoints.map(p => getPureText(p.content));
+
+      if (existingTexts.includes(getPureText(finalContent))) {
+        let counter = 1;
+        let newText = `${finalContent} (${counter})`;
+        while (existingTexts.includes(getPureText(newText))) {
+          counter++;
+          newText = `${finalContent} (${counter})`;
+        }
+        finalContent = newText;
+        // 静默改名后同步回表单与输入框，保证草稿比对基准一致
+        form.content = finalContent;
+        try {
+          if (typeof contentInput !== 'undefined' && contentInput) {
+            if (contentInput.tagName === 'TEXTAREA') contentInput.value = finalContent;
+            else contentInput.innerHTML = finalContent;
+          }
+        } catch (e) { }
+      }
     }
 
     let finalPointId = params.id; // 默认是编辑的卡片 ID
+    let jumpTaskId = null; // 👈 新增：用于记录保存后要跳回哪个文件夹
 
     if (isNew) {
+      // 1. 多重维度获取最安全的文件夹 ID
+      let activeTaskId = finalTaskId;
+      const hash = window.location.hash;
+
+      // 从 URL 里找
+      const match = hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
+      if (match && match[1]) activeTaskId = match[1];
+
+      // 如果 URL 里没有，尝试从全局变量找
+      if (!activeTaskId && window.currentFolderId) {
+        activeTaskId = window.currentFolderId;
+      }
+
+      // 如果 ID 是个死文件夹，强制归为散落卡片
+      if (activeTaskId) {
+        const validTask = store.getTask(activeTaskId);
+        if (!validTask || validTask.deletedAt) {
+          activeTaskId = null;
+        }
+      }
+
+      jumpTaskId = activeTaskId; // 👈 记录下来，供后面跳转使用
+
+      // 2. 新建卡片
       const newPoint = store.createPoint({
-        taskId: finalTaskId,
+        taskId: activeTaskId,
+        chapterId: activeTaskId,
         content: form.content.trim(),
         explanation: cleanExplanation,
         themeBg: finalBg,
@@ -3133,13 +3215,20 @@ export function renderEditPoint({ params, query }) {
         showReviewCountBeforeExpand: finalShowCount,
         imageIds: incomingImageId ? [incomingImageId] : []
       });
-      // 新建时直接拿返回的 ID
-      finalPointId = newPoint.id;
-      toastSuccess('卡片已保存');
+
+      if (newPoint && newPoint.id) {
+        finalPointId = newPoint.id;
+      } else {
+        toastError('卡片保存异常');
+        window.__isSavingPoint = false;
+        return;
+      }
     } else {
+      // 编辑模式
       store.updatePoint(params.id, {
         taskId: finalTaskId,
-        content: form.content.trim(),
+        chapterId: finalTaskId,
+        content: finalContent,
         explanation: cleanExplanation,
         themeBg: finalBg,
         difficulty: form.difficulty,
@@ -3151,34 +3240,59 @@ export function renderEditPoint({ params, query }) {
         showDifficultyBeforeExpand: finalShowDiff,
         showReviewCountBeforeExpand: finalShowCount
       });
-      toastSuccess('已保存');
     }
 
     // 彻底清空草稿，并阻止后续自动保存
     clearDraft('point', entityId);
     localStorage.removeItem(`kg_history_${entityId}`);
     if (finalPointId && finalPointId !== entityId) {
-      clearDraft('point', finalPointId); // 确保清空真实 ID 的草稿
+      clearDraft('point', finalPointId);
     }
 
-    draftRejected = true; // 拒绝后续自动保存草稿
-    isDraftResolved = true; // 标记草稿已处理完毕
-
+    draftBase = { ...form };
+    draftRejected = true;
+    isDraftResolved = true;
     document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
 
-    // 不再跳走，原地停留
+    if (finalPointId && finalPointId !== entityId) {
+      try {
+        const rawHist = localStorage.getItem('kg_history_new');
+        if (rawHist) { localStorage.setItem(`kg_history_${finalPointId}`, rawHist); localStorage.removeItem('kg_history_new'); }
+      } catch (e) { }
+    }
+
+    toastSuccess(isNew ? '卡片已创建并保存' : '修改已保存');
+
+    if (finalPointId) {
+      sessionStorage.setItem('kg_last_edited_point', finalPointId);
+    }
+
+    // 3. 刷新并跳转
     if (isNew) {
-      // 如果是新建卡片，必须把 URL 替换为真实的编辑状态，否则再点保存会继续新建
-      window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
-      toastSuccess('卡片已保存并转为编辑模式');
+      // 释放监听
+      if (window.__editPointAbort) {
+        window.__editPointAbort.abort();
+        window.__editPointAbort = null;
+      }
+      document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
 
-      // 刷新一次页面状态，让页面变成正确的编辑模式（带上真实ID），同时保留当前未清空的数据
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      // 🌟 核心修复：在跳转前，强制让侧边栏读取一次最新数据
+      if (typeof window.renderSidebarGlobal === 'function') {
+        window.renderSidebarGlobal();
+      } else if (typeof window.renderSidebar === 'function') {
+        window.renderSidebar();
+      }
 
-      // 因为重新渲染了，这里的锁解开交给新页面的 setTimeout 即可
+      // 跳转：用刚才记录的 jumpTaskId
+      if (jumpTaskId) {
+        window.location.replace(`#/folder/${jumpTaskId}`);
+      } else {
+        window.location.replace('#/');
+      }
+
       setTimeout(() => { window.__isSavingPoint = false; }, 500);
     } else {
-      // 如果是编辑现有卡片，直接解锁，清空草稿缓存，不跳转
+      // 编辑模式直接原地解锁
       if (window.__editPointAbort) {
         window.__editPointAbort.abort();
         window.__editPointAbort = null;
@@ -3186,37 +3300,61 @@ export function renderEditPoint({ params, query }) {
       document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
       if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
       if (typeof closePanels === 'function') closePanels();
-
       setStatus('已保存', 'saved');
+
+      // 🌟 编辑模式下也顺便更新一下侧边栏
+      if (typeof window.renderSidebarGlobal === 'function') {
+        window.renderSidebarGlobal();
+      } else if (typeof window.renderSidebar === 'function') {
+        window.renderSidebar();
+      }
+
+      setTimeout(() => {
+        if (typeof window.__currentFolderRefresh === 'function') {
+          window.__currentFolderRefresh();
+        }
+      }, 100);
       setTimeout(() => { window.__isSavingPoint = false; }, 300);
     }
   }
 
   async function goBack() {
-    cleanTempHighlights();
-    if (!draftRejected && hasChanges(original, form)) {
-      saveDraft('point', entityId, form);
-    }
+    try {
+      if (typeof cleanTempHighlights === 'function') cleanTempHighlights();
+      if (typeof closePanels === 'function') closePanels();
+    } catch (e) { }
+    document.querySelectorAll('.edit-point-panel, .confirm-mask').forEach(el => el.remove());
 
-    // 主动释放本页的 document 级监听与面板
-    if (window.__editPointAbort) {
-      window.__editPointAbort.abort();
-      window.__editPointAbort = null;
-    }
-    document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
+    window.__isExitingEditPoint = true;
 
-    // 跳转到新的 #/folder/ 路由
-    if (currentTaskId) {
-      navigate(`#/folder/${currentTaskId}?focusId=${params.id}`);
+    const match = window.location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
+
+    if (match && match[1]) {
+      window.location.replace(`#/folder/${match[1]}`);
     } else {
-      navigate('#/');
+      const pId = window.location.hash.split('/').pop().split('?')[0];
+      const pt = store.getPoint(pId);
+      if (pt && pt.taskId) {
+        window.location.replace(`#/folder/${pt.taskId}`);
+      } else {
+        window.location.replace(`#/`);
+      }
     }
-  }
 
-  // 将它暴露给全局
+    // 强行重新渲染侧边栏，更新文件夹内的卡片数量
+    setTimeout(() => {
+      if (typeof window.renderSidebarGlobal === 'function') {
+        window.renderSidebarGlobal();
+      } else if (typeof window.renderSidebar === 'function') {
+        window.renderSidebar();
+      }
+    }, 100);
+
+    setTimeout(() => { window.__isExitingEditPoint = false; }, 800);
+  }
   window.__editPointGoBack = goBack;
 
-  //强行绑定左上角返回按钮
+  // 强行绑定左上角返回按钮
   const btnBack = document.getElementById('btn-back');
   if (btnBack) {
     btnBack.onclick = (e) => {
@@ -3542,7 +3680,6 @@ function openFolderSelectModal(onSelect) {
         const newName = prompt('新建文件夹名称：', '未命名文件夹');
         if (!newName || !newName.trim()) return;
 
-        // 不再自动创建 '📁' 或 '默认子模块' 的章节
         // 直接建文件夹
         const newTask = store.createTask({ name: newName.trim() });
 

@@ -127,7 +127,6 @@ export async function renderPdfViewer({ params, query }) {
                 const placeholder = allImages.find(img => img.type === 'pdf_placeholder' && img.pdfId === id);
                 if (placeholder && placeholder.pdfQuality) {
                     window.currentPdfQuality = Number(placeholder.pdfQuality);
-                    console.log("✅ 成功读取清晰度:", window.currentPdfQuality);
                 } else {
                     window.currentPdfQuality = 1.5;
                     console.log("⚠️ 未找到占位图，使用默认清晰度 1.5");

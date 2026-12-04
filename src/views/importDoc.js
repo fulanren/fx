@@ -6,6 +6,101 @@ import { dbPut } from '../db.js';
 // 全局变量，防止重复解析
 let isImporting = false;
 
+// ============ 目标章节解析 / 待处理数据读取 / 重名自动加后缀 ============
+// 以下每个函数都带降级保护：任一依赖缺失或异常时，退回稳定版行为，绝不抛出致命错误。
+
+// 统一解析目标文件夹对应的章节 ID。
+// 优先使用 store.getValidChapterId（若项目已提供）；否则回退稳定版逻辑：取第一个章节，没有则新建。
+// 关键点：绝不把 taskId 直接当作 chapterId，避免卡片挂错归属而丢失。
+function resolveTargetChapterId(taskId, taskName) {
+  if (typeof store.getValidChapterId === 'function') {
+    try {
+      const id = store.getValidChapterId(taskId);
+      if (id) return id;
+    } catch (e) { /* 异常则走回退分支 */ }
+  }
+  const chapters = store.getChapters(taskId) || [];
+  if (chapters.length > 0) return chapters[0].id;
+  return store.createChapter({ taskId: taskId, name: taskName }).id;
+}
+
+// 读取本次待处理的卡片（移动=页面选中集合，其余=剪贴板）；任何异常都返回空数组。
+function collectSelectedItems(actionText) {
+  try {
+    if (actionText === '移动') {
+      if (!window.ptSelected || typeof store.getPoint !== 'function') return [];
+      return Array.from(window.ptSelected).map(id => store.getPoint(id)).filter(Boolean);
+    }
+    const raw = localStorage.getItem('kg_clipboard_points');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// HTML -> 纯文本（去除全部空白），用于重名比较
+function getPureText(html) {
+  if (!html) return '';
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return (div.textContent || div.innerText || '').replace(/\s+/g, '').trim();
+}
+
+// 确认框：优先用项目原生 confirmBox（动态加载，模块缺失不会导致本模块加载失败），
+// 加载失败或未导出该函数时降级为浏览器原生 confirm。
+async function askConfirm(title, message, confirmText) {
+  try {
+    const mod = await import('../ui/confirm.js');
+    if (typeof mod.confirmBox === 'function') {
+      return await mod.confirmBox({ title: title, message: message, confirmText: confirmText });
+    }
+  } catch (e) { /* 模块不存在或被移除：静默降级 */ }
+  return window.confirm(title + '\n' + message);
+}
+
+// 重名检测：发现重名时询问是否自动加 (1)(2) 后缀。
+// 返回处理后的数组；用户取消返回 null；检测过程任何异常都返回原数组（不阻断导入/移动）。
+async function applyDuplicateSuffix(items, chapterId) {
+  let existingTexts = [];
+  try {
+    const existingPoints = store.getPoints(chapterId) || [];
+    existingTexts = existingPoints.map(p => getPureText(p.content));
+  } catch (e) {
+    return items;
+  }
+
+  let hasDuplicates = false;
+  items.forEach(p => {
+    const pText = getPureText(p.content);
+    const baseText = pText.replace(/\s*\(\d+\)$/, '');
+    if (baseText && existingTexts.some(t => t === pText || t === baseText || t.startsWith(baseText + '('))) {
+      hasDuplicates = true;
+    }
+  });
+  if (!hasDuplicates) return items;
+
+  const ok = await askConfirm('发现重名',
+    '目标文件夹中已存在同名卡片。\n是否要自动加上 (1)、(2) 后缀继续保存？',
+    '加后缀保存');
+  if (!ok) return null;
+
+  return items.map(p => {
+    // 先剥离自带后缀，避免 A (1) 变成 A (1) (2)
+    const baseText = getPureText(p.content).replace(/\s*\(\d+\)$/, '');
+    if (!baseText) return p;
+    let counter = 1;
+    while (existingTexts.includes(baseText + ' (' + counter + ')') ||
+      existingTexts.includes(baseText + '(' + counter + ')')) {
+      counter++;
+      if (counter > 500) break; // 防御性上限，绝不死循环
+    }
+    return { ...p, content: p.content + ' <span>(' + counter + ')</span>' };
+  });
+}
+
+
 // 选择导入方式
 export function globalImportDocModal() {
   if (isImporting) return toastError('正在导入中，请稍候...');
@@ -316,70 +411,82 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
   let newFolderParentTaskId = null;
   let newFolderParentTaskName = '根目录';
 
-  const targetSection = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' } });
+  const targetSection = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '10px' } });
 
   const renderTargetOptions = () => {
     targetSection.innerHTML = '';
 
+    // 通用选项样式
+    const rowStyle = (isActive) => ({
+      padding: '8px 12px',
+      background: isActive ? 'rgba(142,202,230,.12)' : 'var(--bg)',
+      border: `1px solid ${isActive ? 'var(--primary)' : 'rgba(0,0,0,0.05)'}`,
+      borderRadius: '6px',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      cursor: 'pointer',
+      transition: 'all 0.15s'
+    });
+
     // 1. 当前层级 / 根目录
     if (defaultChapterId || defaultTaskId) {
       targetSection.appendChild(el('div', {
-        style: { padding: '12px', background: targetMode === 'current' ? 'rgba(142,202,230,.15)' : 'var(--bg)', border: `1px solid ${targetMode === 'current' ? 'var(--primary)' : 'rgba(0,0,0,0.05)'}`, borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' },
+        style: rowStyle(targetMode === 'current'),
         onClick: () => { targetMode = 'current'; renderTargetOptions(); }
       }, [
-        el('input', { type: 'radio', checked: targetMode === 'current', style: { width: '18px', height: '18px' }, readOnly: true }),
-        el('span', { style: { fontWeight: '600', fontSize: '14px' }, text: `${actionText}到当前文件夹` })
+        el('input', { type: 'radio', checked: targetMode === 'current', style: { width: '16px', height: '16px' }, readOnly: true }),
+        el('span', { style: { fontWeight: '600', fontSize: '13px' }, text: `${actionText}到当前文件夹` })
       ]));
     } else {
       targetSection.appendChild(el('div', {
-        style: { padding: '12px', background: targetMode === 'current' ? 'rgba(142,202,230,.15)' : 'var(--bg)', border: `1px solid ${targetMode === 'current' ? 'var(--primary)' : 'rgba(0,0,0,0.05)'}`, borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' },
+        style: rowStyle(targetMode === 'current'),
         onClick: () => { targetMode = 'current'; renderTargetOptions(); }
       }, [
-        el('input', { type: 'radio', checked: targetMode === 'current', style: { width: '18px', height: '18px' }, readOnly: true }),
-        el('span', { style: { fontWeight: '600', fontSize: '14px' }, text: `${actionText}到当前根目录` })
+        el('input', { type: 'radio', checked: targetMode === 'current', style: { width: '16px', height: '16px' }, readOnly: true }),
+        el('span', { style: { fontWeight: '600', fontSize: '13px' }, text: `${actionText}到当前根目录` })
       ]));
     }
 
     // 2. 其他文件夹
     targetSection.appendChild(el('div', {
-      style: { padding: '12px', background: targetMode === 'other' ? 'rgba(142,202,230,.15)' : 'var(--bg)', border: `1px solid ${targetMode === 'other' ? 'var(--primary)' : 'rgba(0,0,0,0.05)'}`, borderRadius: '8px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' },
+      style: rowStyle(targetMode === 'other'),
       onClick: (e) => { if (e.target.tagName === 'BUTTON') return; targetMode = 'other'; renderTargetOptions(); }
     }, [
-      el('input', { type: 'radio', checked: targetMode === 'other', style: { width: '18px', height: '18px' }, readOnly: true }),
-      el('div', { style: { display: 'flex', flexDirection: 'column', flex: '1', minWidth: '120px' } }, [
-        el('span', { style: { fontWeight: '600', fontSize: '14px' }, text: `📂 ${actionText}到其他文件夹` }),
-        targetMode === 'other' ? el('span', { style: { fontSize: '11px', color: selectedOtherTaskId ? 'var(--primary-dark)' : 'var(--danger)' }, text: selectedOtherTaskId ? `✅ 已选：${selectedOtherTaskName}` : '⚠️ 请点击右侧按钮选择' }) : null
+      el('input', { type: 'radio', checked: targetMode === 'other', style: { width: '16px', height: '16px' }, readOnly: true }),
+      el('div', { style: { display: 'flex', flexDirection: 'column', flex: '1', minWidth: '100px' } }, [
+        el('span', { style: { fontWeight: '600', fontSize: '13px' }, text: `📂 ${actionText}到其他文件夹` }),
+        targetMode === 'other' ? el('span', { style: { fontSize: '11px', color: selectedOtherTaskId ? 'var(--primary-dark)' : 'var(--danger)', marginTop: '2px' }, text: selectedOtherTaskId ? `✅ 已选：${selectedOtherTaskName}` : '⚠️ 请点击右侧按钮选择' }) : null
       ]),
       el('button', {
         class: 'btn btn-sm btn-ghost', text: '🔍 选择',
+        style: { height: '24px', minHeight: '24px', fontSize: '12px', padding: '0 8px' },
         onClick: (e) => {
           e.stopPropagation();
           const tasks = store.getTasks();
           if (tasks.length === 0) return toastError('还没有创建文件夹');
 
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-          const list = el('div', { style: { maxHeight: '300px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', margin: '12px 0' } });
+          const list = el('div', { style: { maxHeight: '250px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', margin: '8px 0' } });
 
           tasks.forEach(t => {
             // 过滤掉无效的卡片作为文件夹
             if (!t || t.type === 'point') return;
 
             list.appendChild(el('div', {
-              style: { fontWeight: '600', fontSize: '13px', padding: '8px 12px', background: 'rgba(142,202,230,.1)', borderRadius: '6px', cursor: 'pointer', marginTop: '4px' },
+              style: { fontWeight: '600', fontSize: '12px', padding: '6px 10px', background: 'rgba(142,202,230,.1)', borderRadius: '6px', cursor: 'pointer', marginTop: '2px' },
               text: `📁 ${t.name}`,
               onClick: () => {
-                const chapters = store.getChapters(t.id);
-                if (chapters.length > 0) { selectedOtherChapterId = chapters[0].id; }
-                else { selectedOtherChapterId = store.createChapter({ taskId: t.id, name: t.name }).id; }
+                selectedOtherChapterId = resolveTargetChapterId(t.id, t.name);
                 selectedOtherTaskId = t.id;
                 selectedOtherTaskName = t.name;
                 targetMode = 'other'; mask.remove(); renderTargetOptions();
               }
             }));
           });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
-            el('h3', { text: '选择目标文件夹' }), list,
-            el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })])
+          const box = el('div', { class: 'confirm-box', style: { maxWidth: '380px', padding: '12px' } }, [
+            el('h3', { text: '选择目标文件夹', style: { margin: '0 0 8px 0', fontSize: '15px' } }), list,
+            el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: () => mask.remove() })])
           ]);
           mask.appendChild(box); document.body.appendChild(mask);
         }
@@ -388,53 +495,59 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
 
     // 3. 新建文件夹
     targetSection.appendChild(el('div', {
-      style: { padding: '12px', background: targetMode === 'new' ? 'rgba(142,202,230,.15)' : 'var(--bg)', border: `1px solid ${targetMode === 'new' ? 'var(--primary)' : 'rgba(0,0,0,0.05)'}`, borderRadius: '8px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '10px' },
+      style: {
+        ...rowStyle(targetMode === 'new'),
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        gap: '6px'
+      },
       onClick: (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
         targetMode = 'new'; renderTargetOptions();
       }
     }, [
-      el('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } }, [
-        el('input', { type: 'radio', checked: targetMode === 'new', style: { width: '18px', height: '18px' }, readOnly: true }),
-        el('span', { style: { fontWeight: '600', fontSize: '14px' }, text: `➕ 新建文件夹并${actionText}` }),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+        el('input', { type: 'radio', checked: targetMode === 'new', style: { width: '16px', height: '16px' }, readOnly: true }),
+        el('span', { style: { fontWeight: '600', fontSize: '13px' }, text: `➕ 新建文件夹并${actionText}` }),
       ]),
-      targetMode === 'new' ? el('div', { style: { paddingLeft: '28px', display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+      targetMode === 'new' ? el('div', { style: { paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '6px' } }, [
         el('input', {
           type: 'text', placeholder: '请输入新文件夹名称...',
           value: newFolderName,
-          style: { width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px', outline: 'none' },
+          style: { width: '100%', padding: '6px 10px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none' },
           onClick: (e) => e.stopPropagation(),
           onFocus: (e) => e.stopPropagation(),
           onInput: (e) => { newFolderName = e.target.value; }
         }),
-        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--card)', padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.05)' } }, [
-          el('span', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: `父级位置：${newFolderParentTaskName}` }),
+        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--card)', padding: '6px 10px', borderRadius: '4px', border: '1px solid rgba(0,0,0,0.05)' } }, [
+          el('span', { style: { fontSize: '11px', color: 'var(--text-2)' }, text: `父级位置：${newFolderParentTaskName}` }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '选择',
+            style: { height: '22px', minHeight: '22px', fontSize: '11px', padding: '0 6px' },
             onClick: (e) => {
               e.stopPropagation();
               const tasks = store.getTasks().filter(t => t && t.type !== 'point');
               const parentMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-              const parentList = el('div', { style: { maxHeight: '300px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', margin: '12px 0' } });
+              const parentList = el('div', { style: { maxHeight: '250px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', margin: '8px 0' } });
 
               parentList.appendChild(el('div', {
-                style: { fontWeight: '600', fontSize: '13px', padding: '10px 12px', background: 'rgba(142,202,230,.15)', borderRadius: '6px', cursor: 'pointer', color: 'var(--primary-dark)', border: '1px solid var(--primary)' },
+                style: { fontWeight: '600', fontSize: '12px', padding: '8px 10px', background: 'rgba(142,202,230,.15)', borderRadius: '4px', cursor: 'pointer', color: 'var(--primary-dark)', border: '1px solid var(--primary)' },
                 text: `🌍 根目录（不放在现有文件夹内）`,
                 onClick: (ev) => { ev.stopPropagation(); newFolderParentTaskId = null; newFolderParentTaskName = '根目录'; parentMask.remove(); renderTargetOptions(); }
               }));
 
               tasks.forEach(t => {
                 parentList.appendChild(el('div', {
-                  style: { fontWeight: '600', fontSize: '13px', padding: '8px 12px', background: 'var(--bg)', borderRadius: '6px', cursor: 'pointer', marginTop: '4px' },
+                  style: { fontWeight: '600', fontSize: '12px', padding: '6px 10px', background: 'var(--bg)', borderRadius: '4px', cursor: 'pointer', marginTop: '2px' },
                   text: `📁 ${t.name}`,
                   onClick: (ev) => { ev.stopPropagation(); newFolderParentTaskId = t.id; newFolderParentTaskName = t.name; parentMask.remove(); renderTargetOptions(); }
                 }));
               });
 
-              const parentBox = el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
-                el('h3', { text: '选择父级位置' }),
+              const parentBox = el('div', { class: 'confirm-box', style: { maxWidth: '380px', padding: '12px' } }, [
+                el('h3', { text: '选择父级位置', style: { margin: '0 0 8px 0', fontSize: '15px' } }),
                 parentList,
-                el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: (ev) => { ev.stopPropagation(); parentMask.remove(); } })])
+                el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: (ev) => { ev.stopPropagation(); parentMask.remove(); } })])
               ]);
               parentMask.appendChild(parentBox);
               document.body.appendChild(parentMask);
@@ -448,22 +561,21 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
   renderTargetOptions();
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '500px' } }, [
-      el('h3', { text: `📥 ${actionText}目标` }),
-      el('p', { text: '请选择归档位置', style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '16px' } }),
+    el('div', { class: 'confirm-box', style: { maxWidth: '440px', padding: '16px' } }, [
+      el('h3', { text: `📥 ${actionText}目标`, style: { margin: '0 0 4px 0', fontSize: '16px' } }),
+      el('p', { text: '请选择归档位置', style: { fontSize: '12px', color: 'var(--text-2)', margin: '0 0 12px 0' } }),
       targetSection,
-      el('div', { class: 'confirm-actions', style: { marginTop: '16px' } }, [
-        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
+      el('div', { class: 'confirm-actions', style: { marginTop: '12px' } }, [
+        el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { height: '28px', fontSize: '13px', padding: '0 16px' }, onClick: () => mask.remove() }),
         el('button', {
-          class: 'btn btn-primary', text: `确认${actionText}`,
+          class: 'btn btn-sm btn-primary', text: `确认${actionText}`,
+          style: { height: '28px', fontSize: '13px', padding: '0 16px' },
           onClick: async () => {
             let finalChapterId = defaultChapterId;
             let finalTaskId = defaultTaskId;
 
             if (targetMode === 'current') {
-              if (!finalTaskId && !finalChapterId) {
-                return toastError('没有当前层级，请选择其他文件夹或新建');
-              }
+              if (!finalTaskId && !finalChapterId) return toastError('没有当前层级，请选择其他文件夹或新建');
             } else if (targetMode === 'other') {
               if (!selectedOtherTaskId) return toastError('请先点击右侧「🔍 选择」挑选目标');
               finalTaskId = selectedOtherTaskId;
@@ -471,20 +583,27 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
             } else if (targetMode === 'new') {
               if (!newFolderName.trim()) return toastError('请输入新文件夹名称');
               const newName = newFolderName.trim();
-
               const taskPatch = { name: newName };
               if (newFolderParentTaskId) taskPatch.parentId = newFolderParentTaskId;
               const newTask = store.createTask(taskPatch);
-              const newChap = store.createChapter({ taskId: newTask.id, name: newName });
-
               finalTaskId = newTask.id;
-              finalChapterId = newChap.id;
+              finalChapterId = resolveTargetChapterId(newTask.id, newName);
             }
 
             if (!finalTaskId) return toastError('请选择有效目标');
 
             mask.remove();
-            onConfirm(finalChapterId, finalTaskId, '目标位置');
+
+            // 移动/粘贴前的重名检测与自动加后缀。
+            // 取不到待处理数据时，行为与稳定版完全一致（只传三个参数，不惊动调用方）。
+            const itemsToProcess = collectSelectedItems(actionText);
+            if (itemsToProcess.length === 0) {
+              onConfirm(finalChapterId, finalTaskId, '目标位置');
+              return;
+            }
+            const finalItems = await applyDuplicateSuffix(itemsToProcess, finalChapterId);
+            if (finalItems === null) return; // 用户在重名确认框里取消
+            onConfirm(finalChapterId, finalTaskId, '目标位置', finalItems);
           }
         })
       ])

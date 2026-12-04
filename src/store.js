@@ -1360,3 +1360,32 @@ export function normalizePointOwnership() {
   write(K.points, points);
   return migrated;
 }
+
+// ============ 全局兜底函数：获取合法的章节 ID（供 editPoint / chapter 等页面调用） ============
+export function getValidChapterId(folderId) {
+  if (!folderId) return null;
+
+  // 1. 传入的可能本身就是一个章节 ID（直接按 ID 查，比无参过滤可靠）
+  const direct = getChapter(folderId);
+  if (direct && !direct.deletedAt) return folderId;
+
+  // 2. 传入的是文件夹 ID：取它下面的默认章节
+  const chapters = getChapters(folderId);
+  if (chapters && chapters.length > 0) {
+    const defaultChapter = chapters.find(c => c.name === '默认' || c.name === '默认子模块' || c.name === '📁');
+    if (defaultChapter) return defaultChapter.id;
+    return chapters[0].id;
+  }
+
+  // 3. 文件夹确实存在但还没有任何章节：当场建一个默认章节并返回
+  if (getTasks().some(t => t.id === folderId)) {
+    const newChap = createChapter({ name: '默认', taskId: folderId });
+    return newChap ? newChap.id : null;
+  }
+
+  // 4. 文件夹不存在（数据异常）：返回 null 由调用方兜底，避免创建脏数据
+  return null;
+}
+
+// 挂载到全局，供非模块环境调用
+window.getValidChapterId = getValidChapterId;

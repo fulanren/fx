@@ -6,7 +6,7 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbGet } from '../db.js';
 
 export function renderReview({ query }) {
-  //进来先清掉可能残留的旧悬浮条
+  // 进来先清掉可能残留的旧悬浮条
   const oldBar = document.getElementById('review-touch-bar');
   if (oldBar) oldBar.remove();
   const view = document.getElementById('view');
@@ -60,6 +60,7 @@ export function renderReview({ query }) {
   let activeAnswer = null;
   let activeShowBtn = null;
   let activePoint = null;
+  let currentIndex = 0;
 
   const cards = [];
   points.forEach((p, index) => {
@@ -67,6 +68,7 @@ export function renderReview({ query }) {
     view.appendChild(cardObj.el);
     cards.push(cardObj);
   });
+
   //平板专属：底部悬浮触控板
   const touchBar = el('div', {
     id: 'review-touch-bar',
@@ -77,6 +79,21 @@ export function renderReview({ query }) {
       boxShadow: '0 4px 12px rgba(0,0,0,0.3)'
     }
   }, [
+    // 输入框（为了与其它页面保持统一，也可以不放，但放一个体验更好）
+    el('input', {
+      type: 'number', min: 1, max: cards.length, placeholder: `${currentIndex + 1}/${cards.length}`,
+      style: { width: '50px', height: '28px', padding: '2px 4px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
+      onKeyDown: (e) => {
+        if (e.key === 'Enter') {
+          const val = parseInt(e.target.value);
+          if (val >= 1 && val <= cards.length) {
+            setActiveCard(cards[val - 1]);
+            e.target.value = '';
+            e.target.blur();
+          } else { toastError('超出范围'); }
+        }
+      }
+    }),
     // 上一个
     el('button', {
       class: 'btn btn-ghost', style: { color: '#fff', fontSize: '20px', padding: '8px 16px' }, text: '⬆️',
@@ -96,6 +113,27 @@ export function renderReview({ query }) {
       onClick: () => {
         const idx = cards.findIndex(c => c.el === activeCard);
         if (idx >= 0 && idx < cards.length - 1) setActiveCard(cards[idx + 1]);
+      }
+    }),
+    el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
+    // 乱序/顺序
+    el('button', {
+      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '13px' }, text: '🔀 乱序',
+      onClick: () => {
+        for (let i = points.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [points[i], points[j]] = [points[j], points[i]];
+        }
+        toastSuccess('已开启乱序复习');
+        renderReview({ query: { filter } });
+      }
+    }),
+    el('button', {
+      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '13px' }, text: '🔢 顺序',
+      onClick: () => {
+        points.sort((a, b) => (a.order || 0) - (b.order || 0));
+        toastSuccess('已恢复顺序复习');
+        renderReview({ query: { filter } });
       }
     })
   ]);
@@ -122,16 +160,42 @@ export function renderReview({ query }) {
     activeAnswer = cardObj.answer;
     activeShowBtn = cardObj.showBtn;
     activePoint = cardObj.p;
+    currentIndex = cards.findIndex(c => c.el === activeCard);
 
     // 加上高亮边框
     activeCard.style.border = '2px solid var(--primary)';
     activeCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    // 更新输入框
+    const inputEl = touchBar.querySelector('input');
+    if (inputEl) inputEl.placeholder = `${currentIndex + 1}/${cards.length}`;
   }
 
   // 绑定快捷键
   window.onkeydown = (e) => {
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     if (!activeCard) return;
+
+    // L 键乱序
+    if (e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      for (let i = points.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [points[i], points[j]] = [points[j], points[i]];
+      }
+      toastSuccess('🔀 已开启乱序复习');
+      renderReview({ query: { filter } });
+      return;
+    }
+
+    // S 键顺序
+    if (e.key === 's' || e.key === 'S') {
+      e.preventDefault();
+      points.sort((a, b) => (a.order || 0) - (b.order || 0));
+      toastSuccess('🔢 已恢复顺序复习');
+      renderReview({ query: { filter } });
+      return;
+    }
 
     if (e.key === ' ' || e.code === 'Space') {
       e.preventDefault();
@@ -162,6 +226,7 @@ export function renderReview({ query }) {
       if (btn) btn.click();
     } else if (e.key === 'Escape') {
       window.onkeydown = null;
+      touchBar.remove();
       navigate('#/');
     }
   };
@@ -169,6 +234,7 @@ export function renderReview({ query }) {
   // 清理快捷键（离开页面时）
   document.getElementById('btn-back').onclick = () => {
     window.onkeydown = null;
+    touchBar.remove();
     navigate('#/');
   };
 }

@@ -38,7 +38,7 @@ export function renderErrorBook() {
     // ================= 1. 顶部工具栏 =================
     view.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' } }, [
       el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
-        //完整的新增错题逻辑
+        //完整的错题逻辑
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '➕ 新增错题', onClick: () => {
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });

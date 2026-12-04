@@ -26,15 +26,6 @@ export async function render() {
   const [path, queryStr] = h.split('?');
   const query = Object.fromEntries(new URLSearchParams(queryStr || ''));
 
-  // 只要是 /chapter/xxx，直接把它当文件夹 ID 处理，改写成 /folder/xxx
-  if (path.startsWith('/chapter/')) {
-    const id = path.split('/')[2];
-    if (id) {
-      window.location.replace(`#/folder/${id}`);
-      return;
-    }
-  }
-
   for (const r of routes) {
     const m = path.match(r.re);
     if (m) {
@@ -57,6 +48,17 @@ export async function render() {
       }
 
       updateNav(path);
+      return;
+    }
+  }
+
+  // [融合] 已注册的 /chapter/:id 路由优先命中（新版章节页）；
+  // 若没有任何路由命中，再按稳定版旧逻辑把 /chapter/xxx 当文件夹 ID 改写到 /folder/xxx，
+  // 保证历史链接不 404。
+  if (path.startsWith('/chapter/')) {
+    const id = path.split('/')[2];
+    if (id) {
+      window.location.replace(`#/folder/${id}`);
       return;
     }
   }

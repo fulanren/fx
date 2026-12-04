@@ -25,6 +25,8 @@ export function renderEditTask({ params }) {
     orderMode: original.orderMode || 'manual',
     lockOrder: original.lockOrder || false,
   };
+  let draftBase = original; // 草稿基准
+  let leftEditor = false;   // 已离开编辑页，拦死pending回写
 
   const draft = loadDraft('task', entityId);
   if (draft && hasChanges(original, draft.data)) {
@@ -32,7 +34,12 @@ export function renderEditTask({ params }) {
       if (await confirmBox({ title: '恢复草稿', message: '检测到未保存的草稿，是否恢复？', confirmText: '恢复', cancelText: '放弃' })) {
         form = { ...form, ...draft.data };
         renderFormUI();
-      } else clearDraft('task', entityId);
+        draftBase = { ...form };       // 恢复后以草稿为新基准
+        clearDraft('task', entityId);  // 恢复即消化草稿
+      } else {
+        clearDraft('task', entityId);
+        draftBase = { ...form };
+      }
     }, 300);
   }
 
@@ -40,7 +47,7 @@ export function renderEditTask({ params }) {
   const noteInput = el('textarea', { placeholder: '文件夹备注（可选）', onInput: (e) => { form.note = e.target.value; queueSave(); } });
   noteInput.value = form.note;
 
-  const queueSave = debounce(() => { saveDraft('task', entityId, form); setStatus('已保存草稿'); }, 300);
+  const queueSave = debounce(() => { if (leftEditor) return; saveDraft('task', entityId, form); setStatus('已保存草稿'); }, 300);
 
   //  自定义序号区域
   const customNumberArea = el('div', { style: { display: form.autoNumber === 'custom' ? 'flex' : 'none', gap: '8px', marginTop: '8px' } }, [
@@ -152,16 +159,18 @@ export function renderEditTask({ params }) {
     if (isNew) store.createTask(patch);
     else store.updateTask(params.id, patch);
 
+    leftEditor = true;              // 先拦截，防止pending的queueSave在跳转后写回
+    draftBase = { ...form };
     clearDraft('task', entityId);
     toastSuccess('文件夹已保存');
     navigate('#/');
   }
 
   async function goBack() {
-    if (hasChanges(original, form)) {
+    if (hasChanges(draftBase, form)) { // 用 draftBase：恢复草稿后未再改动则直接静默离开
       const r = await confirmBox({ title: '未保存', message: '有未保存的修改', confirmText: '保存草稿并离开', cancelText: '继续编辑', extra: { label: '放弃修改', value: 'discard' } });
-      if (r === 'discard') { clearDraft('task', entityId); navigate('#/'); }
-      else if (r === true) { saveDraft('task', entityId, form); navigate('#/'); }
+      if (r === 'discard') { leftEditor = true; clearDraft('task', entityId); navigate('#/'); }
+      else if (r === true) { leftEditor = true; saveDraft('task', entityId, form); navigate('#/'); }
     } else navigate('#/');
   }
 }

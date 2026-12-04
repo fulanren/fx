@@ -1,4 +1,4 @@
-import { el, clear, debounce } from '../utils/dom.js';
+﻿import { el, clear, debounce } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
 import { saveDraft, loadDraft, clearDraft, hasChanges } from '../autosave.js';
@@ -19,6 +19,8 @@ export function renderEditChapter({ params, query }) {
 
   const entityId = isNew ? 'new' : params.id;
   let form = { name: original.name, book: original.book, part: original.part, note: original.note };
+  let draftBase = original; // 草稿基准
+  let leftEditor = false;   // 已离开编辑页，拦死pending回写
 
   const draft = loadDraft('chapter', entityId);
   if (draft && hasChanges(original, draft.data)) {
@@ -27,7 +29,12 @@ export function renderEditChapter({ params, query }) {
         form = { ...form, ...draft.data };
         nameInput.value = form.name; bookInput.value = form.book;
         partInput.value = form.part; noteInput.value = form.note;
-      } else clearDraft('chapter', entityId);
+        draftBase = { ...form };         // 恢复后以草稿为新基准
+        clearDraft('chapter', entityId); // 恢复即消化草稿，堵住"恢复后不保存再进又弹"
+      } else {
+        clearDraft('chapter', entityId);
+        draftBase = { ...form };
+      }
     }, 300);
   }
 
@@ -37,7 +44,7 @@ export function renderEditChapter({ params, query }) {
   const noteInput = el('textarea', { placeholder: '备注（可选）', onInput: e => { form.note = e.target.value; queueSave(); } });
   noteInput.value = form.note;
 
-  const queueSave = debounce(() => { saveDraft('chapter', entityId, form); setStatus('已保存草稿'); }, 300);
+  const queueSave = debounce(() => { if (leftEditor) return; saveDraft('chapter', entityId, form); setStatus('已保存草稿'); }, 300);
 
   view.appendChild(el('div', { class: 'section' }, [
     el('div', { class: 'section-body', style: { paddingTop: '16px' } }, [
@@ -166,16 +173,18 @@ export function renderEditChapter({ params, query }) {
       });
     }
 
+    leftEditor = true;               // 先拦截，防止pending的queueSave在跳转后写回
+    draftBase = { ...form };
     clearDraft('chapter', entityId);
     toastSuccess('已保存');
     navigate(`#/chapter-list/${finalTaskId}`); // 跳到最新的任务下
   }
 
   async function goBack() {
-    if (hasChanges(original, form)) {
+    if (hasChanges(draftBase, form)) { // 用 draftBase：恢复草稿后未再改动则直接静默离开
       const r = await confirmBox({ title: '未保存', message: '有未保存的修改', confirmText: '保存草稿并离开', cancelText: '继续编辑', extra: { label: '放弃修改', value: 'discard' } });
-      if (r === 'discard') { clearDraft('chapter', entityId); navigate(`#/chapter-list/${taskId}`); }
-      else if (r === true) { saveDraft('chapter', entityId, form); navigate(`#/chapter-list/${taskId}`); }
+      if (r === 'discard') { leftEditor = true; clearDraft('chapter', entityId); navigate(`#/chapter-list/${taskId}`); }
+      else if (r === true) { leftEditor = true; saveDraft('chapter', entityId, form); navigate(`#/chapter-list/${taskId}`); }
     } else navigate(`#/chapter-list/${taskId}`);
   }
 }
