@@ -13,6 +13,7 @@ import { renderImageList } from './imageList.js';
 import { dbPut, dbAll, getImageCached } from '../db.js';
 import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
+import { renderFAB } from '../main.js';
 
 // ==== 图片引用化：objectURL 缓存 + explanation 水合/去水合 ====
 const __imgUrlCache = new Map();
@@ -3177,7 +3178,7 @@ export function renderEditPoint({ params, query }) {
     }
 
     let finalPointId = params.id; // 默认是编辑的卡片 ID
-    let jumpTaskId = null; // 👈 新增：用于记录保存后要跳回哪个文件夹
+    let jumpTaskId = null; // 用于记录保存后要跳回哪个文件夹
 
     if (isNew) {
       // 1. 多重维度获取最安全的文件夹 ID
@@ -3193,15 +3194,31 @@ export function renderEditPoint({ params, query }) {
         activeTaskId = window.currentFolderId;
       }
 
-      // 如果 ID 是个死文件夹，强制归为散落卡片
+      // 校验 ID 是否存在，如果是死文件夹或幽灵 ID，强行重置
+      let isInvalidTask = false;
       if (activeTaskId) {
         const validTask = store.getTask(activeTaskId);
         if (!validTask || validTask.deletedAt) {
+          isInvalidTask = true;
+        }
+      }
+
+      // 如果发现是无效 ID，强行从当前地址栏里抓一个真实的文件夹（如果当前在文件夹里）
+      if (isInvalidTask || !activeTaskId) {
+        const fallbackMatch = hash.match(/#\/folder\/([a-zA-Z0-9-]+)/);
+        if (fallbackMatch && fallbackMatch[1]) {
+          const fallbackTask = store.getTask(fallbackMatch[1]);
+          if (fallbackTask && !fallbackTask.deletedAt) {
+            activeTaskId = fallbackTask.id; // 抢救成功，归入当前页面
+          } else {
+            activeTaskId = null; // 实在没救，作为散落卡片
+          }
+        } else {
           activeTaskId = null;
         }
       }
 
-      jumpTaskId = activeTaskId; // 👈 记录下来，供后面跳转使用
+      jumpTaskId = activeTaskId; // 记录下来，供后面跳转使用
 
       // 2. 新建卡片
       const newPoint = store.createPoint({
@@ -3224,10 +3241,29 @@ export function renderEditPoint({ params, query }) {
         return;
       }
     } else {
-      // 编辑模式
+      // 获取卡片原本的归属，绝不让它因为编辑而变成游离卡片
+      const oldPoint = store.getPoint(params.id);
+      let editTaskId = finalTaskId;
+
+      // 1. 如果传入的 ID 无效或为死 ID，尝试用卡片数据里的原 ID 兜底
+      if (!editTaskId || !store.getTask(editTaskId) || store.getTask(editTaskId)?.deletedAt) {
+        editTaskId = oldPoint ? (oldPoint.taskId || oldPoint.chapterId) : null;
+      }
+
+      // 2. 如果原数据里的 ID 也彻底失效了，强行从当前 URL 抓取真实文件夹
+      if (!editTaskId) {
+        const fallbackMatch = window.location.hash.match(/#\/folder\/([a-zA-Z0-9-]+)/);
+        if (fallbackMatch && fallbackMatch[1]) {
+          const fallbackTask = store.getTask(fallbackMatch[1]);
+          if (fallbackTask && !fallbackTask.deletedAt) {
+            editTaskId = fallbackTask.id;
+          }
+        }
+      }
+
       store.updatePoint(params.id, {
-        taskId: finalTaskId,
-        chapterId: finalTaskId,
+        taskId: editTaskId,
+        chapterId: editTaskId, // 同步 chapterId
         content: finalContent,
         explanation: cleanExplanation,
         themeBg: finalBg,
@@ -3263,11 +3299,12 @@ export function renderEditPoint({ params, query }) {
 
     toastSuccess(isNew ? '卡片已创建并保存' : '修改已保存');
 
+    // 记录本次编辑的卡片ID，供列表页智能定位使用
     if (finalPointId) {
       sessionStorage.setItem('kg_last_edited_point', finalPointId);
     }
 
-    // 3. 刷新并跳转
+    // 保存完成后，原地停留，绝对不跳转！
     if (isNew) {
       // 释放监听
       if (window.__editPointAbort) {
@@ -3276,23 +3313,20 @@ export function renderEditPoint({ params, query }) {
       }
       document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
 
-      // 🌟 核心修复：在跳转前，强制让侧边栏读取一次最新数据
+      // 把 URL 里的 new 替换成真实的 ID（只改地址栏，不触发页面重绘）
+      window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
+
+      // 刷新侧边栏，更新卡片数量
       if (typeof window.renderSidebarGlobal === 'function') {
         window.renderSidebarGlobal();
       } else if (typeof window.renderSidebar === 'function') {
         window.renderSidebar();
       }
 
-      // 跳转：用刚才记录的 jumpTaskId
-      if (jumpTaskId) {
-        window.location.replace(`#/folder/${jumpTaskId}`);
-      } else {
-        window.location.replace('#/');
-      }
-
+      // 解除保存锁
       setTimeout(() => { window.__isSavingPoint = false; }, 500);
     } else {
-      // 编辑模式直接原地解锁
+      // 如果是编辑现有卡片，直接解锁
       if (window.__editPointAbort) {
         window.__editPointAbort.abort();
         window.__editPointAbort = null;
@@ -3300,20 +3334,16 @@ export function renderEditPoint({ params, query }) {
       document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
       if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
       if (typeof closePanels === 'function') closePanels();
+
       setStatus('已保存', 'saved');
 
-      // 🌟 编辑模式下也顺便更新一下侧边栏
+      // 刷新侧边栏
       if (typeof window.renderSidebarGlobal === 'function') {
         window.renderSidebarGlobal();
       } else if (typeof window.renderSidebar === 'function') {
         window.renderSidebar();
       }
 
-      setTimeout(() => {
-        if (typeof window.__currentFolderRefresh === 'function') {
-          window.__currentFolderRefresh();
-        }
-      }, 100);
       setTimeout(() => { window.__isSavingPoint = false; }, 300);
     }
   }
@@ -3327,21 +3357,34 @@ export function renderEditPoint({ params, query }) {
 
     window.__isExitingEditPoint = true;
 
+    // 1. 解析目标文件夹 ID
+    let targetId = null;
     const match = window.location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
 
     if (match && match[1]) {
-      window.location.replace(`#/folder/${match[1]}`);
+      targetId = match[1];
     } else {
       const pId = window.location.hash.split('/').pop().split('?')[0];
       const pt = store.getPoint(pId);
-      if (pt && pt.taskId) {
-        window.location.replace(`#/folder/${pt.taskId}`);
-      } else {
-        window.location.replace(`#/`);
+      if (pt && (pt.taskId || pt.chapterId)) {
+        targetId = pt.taskId || pt.chapterId;
       }
     }
 
-    // 强行重新渲染侧边栏，更新文件夹内的卡片数量
+    // 2. 软跳转：不刷新页面，只替换 URL 并强行重绘
+    if (targetId) {
+      window.history.replaceState(null, '', `#/folder/${targetId}`);
+      if (typeof window.__currentFolderRefresh === 'function') {
+        window.__currentFolderRefresh();
+      } else {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      }
+    } else {
+      window.history.replaceState(null, '', '#/');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+
+    // 3. 强行刷新侧边栏
     setTimeout(() => {
       if (typeof window.renderSidebarGlobal === 'function') {
         window.renderSidebarGlobal();
@@ -3349,6 +3392,23 @@ export function renderEditPoint({ params, query }) {
         window.renderSidebar();
       }
     }, 100);
+
+    // 4. 强行复活悬浮球（确保退出编辑页后右下角的按钮百分百存在）
+    setTimeout(() => {
+      const view = document.getElementById('view');
+      const hash = window.location.hash;
+      if (view && hash.includes('#/folder/') && targetId) {
+        const fabGroup = document.getElementById('global-fab-group');
+        // 如果容器没了，或者容器里没按钮，直接强行调 renderFAB
+        if (!fabGroup || !document.querySelector('#global-fab-group div[title="新建卡片"]')) {
+          if (typeof renderFAB === 'function') {
+            renderFAB(view, targetId);
+          } else if (typeof window.renderFAB === 'function') {
+            window.renderFAB(view, targetId);
+          }
+        }
+      }
+    }, 150);
 
     setTimeout(() => { window.__isExitingEditPoint = false; }, 800);
   }

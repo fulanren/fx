@@ -544,7 +544,7 @@ export function renderFolderDetail({ params, query }) {
       // 自定义大纲：卡片排版中心（大纲树拖拽排序）
       el('button', {
         class: 'btn btn-sm btn-primary',
-        text: '🛠 排版中心',
+        text: '🛠 排版',
         style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
         onClick: () => {
           if (typeof window.openCardSorter === 'function') window.openCardSorter(folderId);
@@ -569,7 +569,7 @@ export function renderFolderDetail({ params, query }) {
 
       // 4. 查找替换按钮（把你之前粘贴的长代码放在这里）
       el('button', {
-        class: 'btn btn-sm btn-ghost', text: '🔍 查找替换', style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
+        class: 'btn btn-sm btn-ghost', text: '🔍 查/替', style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
         onClick: () => {
           if (ptSelected.size === 0) return toastError('请先勾选要操作的卡片');
           const selectedPoints = [...ptSelected].map(id => store.getPoint(id)).filter(Boolean);
@@ -579,7 +579,7 @@ export function renderFolderDetail({ params, query }) {
 
             // 1. 头部
             el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '4px' } }, [
-              el('h3', { text: '🔍 批量查找替换', style: { margin: 0, fontSize: '15px', color: 'var(--text)' } }),
+              el('h3', { text: '🔍 批量查/替', style: { margin: 0, fontSize: '15px', color: 'var(--text)' } }),
               el('button', { class: 'btn btn-sm btn-ghost', text: '✖', onClick: () => mask.remove(), style: { padding: '2px 6px', fontSize: '12px' } })
             ]),
 
@@ -723,7 +723,6 @@ export function renderFolderDetail({ params, query }) {
               el('button', {
                 class: 'btn btn-primary', text: '确认替换', style: { padding: '4px 12px', minHeight: '28px', fontSize: '13px' },
                 onClick: async () => {
-                  // ... 你的确认替换逻辑完全保持不变 ...
                   let keyword = document.getElementById('batch-search-input').value;
                   const replacement = document.getElementById('batch-replace-input').value;
                   const isSeqMode = document.querySelector('input[name="replace-mode"]:checked').value === 'sequence';
@@ -1304,6 +1303,7 @@ export function renderFolderDetail({ params, query }) {
 
     // ================= 大纲收纳盒逻辑开始 =================
     let customOutlines = [];
+
     try {
       const rawOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
 
@@ -1312,16 +1312,10 @@ export function renderFolderDetail({ params, query }) {
 
       // 过滤掉所有失效或“幽灵”大纲
       const validOutlines = rawOutlines.filter(n => {
-        // 1. 如果这个大纲连名字都没了，直接干掉
         if (!n.text) return false;
-
-        // 2. 如果它是一个没关联任何卡片的空壳，但它有子节点，说明它在作为文件夹分类用，留着；
-        //    如果连子节点都没有，留着也没用，直接干掉。
         if (!n.links || n.links.length === 0) {
           return rawOutlines.some(child => (child.parentId === n.id || child.parentOutlineId === n.id));
         }
-
-        // 3. 检查大纲的起讫点是否还有效（如果关联的卡片全被删了，这个大纲也就作废了）
         return n.links.some(link => {
           if (link.startType === 'point' && link.startId && validPointIds.has(link.startId)) return true;
           if (link.endType === 'point' && link.endId && validPointIds.has(link.endId)) return true;
@@ -1329,6 +1323,33 @@ export function renderFolderDetail({ params, query }) {
           return false;
         });
       });
+
+      // 自愈逻辑——防止编辑或移动后卡片飞出大纲
+      let fixedCount = 0;
+      const allPointsCache = store.getPoints() || []; // 全局所有活着的卡片
+
+      validOutlines.forEach(n => {
+        if (n.links) {
+          n.links.forEach(link => {
+            [link.startId, link.endId].forEach(pid => {
+              if (pid) {
+                const p = allPointsCache.find(x => x.id === pid);
+                // 如果卡片存在，但它的 taskId 没了或跑偏了，强行把它绑回当前文件夹
+                if (p && (!p.taskId || (p.taskId !== folderId && p.chapterId !== folderId))) {
+                  store.updatePoint(p.id, {
+                    taskId: folderId,
+                    chapterId: folderId
+                  });
+                  fixedCount++;
+                }
+              }
+            });
+          });
+        }
+      });
+      if (fixedCount > 0) {
+        console.log(`✅ 已自愈并强制拉回 ${fixedCount} 张被误移出大纲的卡片到文件夹 ${folderId}`);
+      }
 
       // 如果发现删除了卡片导致大纲失效，更新本地存储
       if (validOutlines.length !== rawOutlines.length) {
@@ -1398,12 +1419,14 @@ export function renderFolderDetail({ params, query }) {
       if (startIds.length > 0 && endIds.length > 0) {
         const startIndex = points.findIndex(p => p.id === startIds[0]);
         const endIndex = points.findIndex(p => p.id === endIds[0]);
+
+        // 如果两端卡片都在，正常按区间切
         if (startIndex !== -1 && endIndex !== -1) {
           const minIndex = Math.min(startIndex, endIndex);
           const maxIndex = Math.max(startIndex, endIndex);
           const rangeCards = points.slice(minIndex, maxIndex + 1);
 
-          // 只剔除被【直接子级/子孙大纲】抢走的卡片
+          // 剔除被直接子级/子孙大纲抢走的卡片
           const occupiedByDescendants = new Set();
           const descendants = getDescendants(outline.id);
 
@@ -1426,15 +1449,34 @@ export function renderFolderDetail({ params, query }) {
           });
 
           rangeCards.forEach(c => {
-            // 只要不是被子孙抢走的，就归自己
             if (!occupiedByDescendants.has(c.id)) {
               matchedCards.push(c);
             }
           });
         }
+        // 如果索引断裂（卡片被挤飞了），强行用 ID 把卡片拽回来！
+        else {
+          // 哪怕只剩一张卡片还在数据里，也死死绑住，绝不让大纲变空！
+          const startCard = points.find(p => p.id === startIds[0]);
+          const endCard = points.find(p => p.id === endIds[0]);
+
+          if (startCard) matchedCards.push(startCard);
+          if (endCard && endCard.id !== startCard?.id) matchedCards.push(endCard);
+        }
       } else if (startIds.length > 0 && endIds.length === 0) {
         const p = points.find(x => x.id === startIds[0]);
         if (p) matchedCards.push(p);
+      } else if (endIds.length > 0 && startIds.length === 0) {
+        const p = points.find(x => x.id === endIds[0]);
+        if (p) matchedCards.push(p);
+      }
+
+      // 终极兜底：如果算出来还是空的，把链接里关联的所有点全捞出来
+      if (matchedCards.length === 0) {
+        const allLinkedIds = new Set([...startIds, ...endIds]);
+        points.forEach(p => {
+          if (allLinkedIds.has(p.id)) matchedCards.push(p);
+        });
       }
 
       outlineMeta[outline.id] = { outline, matchedCards };

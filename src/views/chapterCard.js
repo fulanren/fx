@@ -1405,6 +1405,8 @@ export function taskCard(task, currentFolderId, depth = 0) {
               }
               const newTask = store.createTask({ name: finalName, parentId: task.id });
               toastSuccess(`子文件夹「${finalName}」已创建`);
+
+              // 自动展开父文件夹
               let collapsedList = [];
               try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (err) { }
               const set = new Set(collapsedList);
@@ -1412,11 +1414,28 @@ export function taskCard(task, currentFolderId, depth = 0) {
                 set.delete(task.id);
                 localStorage.setItem('kg_collapsed_folders', JSON.stringify([...set]));
               }
-              if (typeof window.currentPageRefresh === 'function') window.currentPageRefresh();
-              else if (window.location.hash.includes('#/folder/')) {
-                const currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
-                window.location.hash = `#/folder/${currentFolderId}`;
-              } else { window.location.reload(); }
+
+              // 先刷新侧边栏，再刷新主视图
+              if (typeof window.renderSidebarGlobal === 'function') {
+                window.renderSidebarGlobal();
+              } else if (typeof window.renderSidebar === 'function') {
+                window.renderSidebar();
+              }
+
+              if (typeof window.__currentFolderRefresh === 'function') {
+                window.__currentFolderRefresh();
+              } else if (typeof window.currentPageRefresh === 'function') {
+                window.currentPageRefresh();
+              } else if (window.location.hash.includes('#/folder/')) {
+                window.dispatchEvent(new HashChangeEvent('hashchange'));
+              } else {
+                window.location.reload();
+              }
+
+              setTimeout(() => {
+                const viewContainer = document.getElementById('view');
+                if (viewContainer) viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });
+              }, 150);
               setTimeout(() => {
                 const viewContainer = document.getElementById('view');
                 if (viewContainer) viewContainer.scrollTo({ top: viewContainer.scrollHeight, behavior: 'smooth' });

@@ -5,9 +5,176 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 
+// ================= 辅助：颜色管理弹窗 =================
+function showCustomColorManager(savedColors, onSave) {
+  const colorInput = el('input', { type: 'color', value: '#5FA8C7', style: { width: '100%', height: '40px', cursor: 'pointer', border: 'none', borderRadius: '4px' } });
+  const colorText = el('input', { type: 'text', value: '#5FA8C7', style: { flex: '1', padding: '6px', borderRadius: '4px', border: '1px solid #ccc' } });
+
+  // 互相联动
+  colorInput.oninput = (e) => { colorText.value = e.target.value; };
+  colorText.oninput = (e) => { colorInput.value = e.target.value; };
+
+  const currentColors = [...savedColors];
+  const selectedColors = new Set(); // 记录选中的颜色
+
+  const listEl = el('div', {
+    style: {
+      position: 'absolute',      // 绝对定位铺满外层
+      top: '0', left: '0', right: '0', bottom: '0',
+      display: 'flex',
+      flexWrap: 'wrap',
+      gap: '6px',                // 色块之间的间距
+      alignItems: 'center',      // 垂直居中
+      alignContent: 'center',    // 多行时也居中
+      padding: '0 6px',          // 左右留白
+      margin: 0,
+      lineHeight: '1'            // 干掉默认行高下沉
+    }
+  });
+
+  const renderList = () => {
+    listEl.innerHTML = '';
+    if (currentColors.length === 0) {
+      listEl.innerHTML = '<span style="color:#999;font-size:11px;">暂无收藏</span>';
+      return;
+    }
+    currentColors.forEach((c) => {
+      const isSelected = selectedColors.has(c);
+      const cDiv = el('div', {
+        style: {
+          width: '16px', height: '16px', // 稍微调至 16px，视觉大小更舒服
+          borderRadius: '4px',
+          background: c, cursor: 'pointer',
+          border: isSelected ? '2px solid var(--primary-dark)' : '1px solid rgba(0,0,0,0.15)',
+          boxSizing: 'border-box',
+          position: 'relative',
+          transition: 'all 0.1s'
+        },
+        title: isSelected ? '已选中' : '点击选中/取消',
+        onClick: () => {
+          if (selectedColors.has(c)) selectedColors.delete(c);
+          else selectedColors.add(c);
+          renderList();
+        }
+      });
+
+      // 选中时打的小勾
+      if (isSelected) {
+        cDiv.appendChild(el('span', {
+          text: '✓',
+          style: { position: 'absolute', top: '-5px', right: '-5px', background: 'var(--primary-dark)', color: '#fff', fontSize: '8px', borderRadius: '50%', width: '10px', height: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+        }));
+      }
+      listEl.appendChild(cDiv);
+    });
+  };
+  renderList();
+
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 10005 }, onClick: (e) => { if (e.target === mask) mask.remove(); } }, [
+    el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px', width: '100%' }, onPointerdown: e => e.stopPropagation() }, [
+
+      el('h3', { text: '🎨 管理自定义颜色', style: { margin: '0 0 10px 0', fontSize: '14px' } }),
+
+      // ================= 输入区域 =================
+      el('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '10px' } }, [
+        el('input', {
+          type: 'color',
+          value: colorText.value || '#5FA8C7',
+          style: { width: '24px', height: '24px', padding: '0', border: '1px solid #ccc', borderRadius: '4px', cursor: 'pointer', flexShrink: 0 },
+          onInput: (e) => { colorText.value = e.target.value; }
+        }),
+        el('input', {
+          type: 'text',
+          value: colorText.value || '#5FA8C7',
+          style: { flex: 1, height: '24px', padding: '0 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none', width: '60px' }, // width固定小
+          onInput: (e) => {
+            if (/^#[0-9A-Fa-f]{6}$/.test(e.target.value)) e.target.previousElementSibling.value = e.target.value;
+          },
+          onKeydown: (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); e.target.nextElementSibling.click(); }
+          }
+        }),
+        el('button', {
+          class: 'btn btn-primary',
+          style: { padding: '0 8px', height: '24px', fontSize: '12px', flexShrink: 0, minHeight: 'auto' }, // 高度强制 24px
+          text: '添加',
+          onClick: () => {
+            const val = colorText.value.trim();
+            if (val && !currentColors.includes(val)) {
+              currentColors.push(val);
+              renderList();
+            }
+          }
+        })
+      ]),
+
+      // ================= 已收藏列表与工具栏 =================
+      // 操作栏：极简字号
+      el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
+        el('div', { style: { fontSize: '11px', color: 'var(--text-2)' }, text: '已收藏（点击选中）：' }),
+        el('div', { style: { display: 'flex', gap: '6px' } }, [
+          el('span', {
+            text: '全选', style: { fontSize: '11px', color: 'var(--primary)', cursor: 'pointer' }, onClick: () => {
+              selectedColors.clear(); currentColors.forEach(c => selectedColors.add(c)); renderList();
+            }
+          }),
+          el('span', {
+            text: '非全选', style: { fontSize: '11px', color: 'var(--primary)', cursor: 'pointer' }, onClick: () => {
+              selectedColors.clear(); renderList();
+            }
+          }),
+          el('span', {
+            text: '删除', style: { fontSize: '11px', color: 'var(--danger)', cursor: 'pointer' }, onClick: () => {
+              if (selectedColors.size === 0) return;
+              for (let i = currentColors.length - 1; i >= 0; i--) {
+                if (selectedColors.has(currentColors[i])) currentColors.splice(i, 1);
+              }
+              selectedColors.clear(); renderList();
+            }
+          })
+        ])
+      ]),
+
+      // 列表容器：极限压缩，固定最大高度，超出可滚动
+      el('div', {
+        style: {
+          position: 'relative',    // 必须让外层是相对定位
+          padding: '0',            // 移除内边距，全靠内层绝对定位控制
+          border: '1px solid #eee',
+          borderRadius: '4px',
+          background: 'var(--bg)',
+          height: '26px',          // 死死锁住高度，不多占一分
+          overflow: 'hidden',
+          boxSizing: 'border-box'
+        }
+      }, [
+        listEl
+      ]),
+
+      // 底部按钮：紧凑
+      el('div', { class: 'confirm-actions', style: { marginTop: '12px', gap: '8px' } }, [
+        el('button', { class: 'btn btn-ghost', text: '取消', style: { height: '26px', padding: '0 12px', fontSize: '12px' }, onClick: () => mask.remove() }),
+        el('button', {
+          class: 'btn btn-primary', text: '保存', style: { height: '26px', padding: '0 12px', fontSize: '12px' }, onClick: () => {
+            onSave(currentColors);
+            mask.remove();
+          }
+        })
+      ])
+    ])
+  ]);
+  document.body.appendChild(mask);
+}
+
+// ================= 辅助：获取自定义颜色 =================
+function getCustomColors() {
+  return JSON.parse(localStorage.getItem('kg_export_custom_colors') || '[]');
+}
+
 const MODULES = [
   { key: 'kg_tasks', label: '📁 文件夹（结构）' },
   { key: 'kg_points', label: '💡 知识点（含笔记）' },
+  { key: 'kg_tags', label: '🏷️ 全局标签' },
   { key: 'images', label: '🖼️ 图片（含笔迹）' },
   { key: 'pdfs', label: '📁 文档附件 (PDF)' },
   { key: 'kg_inbox', label: '📬 速记收件箱' },
@@ -504,15 +671,23 @@ async function syncWebDAV(action) {
 
 // ============ 导出弹窗============
 export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
-  let currentFormat = 'pdf';
+  let currentFormat = 'zip';
   let onlyError = false;
   let includeImagesInDoc = false;
-  let imageExportVersion = 'all'; // 图片导出版本
+  let imageExportVersion = 'all';
+
+  // 提前声明样式状态对象，供 IIFE 和 doExport 共享
+  const exportStylesState = {
+    theme: 'macaron',
+    density: 'normal',
+    size: 'medium',
+    color: '#5FA8C7'
+  };
 
   const selectedModules = new Set(MODULES.map(m => m.key));
   const selectedTaskIds = new Set(defaultTaskId ? [defaultTaskId] : []);
   const selectedChapterIds = new Set(defaultChapterId ? [defaultChapterId] : []);
-  const selectedPointIds = new Set(); // 用来保存被单独勾选的卡片 ID
+  const selectedPointIds = new Set();
 
   const tasks = store.getTasks();
   const taskListEl = el('div', { style: { maxHeight: '200px', overflowY: 'auto' } });
@@ -526,23 +701,24 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   // 导出提示框变量
   const exportTip = el('div', {
     style: {
-      display: 'none', padding: '10px', marginBottom: '12px', background: 'rgba(142, 202, 230, 0.15)',
-      border: '1px solid var(--primary)', borderRadius: '8px', fontSize: '13px', color: 'var(--primary-dark)', lineHeight: '1.5'
+      display: 'none', padding: '8px 10px', marginBottom: '8px', background: 'rgba(142, 202, 230, 0.15)',
+      border: '1px solid var(--primary)', borderRadius: '6px', fontSize: '12px', color: 'var(--primary-dark)', lineHeight: '1.4'
     }
   });
   imgCheckboxWrap.appendChild(sizeWarningEl);
 
   // 选择导出图片的版本
-  const imgVersionWrap = el('div', { style: { display: 'none', marginBottom: '16px', padding: '10px', background: 'var(--bg)', borderRadius: '8px' } }, [
-    el('div', { style: { fontSize: '13px', fontWeight: '600', marginBottom: '8px' }, text: '图片导出格式' }),
-    el('div', { style: { display: 'flex', gap: '12px' } }, [
+  const imgVersionWrap = el('div', { style: { display: 'none', marginBottom: '8px', padding: '8px', background: 'var(--bg)', borderRadius: '6px' } }, [
+    el('div', { style: { fontSize: '12px', fontWeight: '600', marginBottom: '6px' }, text: '图片导出格式' }),
+    el('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } }, [
       ...[
-        { val: 'all', label: '全部保留 (原图+标注)' },
-        { val: 'annotated', label: '仅带笔迹的图' },
+        { val: 'all', label: '全部保留' },
+        { val: 'annotated', label: '仅笔迹图' },
         { val: 'original', label: '仅原图' }
-      ].map(opt => el('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer' } }, [
+      ].map(opt => el('label', { style: { display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', cursor: 'pointer', color: 'var(--text-2)' } }, [
         el('input', {
           type: 'radio', name: 'imgVersion', value: opt.val, checked: imageExportVersion === opt.val,
+          style: { margin: 0, width: '14px', height: '14px' },
           onChange: () => { imageExportVersion = opt.val; }
         }),
         el('span', { text: opt.label })
@@ -558,8 +734,11 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     try {
       // 简单估算：遍历所有选中的知识点图片
       let totalSize = 0;
-      for (const p of store.getAllPoints()) {
+      // 把 store.getAllPoints() 改成安全的读取方式
+      const allPoints = store.getPoints ? store.getPoints() : JSON.parse(localStorage.getItem('kg_points') || '[]');
+      for (const p of allPoints) {
         for (const id of (p.imageIds || [])) {
+          const dbGet = window.dbGet || (async () => null); // 确保有 dbGet
           const rec = await dbGet('images', id);
           if (rec && rec.originalBlob) totalSize += rec.originalBlob.size;
         }
@@ -587,6 +766,33 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   // 临时记录哪些文件夹被展开了
   const expandedFolders = new Set();
   let allCardsCache = [];
+
+  // 联动勾选函数（选父级自动全选子级和卡片）
+  const toggleTaskRecursive = (taskId, isChecked) => {
+    const allTasks = store.getTasks();
+    const allPoints = store.getPoints();
+
+    // 1. 处理自己
+    if (isChecked) selectedTaskIds.add(taskId);
+    else selectedTaskIds.delete(taskId);
+
+    // 2. 递归处理所有子孙文件夹和卡片
+    const processChildren = (parentId) => {
+      const childTasks = allTasks.filter(t => t.parentId === parentId);
+      childTasks.forEach(t => {
+        if (isChecked) selectedTaskIds.add(t.id);
+        else selectedTaskIds.delete(t.id);
+        processChildren(t.id);
+      });
+
+      const childCards = allPoints.filter(p => (p.taskId === parentId || p.chapterId === parentId) && !p.deletedAt);
+      childCards.forEach(p => {
+        if (isChecked) selectedPointIds.add(p.id);
+        else selectedPointIds.delete(p.id);
+      });
+    };
+    processChildren(taskId);
+  };
 
   const renderTaskTree = () => {
     taskListEl.innerHTML = '';
@@ -652,13 +858,9 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
           style: { margin: 0, cursor: 'pointer' },
           onChange: (e) => {
             e.stopPropagation();
-            if (e.target.checked) {
-              selectedTaskIds.add(node.id);
-              // 选中文件夹时，自动展开它
-              if (hasChildren) expandedFolders.add(node.id);
-            } else {
-              selectedTaskIds.delete(node.id);
-            }
+            // 调用联动勾选函数
+            toggleTaskRecursive(node.id, e.target.checked);
+            if (e.target.checked && hasChildren) expandedFolders.add(node.id);
             renderTaskTree();
           }
         }),
@@ -762,14 +964,14 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
       const hasImg = selectedModules.has('images');
       const hasPdf = selectedModules.has('pdfs');
       let fileTypes = [];
-      if (hasImg) fileTypes.push('🖼️ 图片 (含原图/笔迹)');
-      if (hasPdf) fileTypes.push('📁 PDF 文档');
+      if (hasImg) fileTypes.push('🖼️图片');
+      if (hasPdf) fileTypes.push('📁PDF');
 
       exportTip.style.display = 'block';
-      exportTip.innerHTML = `💡 <b>ZIP 完整包</b> 将包含：<br>` +
-        `• <b>数据</b>：任务、章节、知识点及复习进度<br>` +
+      exportTip.innerHTML = `💡 <b>ZIP 完整包</b>包含：<br>` +
+        `• <b>数据</b>：任务、知识点及复习进度<br>` +
         (fileTypes.length > 0 ? `• <b>附件</b>：${fileTypes.join('、')}<br>` : '') +
-        `• <b>打印版</b>：一份排版精美的 HTML 复习书`;
+        `• <b>打印版</b>：一份精美的 HTML 复习书`;
     } else if (currentFormat === 'json') {
       exportTip.style.display = 'block';
       exportTip.innerHTML = `💡 <b>JSON 数据</b> 仅包含纯文本结构与复习进度，<b>不包含图片和 PDF</b>。适用于轻量备份。`;
@@ -837,7 +1039,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
 
       // 提示语
       el('div', {
-        style: { margin: '0 12px 12px', padding: '10px', background: 'rgba(255, 209, 102, 0.15)', border: '1px solid rgba(255, 209, 102, 0.5)', borderRadius: '8px', fontSize: '12px', color: '#B47D00', lineHeight: '1.5' }
+        style: { margin: '0 10px 8px', padding: '8px', background: 'rgba(255, 209, 102, 0.15)', border: '1px solid rgba(255, 209, 102, 0.5)', borderRadius: '6px', fontSize: '12px', color: '#B47D00', lineHeight: '1.4' }
       }, [
         el('strong', { text: '💡 提示：' }),
         el('span', { text: '如果需要更好适配该网页排版等，请务必选择「ZIP 完整包」，并勾选「图片」与「PDF」。' }),
@@ -845,25 +1047,216 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
         el('span', { text: '其他格式（如 JSON/TXT）仅包含文字，导入后将无法还原图片和 PDF。' })
       ]),
 
-      //只有一个滚动容器（删掉了重复的那个）
-      el('div', {
-        style: { flex: '1', overflowY: 'auto', padding: '4px 12px 4px 4px', display: 'flex', flexDirection: 'column', gap: '16px' }
-      }, [
+      // 导出样式设置面板（全新升级版）
+      (() => {
+        // 恢复上次设置（记忆）
+        const mem = JSON.parse(localStorage.getItem('kg_export_style_memory') || '{}');
+        let exportTheme = mem.theme || 'macaron';
+        let exportDensity = mem.density || 'normal';
+        let exportSize = mem.size || 'medium';
+        let exportColor = mem.color || '#5FA8C7';
 
+        let isExpanded = false; // 默认收起
+
+        const panelBody = el('div', { style: { display: 'none', marginTop: '10px' } });
+        const arrowIcon = el('span', { text: '▸', style: { fontSize: '12px', color: 'var(--text-2)', marginRight: '4px', transition: 'transform 0.2s' } });
+
+        const stylePanel = el('div', { style: { margin: '0 10px 8px', padding: '8px 10px', background: 'rgba(0,0,0,0.02)', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.05)' } }, [
+
+          // 头部：标题 + 展开按钮
+          el('div', {
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', userSelect: 'none' },
+            onClick: () => {
+              isExpanded = !isExpanded;
+              panelBody.style.display = isExpanded ? 'block' : 'none';
+              arrowIcon.style.transform = isExpanded ? 'rotate(90deg)' : 'rotate(0deg)';
+            }
+          }, [
+            el('div', { style: { fontWeight: '600', fontSize: '13px', display: 'flex', alignItems: 'center' } }, [
+              arrowIcon,
+              el('span', { text: '🎨 导出样式设置' })
+            ])
+          ]),
+
+          panelBody
+        ]);
+
+        // 将内容放入 Body，减小间距
+        panelBody.appendChild(el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+
+          // 1. 颜色选择
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+            el('span', { text: '主题色:', style: { fontSize: '12px', width: '50px', color: 'var(--text-2)' } }),
+            ...(() => {
+              const preset = ['#5FA8C7', '#EF476F', '#06D6A0', '#FFD166', '#8338EC'];
+              const macaronNew = ['#FF9F1C', '#9D4EDD', '#F15BB5']; // 新增3个马卡龙色
+              const customs = getCustomColors();
+              return [...preset, ...macaronNew, ...customs].map(c =>
+                el('div', {
+                  style: { width: '16px', height: '16px', borderRadius: '50%', background: c, cursor: 'pointer', border: exportColor === c ? '2px solid #000' : '1px solid transparent', transition: 'all 0.1s', boxSizing: 'border-box' },
+                  onClick: (e) => {
+                    exportColor = c;
+                    const parent = e.target.parentElement;
+                    parent.querySelectorAll('div').forEach(div => div.style.border = '1px solid transparent');
+                    e.target.style.border = '2px solid #000';
+                    syncState();
+                  }
+                })
+              );
+            })(),
+            // 管理收藏按钮
+            el('div', {
+              style: { width: '16px', height: '16px', borderRadius: '50%', background: '#f0f0f0', border: '1px dashed #999', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '10px', color: '#666' },
+              title: '管理自定义颜色',
+              text: '+',
+              onClick: (e) => {
+                e.stopPropagation();
+                showCustomColorManager(getCustomColors(), (newColors) => {
+                  localStorage.setItem('kg_export_custom_colors', JSON.stringify(newColors));
+
+                  // 直接关闭当前弹窗，重新打开以刷新颜色列表
+                  mask.remove();
+                  openExportModal(defaultTaskId, defaultChapterId);
+                });
+              }
+            })
+          ]),
+
+          // 2. 样式选择
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+            el('span', { text: '样式:', style: { fontSize: '12px', width: '50px', color: 'var(--text-2)' } }),
+            el('select', {
+              style: { flex: 1, padding: '2px 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none' },
+              onChange: (e) => { exportTheme = e.target.value; syncState(); }
+            }, [
+              el('option', { value: 'macaron', text: '🍬 马卡龙卡片', selected: exportTheme === 'macaron' }),
+              el('option', { value: 'classic', text: '📄 经典白纸', selected: exportTheme === 'classic' }),
+              el('option', { value: 'dark', text: '🌙 极客暗黑', selected: exportTheme === 'dark' })
+            ])
+          ]),
+
+          // 3. 紧凑度 (文字塞满版)
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+            el('span', { text: '紧凑度:', style: { fontSize: '12px', width: '50px', color: 'var(--text-2)' } }),
+            el('select', {
+              style: { flex: 1, padding: '2px 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none', textOverflow: 'ellipsis' },
+              onChange: (e) => { exportDensity = e.target.value; if (e.target.nextElementSibling) e.target.nextElementSibling.value = ''; syncState(); }
+            }, [
+              el('option', { value: 'compact', text: '📦 紧凑排版 8px (留白极少，极省纸)', selected: exportDensity === 'compact' }),
+              el('option', { value: 'normal', text: '📏 适中排版 12px (默认，视觉舒适)', selected: exportDensity === 'normal' }),
+              el('option', { value: 'loose', text: '🍃 宽松排版 20px (留白多，方便做笔记)', selected: exportDensity === 'loose' }),
+              el('option', { value: 'custom', text: '⚙️ 自定义(输入)', selected: exportDensity === 'custom' })
+            ]),
+            el('input', {
+              type: 'number', placeholder: 'px', min: '0', max: '100',
+              value: typeof exportDensity === 'number' ? exportDensity : '',
+              style: { width: '45px', padding: '2px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', textAlign: 'center' },
+              onChange: (e) => { const val = parseInt(e.target.value); if (!isNaN(val)) { exportDensity = val; syncState(); } else { e.target.value = ''; } }
+            })
+          ]),
+
+          // 4. 字体大小 (文字塞满版)
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+            el('span', { text: '字体大小:', style: { fontSize: '12px', width: '50px', color: 'var(--text-2)' } }),
+            el('select', {
+              style: { flex: 1, padding: '2px 6px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', outline: 'none', textOverflow: 'ellipsis' },
+              onChange: (e) => { exportSize = e.target.value; if (e.target.nextElementSibling) e.target.nextElementSibling.value = ''; syncState(); }
+            }, [
+              el('option', { value: 'small', text: '小号 12px (适合平板，一页多看)', selected: exportSize === 'small' }),
+              el('option', { value: 'medium', text: '中号 14px (默认，标准阅读大小)', selected: exportSize === 'medium' }),
+              el('option', { value: 'large', text: '大号 16px (适合打印，护眼)', selected: exportSize === 'large' }),
+              el('option', { value: 'custom', text: '⚙️ 自定义(输入)', selected: exportSize === 'custom' })
+            ]),
+            el('input', {
+              type: 'number', placeholder: 'px', min: '10', max: '50',
+              value: typeof exportSize === 'number' ? exportSize : '',
+              style: { width: '45px', padding: '2px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '12px', textAlign: 'center' },
+              onChange: (e) => { const val = parseInt(e.target.value); if (!isNaN(val)) { exportSize = val; syncState(); } else { e.target.value = ''; } }
+            })
+          ]),
+
+          // 5. 导入专属模板 (PDF / DOC)
+          (() => {
+            let templateFile = null;
+            const fileNameDisplay = el('span', {
+              text: '未选择文件',
+              style: { fontSize: '11px', color: 'var(--text-2)', marginLeft: '8px', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+            });
+            const fileInput = el('input', {
+              type: 'file',
+              accept: '.pdf,.doc,.docx',
+              style: { display: 'none' },
+              onChange: (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                  templateFile = file;
+                  fileNameDisplay.textContent = file.name;
+                  fileNameDisplay.style.color = 'var(--primary-dark)';
+                  exportStylesState.templateFile = templateFile;
+                }
+              }
+            });
+
+            return el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px' } }, [
+              el('span', { text: '附加模板:', style: { fontSize: '12px', width: '50px', color: 'var(--text-2)' } }),
+
+              // 帮助小问号
+              el('span', {
+                text: '❓',
+                style: { cursor: 'pointer', fontSize: '12px', opacity: 0.6, marginLeft: '-2px' },
+                onClick: (e) => {
+                  e.stopPropagation();
+                  showTemplateHelpModal();
+                }
+              }),
+
+              el('button', {
+                class: 'btn btn-ghost',
+                style: { height: '22px', padding: '0 6px', fontSize: '12px', border: '1px dashed #ccc', minHeight: '0' },
+                text: '📎 选择文件',
+                onClick: () => fileInput.click()
+              }),
+              fileInput,
+              fileNameDisplay
+            ]);
+          })() // 注意这行，必须是一个立即执行函数
+        ])); // 这是 panelBody 的结束大括号
+
+        // 状态同步与记忆引擎
+        const syncState = () => {
+          exportStylesState.theme = exportTheme;
+          exportStylesState.density = exportDensity;
+          exportStylesState.size = exportSize;
+          exportStylesState.color = exportColor;
+          // 写入本地记忆
+          localStorage.setItem('kg_export_style_memory', JSON.stringify(exportStylesState));
+        };
+
+        // 首次初始化执行一次同步
+        syncState();
+
+        return stylePanel;
+      })(),
+
+      //只有一个滚动容器
+      el('div', {
+        style: { flex: '1', overflowY: 'auto', padding: '4px 10px 10px 8px', display: 'flex', flexDirection: 'column', gap: '8px' }
+      }, [
 
         // 1. 格式
         el('div', { class: 'section', style: { border: '1px solid rgba(0,0,0,.1)', boxShadow: 'none', flexShrink: '0' } }, [
-          el('div', { class: 'section-body', style: { padding: '12px' } }, [
+          el('div', { class: 'section-body', style: { padding: '10px' } }, [
             exportTip, //动态提示框插在这里
-            el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '8px' }, text: '1. 导出格式' }),
-            el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' } },
+            el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '6px' }, text: '1. 导出格式' }),
+            el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' } },
               [
                 ['zip', '📦 ZIP 完整包'], ['json', '📄 JSON 数据'], ['markdown', '📝 Markdown'],
                 ['txt', '📑 纯文本 TXT'], ['html', '🌐 网页 HTML'], ['pdf', '🖨️ 打印 PDF'],
-                ['docx', '📝 Word 文档 (.docx)']
-              ].map(([fmt, label]) => el('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '13px' } }, [
+                ['docx', '📝 Word 文档（doc）']
+              ].map(([fmt, label]) => el('label', { style: { display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '12px', color: 'var(--text-1)' } }, [
                 el('input', {
                   type: 'radio', name: 'exportFmt', value: fmt, checked: currentFormat === fmt,
+                  style: { margin: 0, width: '14px', height: '14px' }, // 缩小单选框
                   onChange: (e) => {
                     if (e.target.checked) {
                       currentFormat = fmt;
@@ -908,11 +1301,11 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
             arrow.textContent = dataModulesExpanded ? '\u25be' : '\u25b8';
           };
           arrow.onClick = toggleData;
-          return el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '10px' } }, [
-            el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }, onClick: toggleData }, [
+          return el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '6px', padding: '8px' } }, [
+            el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }, onClick: toggleData }, [
               el('span', {}, [arrow, el('span', { text: '2. 数据模块' })]),
               el('button', {
-                type: 'button', class: 'btn btn-sm btn-ghost', text: '全选/反选', style: { padding: '2px 8px', minHeight: '24px', fontSize: '12px' },
+                type: 'button', class: 'btn btn-sm btn-ghost', text: '全选/反选', style: { padding: '2px 8px', minHeight: '22px', fontSize: '11px' },
                 onClick: (e) => {
                   e.preventDefault(); e.stopPropagation();
                   const allChecked = MODULES.every(m => selectedModules.has(m.key) || moduleCheckboxes[m.key]?.disabled);
@@ -927,37 +1320,67 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
                 }
               })
             ]),
-            listWrap
+            // 列表的 gap 从 4px 改为 4px（保持），但里面的 padding 缩小
+            el('div', { style: { display: dataModulesExpanded ? 'flex' : 'none', flexDirection: 'column', gap: '4px' } },
+              MODULES.map(m => {
+                const cb = el('input', {
+                  type: 'checkbox', checked: selectedModules.has(m.key), onChange: (e) => {
+                    if (e.target.checked) selectedModules.add(m.key); else selectedModules.delete(m.key);
+                    updateModuleStatus();
+                  },
+                  style: { margin: 0, width: '14px', height: '14px' }
+                });
+                moduleCheckboxes[m.key] = cb;
+                return el('label', {
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px',
+                    border: '1px solid rgba(0,0,0,0.06)', borderRadius: '4px',
+                    background: 'var(--card)', padding: '4px 6px'
+                  }
+                }, [cb, el('span', { text: m.label })]);
+              })
+            )
           ]);
         })(),
         // 3. 范围与过滤
-        el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '8px', padding: '10px' } }, [
-          el('div', { style: { fontWeight: '600', fontSize: '14px', marginBottom: '8px' }, text: '3. 范围与过滤' }),
+        el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '6px', padding: '8px' } }, [
+          el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '6px' }, text: '3. 范围与过滤' }),
 
+          // 1. 把说明文字提到最前面
+          el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px' }, text: '指定要导出的文件夹（不选则代表全部；勾选父文件夹会自动包含其下所有子文件夹）：' }),
+
+          // 2. 紧跟任务列表容器
+          taskListEl,
+
+          // 下面的内容依次排开
           imgCheckboxWrap,
           imgVersionWrap,
 
           // 错题过滤
           el('label', {
-            style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginBottom: '8px', padding: '8px', background: 'rgba(239,71,111,.08)', borderRadius: '8px' }
+            style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', margin: '8px 0', padding: '6px 8px', background: 'rgba(239,71,111,.08)', borderRadius: '6px' }
           }, [
-            el('input', { type: 'checkbox', checked: onlyError, onChange: (e) => { onlyError = e.target.checked; } }),
+            el('input', {
+              type: 'checkbox', checked: onlyError,
+              style: { margin: 0, width: '14px', height: '14px' },
+              onChange: (e) => { onlyError = e.target.checked; }
+            }),
             el('span', { text: '🔥 仅导出易错/难记度≥7 的知识点（错题本）', style: { color: 'var(--danger)', fontWeight: '600' } })
           ]),
 
-          // 全选/反选按钮平铺在最上方
+          // 全选/反选按钮平铺
           el('div', { style: { display: 'flex', gap: '8px', marginBottom: '8px' } }, [
             el('button', {
               type: 'button',
               class: 'btn btn-sm btn-ghost',
               text: '☑️ 全选文件夹',
-              style: { flex: '1' },
+              style: { flex: '1', padding: '4px', minHeight: '28px', fontSize: '12px', background: 'rgba(95,168,199,.1)', color: 'var(--primary-dark)' },
               onClick: (e) => {
                 e.preventDefault(); e.stopPropagation();
                 const roots = tasks.filter(f => !f.parentId || !tasks.some(x => x.id === f.parentId));
                 const allRootSelected = roots.length > 0 && roots.every(r => selectedTaskIds.has(r.id));
                 selectedTaskIds.clear();
-                selectedPointIds.clear(); // 同时清空勾选的卡片
+                selectedPointIds.clear();
                 if (!allRootSelected) roots.forEach(r => selectedTaskIds.add(r.id));
                 renderTaskTree();
               }
@@ -966,20 +1389,16 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
               type: 'button',
               class: 'btn btn-sm btn-ghost',
               text: '⬜ 全不选',
-              style: { flex: '1' },
+              style: { flex: '1', padding: '4px', minHeight: '28px', fontSize: '12px', background: 'rgba(0,0,0,.03)', color: 'var(--text-2)' },
               onClick: (e) => {
                 e.preventDefault(); e.stopPropagation();
                 selectedTaskIds.clear();
                 selectedChapterIds.clear();
-                selectedPointIds.clear(); // 同时清空勾选的卡片
+                selectedPointIds.clear();
                 renderTaskTree();
               }
             })
-          ]),
-
-          // 任务列表容器
-          el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '指定要导出的文件夹（不选则代表全部；勾选父文件夹会自动包含其下所有子文件夹）：' }),
-          taskListEl
+          ])
         ])
 
       ]),
@@ -989,7 +1408,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
         el('button', {
           class: 'btn btn-primary', text: '开始导出',
           onClick: () => {
-            // 直接从界面上抓取选中的 radio，并赋值给 currentFormat
+            // 直接从界面上抓取选中的 radio
             const checkedRadio = document.querySelector('input[name="exportFmt"]:checked');
             if (checkedRadio) {
               currentFormat = checkedRadio.value;
@@ -997,14 +1416,17 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
 
             if (currentFormat === 'zip' && selectedModules.size === 0) { toastError('至少选择一个模块'); return; }
             mask.remove();
+            // 直接读取 mask 上挂载的样式参数
             doExport(
-              currentFormat, //这里传的一定是最新的
+              currentFormat,
               Array.from(selectedModules),
               Array.from(selectedTaskIds),
               Array.from(selectedChapterIds),
               onlyError,
               includeImagesInDoc,
-              imageExportVersion
+              imageExportVersion,
+              Array.from(selectedPointIds),
+              exportStylesState // 👈 传入我们在弹窗顶部定义好的新变量
             );
           }
         })
@@ -1015,8 +1437,71 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   updateModuleStatus();
 }
 
-async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all') {
-  toastSuccess('正在生成数据…');
+// ================= 模板帮助弹窗 =================
+function showTemplateHelpModal() {
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 10005 }, onClick: (e) => { if (e.target === mask) mask.remove(); } }, [
+    el('div', { class: 'confirm-box', style: { maxWidth: '500px', padding: '20px', lineHeight: '1.6', fontSize: '13px', color: 'var(--text-1)' }, onPointerdown: e => e.stopPropagation() }, [
+      el('h3', { text: '📎 关于“附加模板”的说明', style: { marginTop: 0, color: 'var(--primary-dark)' } }),
+
+      el('p', { text: '浏览器无法直接生成完美排版的 Word 或 PDF 文件。因此，你可以上传自己准备的精美模板，它会随“ZIP 完整包”一起保存。', style: { marginBottom: '12px' } }),
+
+      el('div', { style: { background: 'var(--bg)', padding: '10px', borderRadius: '6px', borderLeft: '3px solid var(--primary)' } }, [
+        el('strong', { text: '💡 怎么做自己的模板？' }),
+        el('ul', { style: { paddingLeft: '20px', marginTop: '6px', marginBottom: 0 } }, [
+          el('li', { text: '在 Word 中新建一个文档，设置好你喜欢的页边距、行距、字体和标题样式。' }),
+          el('li', { text: '将你平时常用的答题卡、康奈尔笔记、或公文纸排版好。' }),
+          el('li', { text: '保存为 .docx 或 .pdf 文件，并在导出时上传。' })
+        ])
+      ]),
+
+      el('p', { text: '导出的 ZIP 包中，该文件会放在根目录。打开“复习打印版.html”时，顶部也会提示该模板的名称。', style: { marginTop: '12px', fontSize: '12px', color: 'var(--text-2)' } }),
+
+      el('div', { class: 'confirm-actions', style: { marginTop: '16px' } }, [
+        el('button', { class: 'btn btn-primary', text: '我知道了', onClick: () => mask.remove() })
+      ])
+    ])
+  ]);
+  document.body.appendChild(mask);
+}
+
+async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all', targetPointIds = [], exportStyles = {}) {
+
+  // 解析用户上传的 Word 模板样式
+  let templateStyles = {};
+  if (exportStyles.templateFile && (exportStyles.templateFile.name.endsWith('.docx') || exportStyles.templateFile.name.endsWith('.doc'))) {
+    try {
+      if (window.mammoth) {
+        const arrayBuffer = await exportStyles.templateFile.arrayBuffer();
+        // 使用 mammoth 将模板转为简易 HTML，以便提取内联样式
+        const result = await window.mammoth.convertToHtml({ arrayBuffer });
+        const doc = new DOMParser().parseFromString(result.value, 'text/html');
+
+        // 提取正文样式（找第一个 <p> 或者直接取 body 样式）
+        const firstP = doc.querySelector('p');
+        if (firstP) {
+          templateStyles.bodyFont = firstP.style.fontFamily || null;
+          templateStyles.bodyColor = firstP.style.color || null;
+        }
+
+        // 提取 H1 样式（作为主标题样式）
+        const h1 = doc.querySelector('h1');
+        if (h1) {
+          templateStyles.h1Color = h1.style.color || null;
+          templateStyles.h1Align = h1.style.textAlign || 'center';
+        }
+
+        // 提取 H2 样式（作为文件夹标题样式）
+        const h2 = doc.querySelector('h2');
+        if (h2) {
+          templateStyles.h2Color = h2.style.color || null;
+        }
+
+        console.log('✅ 成功提取 Word 模板样式:', templateStyles);
+      }
+    } catch (e) {
+      console.warn('⚠️ Word 模板解析失败，将使用默认样式', e);
+    }
+  }
 
   try {
     const hasScope = targetTaskIds.length > 0 || targetChapterIds.length > 0;
@@ -1025,7 +1510,7 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
     let exportChapters = [];
     let exportPoints = [];
 
-    // 新版：仅按「文件夹树」（kg_tasks，靠 parentId 分层级）界定导出范围；知识点用 taskId 关联文件夹
+    // 仅按「文件夹树」（kg_tasks，靠 parentId 分层级）界定导出范围；知识点用 taskId 关联文件夹
     const allTasks = store.getTasks();                                   // 非删除文件夹（含 parentId）
     const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => !p.deletedAt);
     const allChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]').filter(c => !c.deletedAt);
@@ -1042,6 +1527,9 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
     };
 
     // 范围内文件夹 id 集合：未选任何 = 全部；否则 = 选中项 + 其全部后代（联动：勾父即勾全部子）
+    // 知识点归属键：新数据用 taskId，旧数据兜底 chapterId
+    const folderOf = (p) => p.taskId || p.chapterId;
+
     const scopeFolderIds = new Set();
     if (hasScope) {
       targetTaskIds.forEach(fid => collectSubtree(fid, scopeFolderIds));
@@ -1049,25 +1537,36 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
       allTasks.forEach(f => scopeFolderIds.add(f.id));
     }
 
-    // exportTasks：范围内的文件夹
-    if (keysToExport.includes('kg_tasks') || hasScope) {
-      exportTasks = allTasks.filter(f => scopeFolderIds.has(f.id));
-    }
+    // 如果传了勾选的卡片 ID，直接按卡片“精准打击”
+    if (targetPointIds.length > 0) {
+      let filtered = allPoints.filter(p => targetPointIds.includes(p.id));
 
-    // 知识点归属键：新数据用 taskId，旧数据兜底 chapterId
-    const folderOf = (p) => p.taskId || p.chapterId;
-
-    // 兼容下游「任务→章节→知识点」遍历：把每个文件夹映射成一条 pseudo 章节（taskId=自身），
-    // 并把知识点 chapterId 归一到其所属文件夹 id，使各格式无需改动即可正确分组。
-    exportChapters = exportTasks.map(f => ({ id: f.id, taskId: f.id, name: f.name, order: f.order || 0 }));
-
-    if (keysToExport.includes('kg_points') || exportType !== 'zip') {
-      let filtered = allPoints;
-      if (hasScope) filtered = allPoints.filter(p => scopeFolderIds.has(folderOf(p)));
       if (onlyError) {
         filtered = filtered.filter(p => p.isErrorProne || (p.difficulty || 0) >= 7);
       }
+
       exportPoints = filtered.map(p => ({ ...p, chapterId: folderOf(p) }));
+
+      // 自动反向补全它们所属的文件夹，防止导出时没有章节标题
+      const neededTaskIds = new Set(filtered.map(p => folderOf(p)));
+      exportTasks = allTasks.filter(t => neededTaskIds.has(t.id));
+      exportChapters = exportTasks.map(f => ({ id: f.id, taskId: f.id, name: f.name, order: f.order || 0 }));
+
+    } else {
+      // 如果没勾选具体卡片，就按原来的文件夹范围逻辑
+      if (keysToExport.includes('kg_tasks') || hasScope) {
+        exportTasks = allTasks.filter(f => scopeFolderIds.has(f.id));
+      }
+      exportChapters = exportTasks.map(f => ({ id: f.id, taskId: f.id, name: f.name, order: f.order || 0 }));
+
+      if (keysToExport.includes('kg_points') || exportType !== 'zip') {
+        let filtered = allPoints;
+        if (hasScope) filtered = allPoints.filter(p => scopeFolderIds.has(folderOf(p)));
+        if (onlyError) {
+          filtered = filtered.filter(p => p.isErrorProne || (p.difficulty || 0) >= 7);
+        }
+        exportPoints = filtered.map(p => ({ ...p, chapterId: folderOf(p) }));
+      }
     }
 
     // zip 备份写入真实章节，避免把上面用于渲染分组的 pseudo 章节写回数据
@@ -1151,16 +1650,150 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
 
     // ================= 4 & 5. HTML & PDF & Word =================
     if (exportType === 'html' || exportType === 'pdf' || exportType === 'docx') {
-      // 构造带图片的打印版 HTML
-      const htmlContent = await buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix);
+
+      // 根据选项生成动态样式
+      const themeColor = exportStyles.color || '#5FA8C7';
+
+      // 兼容预设值（compact/normal/loose）和自定义数字输入
+      let densityPadding = '12px';
+      if (exportStyles.density === 'compact') densityPadding = '8px';
+      else if (exportStyles.density === 'loose') densityPadding = '20px';
+      else if (typeof exportStyles.density === 'number') densityPadding = `${exportStyles.density}px`;
+
+      // 兼容预设值（small/medium/large）和自定义数字输入
+      let fontSize = '14px';
+      if (exportStyles.size === 'small') fontSize = '12px';
+      else if (exportStyles.size === 'large') fontSize = '16px';
+      else if (typeof exportStyles.size === 'number') fontSize = `${exportStyles.size}px`;
+
+      const isDark = exportStyles.theme === 'dark';
+      const bgBody = isDark ? '#1a1a1a' : '#ffffff';
+      const textColor = isDark ? '#e0e0e0' : '#2B2D42';
+      const cardBg = isDark ? '#2d2d2d' : '#fafafa';
+      const borderColor = isDark ? '#444' : '#eee';
+
+      // 收集全局标签并生成顶部 HTML
+      const allTags = new Set();
+      exportPoints.forEach(p => {
+        if (p.tags && Array.isArray(p.tags)) p.tags.forEach(t => allTags.add(t.text || t.html));
+        if (p.statusTags && Array.isArray(p.statusTags)) p.statusTags.forEach(t => allTags.add(t.text || t.html));
+      });
+      const tagsHtml = Array.from(allTags).map(t =>
+        `<span style="display:inline-block; padding:2px 8px; margin:4px; border-radius:4px; background:${themeColor}20; color:${themeColor}; border:1px solid ${themeColor}50; font-size:12px;">${t}</span>`
+      ).join('');
+
+      // 构建正文
+      let bodyHtml = `<h1>${fileNamePrefix}</h1>`;
+
+      // 如果有模板文件，在文档最上方显示下载区
+      if (exportStyles.templateFile) {
+        const tf = exportStyles.templateFile;
+        // 把文件转成 Base64 供 HTML 下载
+        const fileReader = new FileReader();
+        // 注意：由于 HTML 构建是同步的，这里如果用异步转换会导致排版错乱。
+        // 为了保持简单和稳妥，HTML 里我们可以只显示“已绑定模板”的视觉提示，或者用 objectURL。
+        // 最干净的做法是直接做一个占位提示。
+        bodyHtml += `<div style="padding: 12px; margin-bottom: 20px; background: #f0f8ff; border-left: 4px solid ${themeColor}; border-radius: 4px;">
+          <strong style="color: ${themeColor};">📎 包含专属参考模板：</strong> ${tf.name}<br>
+          <span style="font-size: 12px; color: #666;">（如果您是通过 ZIP 导出的，可以在压缩包内找到该文件）</span>
+        </div>`;
+      }
+
+      exportTasks.forEach(t => {
+        const chs = exportChapters.filter(c => c.taskId === t.id);
+        if (chs.length === 0) return;
+
+        bodyHtml += `<div style="margin-top:30px; page-break-inside: avoid;">`;
+        bodyHtml += `<h2 style="color:${themeColor}; margin-bottom: 12px;">📚 ${t.name}</h2>`;
+
+        chs.forEach(c => {
+          const pts = exportPoints.filter(p => p.chapterId === c.id);
+          if (pts.length === 0) return;
+
+          bodyHtml += `<h3 style="color:${textColor}; margin-top: 16px;">📖 ${c.name}</h3>`;
+
+          pts.forEach((p) => {
+            let rawExplain = p.explanation || '';
+            // 强拆下划线+剔除透明度逻辑...
+            rawExplain = rawExplain.replace(/<span[^>]*style="[^"]*(?:border-bottom|text-decoration:\s*underline)[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '<u style="text-decoration: underline; color: inherit;">$1</u>');
+            rawExplain = rawExplain.replace(/background-color:\s*rgba?\(([^)]+)\)/gi, (match, p1) => {
+              const parts = p1.split(',').map(s => s.trim());
+              if (parts.length === 4) {
+                const r = parseInt(parts[0]).toString(16).padStart(2, '0');
+                const g = parseInt(parts[1]).toString(16).padStart(2, '0');
+                const b = parseInt(parts[2]).toString(16).padStart(2, '0');
+                return `background-color: #${r}${g}${b}`;
+              }
+              return match;
+            });
+
+            // 提取标签，直接保留原始 HTML 或文本
+            const pointTags = [];
+            if (p.tags && Array.isArray(p.tags)) pointTags.push(...p.tags);
+            if (p.statusTags && Array.isArray(p.statusTags)) pointTags.push(...p.statusTags);
+
+            const pointTagsHtml = pointTags.map(tag => {
+              // 如果你的标签本身存的就是带样式的 HTML 字符串，直接用！
+              let htmlStr = tag.html || tag.text || tag;
+              // 为了紧凑，强制把里面的 <p>, <div> 换成 <span>，并去掉自带的 margin
+              htmlStr = htmlStr.replace(/<(p|div)[^>]*>/gi, '<span style="display:inline-block;">').replace(/<\/(p|div)>/gi, '</span>');
+              return htmlStr;
+            }).join('');
+
+            // 构建单张卡片
+            bodyHtml += `<div class="point-item" style="padding: ${densityPadding}; border-bottom: 1px dashed ${borderColor}; page-break-inside: avoid; margin-bottom: 12px;">`;
+
+            // 用 line-height: 1.2 和 margin: 0 强制压扁所有缝隙
+            bodyHtml += `<div style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2;">`;
+
+            // 内容
+            bodyHtml += `<div class="point-title" style="font-size: ${fontSize}; color:${textColor}; font-weight: bold; margin: 0; padding: 0;">${p.content}</div>`;
+
+            // 标签
+            if (pointTagsHtml) {
+              bodyHtml += `<div style="margin: 0; padding: 0; font-size: 12px;">${pointTagsHtml}</div>`;
+            }
+
+            bodyHtml += `</div>`; // 闭合
+
+            // 解释框
+            if (rawExplain) {
+              bodyHtml += `<div class="point-explain" style="font-size: ${fontSize}; color:${isDark ? '#bbb' : '#444'}; background: ${cardBg}; padding: ${densityPadding}; border-radius: 6px; border-left: 3px solid ${themeColor}; margin-top: 6px;">${rawExplain}</div>`;
+            }
+
+            bodyHtml += `</div>`;
+          });
+        });
+
+        bodyHtml += `</div>`; // 闭合文件夹外层
+      });
+
+      // 动态合并模板样式
+      const fontStyle = templateStyles.bodyFont ? `font-family: ${templateStyles.bodyFont};` : `font-family: 'PingFang SC', sans-serif;`;
+      const colorStyle = templateStyles.bodyColor ? `color: ${templateStyles.bodyColor};` : `color: ${textColor};`;
+      const h1Style = templateStyles.h1Color ? `color: ${templateStyles.h1Color}; text-align: ${templateStyles.h1Align};` : `color: ${themeColor}; text-align: center;`;
+      const h2Style = templateStyles.h2Color ? `color: ${templateStyles.h2Color};` : `color: ${themeColor};`;
+
+      const cssStyles = `
+        @page { size: A4; margin: 20mm; }
+        body { ${fontStyle} line-height: 1.6; ${colorStyle} background: ${bgBody}; max-width: 800px; margin: 0 auto; padding: 20px; }
+        h1 { ${h1Style} border-bottom: 2px solid ${themeColor}; padding-bottom: 8px; font-size: 24px; }
+        h2 { ${h2Style} font-size: 18px; padding: 8px 12px; border-radius: 6px; background: ${cardBg}; border-left: 4px solid ${themeColor}; }
+        u { text-decoration: underline !important; color: inherit !important; border-bottom: none !important; }
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+      `;
+
+      const htmlContent = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${fileNamePrefix}</title><style>${cssStyles}</style></head><body>${bodyHtml}</body></html>`;
 
       if (exportType === 'html' || exportType === 'docx') {
-        // HTML 和 Word 本质都是基于 HTML 扩展名不同，使用 Blob 下载
         const ext = exportType === 'html' ? '.html' : '.doc';
         const mime = exportType === 'html' ? 'text/html;charset=utf-8' : 'application/msword;charset=utf-8';
+
+        // 如果是 Word，加入 Word 专属命名空间和兼容样式
         const docHtml = exportType === 'docx'
-          ? `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>${fileNamePrefix}</title><style>body { font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.6; } img { max-width: 100%; }</style></head><body>${htmlContent}</body></html>`
+          ? `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>${fileNamePrefix}</title><style>${cssStyles}</style></head><body>${bodyHtml}</body></html>`
           : htmlContent;
+
         const blob = new Blob(['\uFEFF' + docHtml], { type: mime });
         downloadBlob(blob, `资料复习_${new Date().toISOString().slice(0, 10)}${ext}`);
       }
@@ -1175,7 +1808,7 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
         const doc = iframe.contentWindow.document;
         doc.open(); doc.write(htmlContent); doc.close();
 
-        // 等图片加载完唤起打印
+        // 等图片和排版加载完唤起打印
         let attempts = 0;
         const triggerPrint = () => {
           const imgs = doc.images;
@@ -1200,10 +1833,54 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
     if (!window.JSZip) { toastError('JSZip 未加载'); return; }
     const zip = new JSZip();
 
-    const localData = {};
-    if (keysToExport.includes('kg_tasks')) localData.kg_tasks = exportTasks;
-    if (keysToExport.includes('kg_chapters')) localData.kg_chapters = realChaptersForZip;
-    if (keysToExport.includes('kg_points')) localData.kg_points = exportPoints;
+        const localData = {};
+    
+    // 1. 导出文件夹（保留 parentId 完整层级）
+    if (keysToExport.includes('kg_tasks')) {
+      localData.kg_tasks = exportTasks.map(t => ({
+        ...t,
+        // 确保 parentId 不丢失，若是根目录则设为 null
+        parentId: t.parentId || null
+      }));
+    }
+
+    // 2. 导出知识点（完美兼容扁平化和旧版章节挂载）
+    if (keysToExport.includes('kg_points')) {
+      localData.kg_points = exportPoints.map(p => ({
+        ...p,
+        // 优先使用 taskId 挂载，如果旧数据只有 chapterId，则保留 chapterId 以便兼容
+        taskId: p.taskId || p.chapterId || null,
+        chapterId: p.chapterId || null
+      }));
+    }
+
+    // 3. 兼容旧版章节数据（如果系统里还有幽灵章节）
+    if (keysToExport.includes('kg_chapters')) {
+      localData.kg_chapters = realChaptersForZip || [];
+    }
+
+    // 4. 导出大纲数据（把 PDF 大纲也带上）
+    if (keysToExport.includes('kg_pdf_outlines')) {
+      const outlines = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key.startsWith('kg_pdf_outline_')) {
+          outlines[key] = JSON.parse(localStorage.getItem(key));
+        }
+      }
+      localData.kg_pdf_outlines = outlines;
+    }
+
+    // 5. 导出标签（处理不同格式）
+    if (keysToExport.includes('kg_tags')) {
+      const allTags = new Set();
+      exportPoints.forEach(p => {
+        if (p.tags && Array.isArray(p.tags)) p.tags.forEach(t => allTags.add(t.text || t.html || t));
+        if (p.statusTags && Array.isArray(p.statusTags)) p.statusTags.forEach(t => allTags.add(t.text || t.html || t));
+      });
+      localData.kg_tags = Array.from(allTags);
+    }
+    
     if (keysToExport.includes('kg_inbox')) localData.kg_inbox = JSON.parse(localStorage.getItem('kg_inbox') || '[]');
     if (keysToExport.includes('kg_settings')) localData.kg_settings = JSON.parse(localStorage.getItem('kg_settings') || '{}');
 
@@ -1269,19 +1946,34 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
       }
     }
 
+    // 处理用户自定义上传的模板文件打包
+    let templateFileName = null;
+    if (exportStyles.templateFile) {
+      templateFileName = exportStyles.templateFile.name;
+      // 把用户上传的 PDF/DOC 放进 ZIP 根目录
+      zip.file(`【附加模板】_${templateFileName}`, exportStyles.templateFile);
+
+      // 加个说明文件，让用户解压时知道这是干嘛的
+      zip.file('模板使用说明.txt', `您在此次导出中绑定了专属模板：${templateFileName}\n该文件已和您的复习数据一起打包，方便您在其它设备上使用。`);
+    }
+
     const meta = {
-      version: 8, exportedAt: new Date().toISOString(), modules: keysToExport,
-      stats: { images: finalImgCount, pdfs: finalPdfCount }, localData, imagesMap, pdfsMap
+      version: 8,
+      exportedAt: new Date().toISOString(),
+      modules: keysToExport,
+      template: templateFileName, // 把模板名称写入元数据
+      stats: { images: finalImgCount, pdfs: finalPdfCount },
+      localData,
+      imagesMap,
+      pdfsMap
     };
     zip.file('meta.json', JSON.stringify(meta, null, 2));
 
     // 内嵌 HTML 打印版
     if (keysToExport.includes('kg_points')) {
-      const htmlContent = await buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix);
+      // 如果传入了模板文件，我们把文件名传给 buildPrintHTML，以便在 HTML 顶部做展示
+      const htmlContent = await buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName);
       zip.file(`${fileNamePrefix}_复习打印版.html`, htmlContent);
-
-      //因为纯前端直接生成中文 PDF 必乱码，ZIP 里只放排版完美的 HTML。
-      // 提示用户：想要 PDF 直接打开这个 HTML 按 Ctrl+P 存为 PDF 即可。
     }
 
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -1295,7 +1987,7 @@ async function doExport(exportType, keysToExport, targetTaskIds, targetChapterId
 }
 
 // ============ 抽离的公共函数：生成打印版 HTML ============
-async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix) {
+async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName = null) {
   let htmlContent = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${fileNamePrefix} - 打印版</title><style>
     body { font-family: 'PingFang SC', 'Microsoft YaHei', 'SimHei', sans-serif; line-height: 1.6; color: #000; max-width: 900px; margin: 0 auto; padding: 20px; }
     h1 { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; }
@@ -1317,6 +2009,14 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   </style></head><body>\n`;
 
   htmlContent += `<h1>${fileNamePrefix} - 复习资料</h1>\n`;
+
+  // 如果有模板文件，在标题下方插入一个提示框
+  if (templateFileName) {
+    htmlContent += `<div style="padding: 12px; margin-bottom: 20px; background: #f0f8ff; border-left: 4px solid #5FA8C7; border-radius: 4px; page-break-inside: avoid;">
+      <strong style="color: #5FA8C7;">📎 当前排版样式提取自模板：</strong> ${templateFileName}<br>
+      <span style="font-size: 12px; color: #666;">（原文件已随 ZIP 包一同保存，如遇排版差异，请以原模板为准）</span>
+    </div>`;
+  }
 
   for (const t of exportTasks) {
     const chs = exportChapters.filter(c => c.taskId === t.id);

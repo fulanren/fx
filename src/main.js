@@ -1055,8 +1055,9 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       display: 'flex',
       flexDirection: 'column',
       gap: '8px',
-      zIndex: 99999,
-      alignItems: 'center'
+      zIndex: 9999999, // 改大！必须大过页面所有元素
+      alignItems: 'center',
+      pointerEvents: 'auto' // 确保不会被其他透明层拦截点击
     }
   });
 
@@ -1156,6 +1157,14 @@ export function renderFAB(viewContainer, currentFolderId = null) {
         }
         const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
         toastSuccess(`文件夹「${finalName}」已创建`);
+
+        // 强制刷新侧边栏
+        if (typeof window.renderSidebarGlobal === 'function') {
+          window.renderSidebarGlobal();
+        } else if (typeof window.renderSidebar === 'function') {
+          window.renderSidebar();
+        }
+
         if (currentTaskId) navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
         else navigate(`#/?focusId=${newTask.id}`);
         setTimeout(() => {
@@ -1181,7 +1190,15 @@ export function renderFAB(viewContainer, currentFolderId = null) {
     activeFolderId = hashMatch[1];
   }
 
-  if (activeFolderId && location.hash.startsWith('#/folder/')) {
+  // ================= 3. 固定按钮：新建卡片 =================
+  // 即使在极端情况（如刷新时 activeFolderId 丢失），也强行从 URL 中提取
+  let finalFolderId = activeFolderId;
+  if (!finalFolderId && location.hash.startsWith('#/folder/')) {
+    finalFolderId = location.hash.split('#/folder/')[1].split('?')[0];
+  }
+
+  // 只要当前在文件夹页面，绝对要显示加号按钮
+  if (finalFolderId && location.hash.startsWith('#/folder/')) {
     fabGroup.appendChild(el('div', {
       title: '新建卡片',
       style: {
@@ -1193,7 +1210,11 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       },
       innerHTML: `<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`,
       onClick: () => {
-        navigate(`#/edit-point/new?taskId=${activeFolderId}`);
+        if (typeof navigate === 'function') {
+          navigate(`#/edit-point/new?taskId=${finalFolderId}`);
+        } else {
+          window.location.hash = `#/edit-point/new?taskId=${finalFolderId}`;
+        }
       },
     }));
   }
@@ -1481,7 +1502,6 @@ window.openOutlineManagerGlobal = function () {
     const finalName = name.trim();
     if (isDuplicateName(finalName, parentId)) return toastError('同级目录下已存在同名大纲');
 
-    // 直接使用传入的 parentId，彻底干掉 finalParentId 这个中间变量
     const newNode = {
       id: 'ol_' + Date.now(),
       text: finalName,
@@ -1493,7 +1513,10 @@ window.openOutlineManagerGlobal = function () {
 
     outlineData.push(newNode);
     selectedOutlineId = newNode.id;
-    saveOutline();
+
+    // 创建后立刻存盘，防止点“确认保存”时被内存重置吞掉
+    localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+
     renderManager();
   };
 
@@ -1592,9 +1615,46 @@ window.openOutlineManagerGlobal = function () {
       availableTasks = [];
     }
 
-    // 如果过滤完啥都没有，给个提示
+    // ================= 铁血剔除已被占用的卡片 =================
+    // 只有在建立“同级/上级”大纲时，才拦截已被占用的卡片
+    const isCreatingSubOutline = !!parentOutline;
+
+    if (!isCreatingSubOutline) {
+      // 1. 收集所有已经被【其他大纲】占用的卡片 ID（包括起点、终点以及被区间包含的）
+      const occupiedIds = new Set();
+
+      outlineData.forEach(o => {
+        if (o.id === node.id) return; // 排除当前正在编辑的大纲自己
+        if (!o.links) return;
+
+        o.links.forEach(link => {
+          // 收集起点
+          if (link.startType === 'point' && link.startId) occupiedIds.add(link.startId);
+          // 收集终点
+          if (link.endType === 'point' && link.endId) occupiedIds.add(link.endId);
+
+          // 如果是区间，把区间内的所有卡片全标记为占用！
+          if (link.startType === 'point' && link.startId && link.endType === 'point' && link.endId) {
+            const sIdx = availablePoints.findIndex(p => p.id === link.startId);
+            const eIdx = availablePoints.findIndex(p => p.id === link.endId);
+            if (sIdx !== -1 && eIdx !== -1) {
+              const min = Math.min(sIdx, eIdx);
+              const max = Math.max(sIdx, eIdx);
+              availablePoints.slice(min, max + 1).forEach(p => occupiedIds.add(p.id));
+            }
+          }
+        });
+      });
+
+      // 2. 暴力从可选列表里剔除
+      if (occupiedIds.size > 0) {
+        availablePoints = availablePoints.filter(p => !occupiedIds.has(p.id));
+      }
+    }
+
+    // 只要当前文件夹里是一张卡片都没有，才给出提示
     if (availablePoints.length === 0) {
-      setTimeout(() => toastError(parentOutline ? '父大纲内没有可供选择的卡片' : '当前文件夹没有任何卡片'), 100);
+      setTimeout(() => toastError('当前文件夹里没有任何空闲卡片了，可能已被其他大纲占用'), 100);
     }
 
     // ===== 创建 UI =====
@@ -2246,17 +2306,28 @@ window.openOutlineManagerGlobal = function () {
       // 5. 确认并保存
       el('button', {
         class: 'btn btn-sm btn-primary', text: '确认并保存',
-        style: { flex: '1', height: '32px', fontSize: '12px' },
         onClick: () => {
-          saveOutline(); renderManager();
+          // 1. 强行落盘
+          localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+
+          // 2. 关闭弹窗
+          msk.remove();
+          if (typeof mgrMask !== 'undefined') mgrMask.remove();
+
+          // 3. 页面刷新
           const view = document.getElementById('view');
-          if (view) view.innerHTML = '<div style="text-align:center; padding:20px; color:#999;">正在刷新卡片...</div>';
+          if (view) view.innerHTML = '<div style="text-align:center; padding:20px; color:#999;">正在更新大纲...</div>';
+
           setTimeout(() => {
-            if (window.location.hash.includes('/folder/')) window.dispatchEvent(new HashChangeEvent('hashchange'));
-            else if (typeof window.renderFolderGlobal === 'function') window.renderFolderGlobal();
-            else window.location.reload();
+            // 兼容你的全局刷新或 hashchange
+            if (typeof window.__currentFolderRefresh === 'function') {
+              window.__currentFolderRefresh();
+            } else {
+              window.dispatchEvent(new HashChangeEvent('hashchange'));
+            }
           }, 100);
-          msk.remove(); toastSuccess('大纲已保存，页面已刷新');
+
+          if (typeof toastSuccess === 'function') toastSuccess('大纲已保存');
         }
       })
     ]));
@@ -2268,5 +2339,47 @@ window.openOutlineManagerGlobal = function () {
   msk.onclick = (e) => { if (e.target === msk) msk.remove(); };
   document.body.appendChild(msk);
 };
+
+// ================= 悬浮球终极守卫（独立挂载） =================
+(function startFABGuard() {
+  const guard = setInterval(() => {
+    // 只在文件夹页面生效
+    if (!window.location.hash.includes('#/folder/')) return;
+
+    const fabGroup = document.getElementById('global-fab-group');
+    if (!fabGroup) return; // 如果连容器都没渲染出来，先等下一次循环
+
+    // 检查容器里有没有那个蓝色加号
+    const hasPlusBtn = Array.from(fabGroup.children).some(child =>
+      child.title === '新建卡片' || (child.innerHTML && child.innerHTML.includes('M12 5v14'))
+    );
+
+    if (!hasPlusBtn) {
+      // 提取文件夹 ID
+      const hashMatch = window.location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/) || window.location.hash.match(/^#\/folder\/([a-zA-Z0-9-]+)/);
+      const activeFolderId = hashMatch && hashMatch[1] ? hashMatch[1] : window.currentFolderId;
+
+      if (activeFolderId) {
+        // 手搓加号
+        const plusBtn = document.createElement('div');
+        plusBtn.title = '新建卡片';
+        plusBtn.style.cssText = 'width: 36px; height: 36px; min-height: 36px; padding: 0; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; border-radius: 50%; cursor: pointer; box-sizing: border-box; box-shadow: none; border: none; outline: none; margin-bottom: 8px;';
+        plusBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+
+        plusBtn.onclick = () => {
+          if (typeof navigate === 'function') {
+            navigate(`#/edit-point/new?taskId=${activeFolderId}`);
+          } else {
+            window.location.hash = `#/edit-point/new?taskId=${activeFolderId}`;
+          }
+        };
+
+        // 插到容器最上面
+        fabGroup.insertBefore(plusBtn, fabGroup.firstChild);
+        console.log('✅ 悬浮球守卫已强行补齐蓝色加号');
+      }
+    }
+  }, 300); // 每 300ms 检查一次
+})();
 
 window.store = store;

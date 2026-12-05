@@ -738,20 +738,14 @@ function openDirectBatchParser() {
               parentId: newFolderParentTaskId || null
             });
             finalTaskId = newTask.id;
-
-            // 自动创建一个隐藏的占位章节
-            const newChap = store.createChapter({ taskId: finalTaskId, name: newFolderName.trim() });
-            chapterId = newChap.id;
+            // 调用顶部的安全解析函数，自动创建或获取隐藏章节
+            chapterId = resolveTargetChapterId(finalTaskId, newFolderName.trim());
           }
           // 处理选择已有文件夹逻辑
           else if (finalTaskId) {
-            let chapters = store.getChapters(finalTaskId);
-            if (chapters.length > 0) {
-              chapterId = chapters[0].id;
-            } else {
-              const newChap = store.createChapter({ name: '批量导入', taskId: finalTaskId });
-              chapterId = newChap.id;
-            }
+            // 同样调用安全解析函数，去拿隐藏章节
+            const taskObj = store.getTasks().find(t => t.id === finalTaskId);
+            chapterId = resolveTargetChapterId(finalTaskId, taskObj ? taskObj.name : '批量导入');
           }
 
           // 按行分割
