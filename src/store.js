@@ -622,11 +622,73 @@ export function unexcludePoint(id) {
 // ============ 批量操作 ============
 export function batchDeletePoints(ids) {
   const list = read(K.points);
+  const deletedIds = new Set(); // 记录真正被删掉的卡片 ID
+
   ids.forEach(id => {
     const p = list.find(x => x.id === id);
-    if (p) { pushRecycle('point', p); p.deletedAt = now(); }
+    if (p) {
+      pushRecycle('point', p);
+      p.deletedAt = now();
+      deletedIds.add(id);
+    }
   });
   write(K.points, list);
+
+  // 清理大纲里对这些卡片的绑定，防止侧边栏“幽灵卡片”
+  cleanOutlinesForDeletedPoints(Array.from(deletedIds));
+}
+
+// ============ 单张删除（如果你有这个方法，也加上同样的清理逻辑） ============
+export function deletePoint(id) {
+  const list = read(K.points);
+  const p = list.find(x => x.id === id);
+  if (p) {
+    pushRecycle('point', p);
+    p.deletedAt = now();
+    write(K.points, list);
+
+    // 清理大纲绑定
+    cleanOutlinesForDeletedPoints([id]);
+  }
+}
+
+// ============ 清理辅助函数 ============
+function cleanOutlinesForDeletedPoints(deletedIds) {
+  if (!deletedIds || deletedIds.length === 0) return;
+  try {
+    const outlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+    let changed = false;
+
+    outlines.forEach(o => {
+      (o.links || []).forEach(link => {
+        // 1. 从 cardIds 数组里剔除被删的卡片
+        if (link.cardIds && Array.isArray(link.cardIds)) {
+          const originalLen = link.cardIds.length;
+          link.cardIds = link.cardIds.filter(cid => !deletedIds.includes(cid));
+          if (link.cardIds.length !== originalLen) changed = true;
+        }
+
+        // 2. 如果起点或终点被删了，也将其清空（防止渲染出错）
+        if (link.startType === 'point' && link.startId && deletedIds.includes(link.startId)) {
+          link.startId = null;
+          link.startName = null;
+          changed = true;
+        }
+        if (link.endType === 'point' && link.endId && deletedIds.includes(link.endId)) {
+          link.endId = null;
+          link.endName = null;
+          changed = true;
+        }
+      });
+    });
+
+    // 如果有修改，立刻写回 localStorage
+    if (changed) {
+      localStorage.setItem('kg_custom_outlines', JSON.stringify(outlines));
+    }
+  } catch (e) {
+    console.error('清理大纲残留卡片失败', e);
+  }
 }
 
 export function batchUpdatePoints(ids, patch) {

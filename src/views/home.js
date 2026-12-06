@@ -962,15 +962,14 @@ export function renderSidebar() {
         renderOutlineHeader(childOutline, depth + 1);
 
         // 渲染子大纲里的卡片（重点：渲染时直接塞入 renderedPointIds 集合）
+                // 渲染子大纲里的卡片
         (childOutline.links || []).forEach(l => {
           if (l.cardIds && Array.isArray(l.cardIds)) {
             l.cardIds.forEach(id => {
-              // 加上了 !renderedPointIds.has(id) 保证不重复渲染
               if (!renderedPointIds.has(id)) {
                 const realCard = store.getPoint(id);
-                // 加上 !realCard.deletedAt，判断它是否被删了
-                if (realCard && !realCard.deletedAt) {
-                  renderedPointIds.add(id);
+                if (realCard && !realCard.deletedAt) { 
+                  renderedPointIds.add(id); 
                   renderPointRow(realCard, depth + 2);
                 }
               }
@@ -978,7 +977,6 @@ export function renderSidebar() {
           } else {
             if (l.startId && !renderedPointIds.has(l.startId)) {
               const realCard = store.getPoint(l.startId);
-              // 加上 !realCard.deletedAt
               if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.startId);
                 renderPointRow(realCard, depth + 2);
@@ -986,7 +984,6 @@ export function renderSidebar() {
             }
             if (l.endId && !renderedPointIds.has(l.endId)) {
               const realCard = store.getPoint(l.endId);
-              // 加上 !realCard.deletedAt
               if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.endId);
                 renderPointRow(realCard, depth + 2);
@@ -1002,13 +999,13 @@ export function renderSidebar() {
         handledOutlineIds.add(parentOutline.id);
         renderOutlineHeader(parentOutline, depth + 1);
 
-        // 渲染父大纲里的卡片
+                // 渲染父大纲里的卡片
         (parentOutline.links || []).forEach(l => {
           if (l.cardIds && Array.isArray(l.cardIds)) {
             l.cardIds.forEach(id => {
               if (!renderedPointIds.has(id)) {
                 const realCard = store.getPoint(id);
-                if (realCard) {
+                if (realCard && !realCard.deletedAt) {
                   renderedPointIds.add(id);
                   renderPointRow(realCard, depth + 2);
                 }
@@ -1017,14 +1014,14 @@ export function renderSidebar() {
           } else {
             if (l.startId && !renderedPointIds.has(l.startId)) {
               const realCard = store.getPoint(l.startId);
-              if (realCard) {
+              if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.startId);
                 renderPointRow(realCard, depth + 2);
               }
             }
             if (l.endId && !renderedPointIds.has(l.endId)) {
               const realCard = store.getPoint(l.endId);
-              if (realCard) {
+              if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.endId);
                 renderPointRow(realCard, depth + 2);
               }
