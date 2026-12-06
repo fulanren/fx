@@ -681,6 +681,7 @@ export function renderSidebar() {
       pts = [];
       chs.forEach(c => { pts = pts.concat(store.getPoints(c.id) || []); });
     }
+    // 严格过滤：去除 null 和已删除（进回收站）的卡片
     return pts.filter(p => p && !p.deletedAt);
   }
 
@@ -895,7 +896,6 @@ export function renderSidebar() {
       let state = [];
       try { state = JSON.parse(localStorage.getItem('kg_outline_collapsed_sidebar') || '[]'); } catch (e) { }
 
-      // 只要侧边栏或主界面标记了折叠，直接不画！
       if (state.includes(outline.id) || localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true') return;
 
       const linkedIds = new Set();
@@ -910,7 +910,8 @@ export function renderSidebar() {
 
       linkedIds.forEach(cardId => {
         const realCard = store.getPoint(cardId);
-        if (realCard && !renderedPointIds.has(realCard.id)) {
+        // 必须同时满足：卡片存在、未被标记删除、未被渲染过
+        if (realCard && !realCard.deletedAt && !renderedPointIds.has(realCard.id)) {
           renderedPointIds.add(realCard.id);
           renderPointRow(realCard, targetDepth);
         }
@@ -944,10 +945,12 @@ export function renderSidebar() {
         (childOutline.links || []).forEach(l => {
           if (l.cardIds && Array.isArray(l.cardIds)) {
             l.cardIds.forEach(id => {
+              // 加上了 !renderedPointIds.has(id) 保证不重复渲染
               if (!renderedPointIds.has(id)) {
                 const realCard = store.getPoint(id);
-                if (realCard) {
-                  renderedPointIds.add(id); // 标记已渲染
+                // 加上 !realCard.deletedAt，判断它是否被删了
+                if (realCard && !realCard.deletedAt) {
+                  renderedPointIds.add(id);
                   renderPointRow(realCard, depth + 2);
                 }
               }
@@ -955,14 +958,16 @@ export function renderSidebar() {
           } else {
             if (l.startId && !renderedPointIds.has(l.startId)) {
               const realCard = store.getPoint(l.startId);
-              if (realCard) {
+              // 加上 !realCard.deletedAt
+              if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.startId);
                 renderPointRow(realCard, depth + 2);
               }
             }
             if (l.endId && !renderedPointIds.has(l.endId)) {
               const realCard = store.getPoint(l.endId);
-              if (realCard) {
+              // 加上 !realCard.deletedAt
+              if (realCard && !realCard.deletedAt) {
                 renderedPointIds.add(l.endId);
                 renderPointRow(realCard, depth + 2);
               }
