@@ -411,7 +411,16 @@ export function renderHome() {
             text: '🗑',
             onClick: async (e) => {
               e.stopPropagation();
-              if (await confirmBox({ title: '删除卡片', message: '确定要删除这张散落卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已删除'); renderHome(); }
+              if (await confirmBox({ title: '删除卡片', message: '确定要删除这张散落卡片吗？', danger: true, confirmText: '删除' })) {
+                store.deletePoint(p.id);
+                toastSuccess('已删除');
+                renderHome();
+
+                // 广播大纲更新，强制刷新侧边栏
+                window.dispatchEvent(new Event('kg-outline-changed'));
+                if (typeof window.renderSidebar === 'function') window.renderSidebar();
+                else if (typeof window.renderSidebarGlobal === 'function') window.renderSidebarGlobal();
+              }
             }
           }) : null
         ]));
@@ -587,6 +596,11 @@ function swap(ids, id, dir) {
   [ids[idx], ids[target]] = [ids[target], ids[idx]];
   return ids;
 }
+
+window.removeEventListener('kg-outline-changed', () => { });
+window.addEventListener('kg-outline-changed', () => {
+  if (typeof window.renderSidebar === 'function') window.renderSidebar();
+});
 
 export function renderSidebar() {
   const sidebar = document.getElementById('sidebar');

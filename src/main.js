@@ -412,6 +412,7 @@ function initSidebar() {
     const isCollapsed = force !== undefined ? !force : !sidebar.classList.contains('collapsed');
     sidebar.classList.toggle('collapsed', isCollapsed);
     localStorage.setItem('kg_sidebar_collapsed', isCollapsed ? '1' : '0');
+
     if (isCollapsed) {
       sidebar.style.setProperty('width', '0', 'important');
       sidebar.style.setProperty('padding', '0', 'important');
@@ -421,14 +422,32 @@ function initSidebar() {
       sidebar.style.removeProperty('padding');
       sidebar.style.removeProperty('display');
     }
+
     if (window.innerWidth < 1024) {
-      if (!isCollapsed) { sidebar.classList.add('overlay'); document.body.classList.add('sidebar-open'); }
-      else { sidebar.classList.remove('overlay'); document.body.classList.remove('sidebar-open'); }
+      if (!isCollapsed) {
+        sidebar.classList.add('overlay');
+        document.body.classList.add('sidebar-open');
+      } else {
+        sidebar.classList.remove('overlay');
+        document.body.classList.remove('sidebar-open');
+      }
       document.getElementById('main').style.marginLeft = '0';
     } else {
-      sidebar.classList.remove('overlay'); document.body.classList.remove('sidebar-open');
+      sidebar.classList.remove('overlay');
+      document.body.classList.remove('sidebar-open');
     }
-    if (!isCollapsed) renderSidebar();
+
+    if (!isCollapsed) {
+      // 1. 广播大纲/数据改变事件，确保全局状态同步
+      window.dispatchEvent(new Event('kg-outline-changed'));
+
+      // 2. 重绘侧边栏
+      if (typeof window.renderSidebar === 'function') {
+        window.renderSidebar();
+      } else if (typeof renderSidebar === 'function') {
+        renderSidebar(); // 如果是在同文件内直接调用的
+      }
+    }
   }
   if (closeBtn) closeBtn.addEventListener('click', () => toggleSidebar(false));
   if (menuBtn) menuBtn.addEventListener('click', () => toggleSidebar());
@@ -1765,17 +1784,17 @@ window.openOutlineManagerGlobal = function () {
                   let allLinkedIds = [];
                   // 如果 tempStart 和 tempEnd 之间存在卡片序列，全量抓取
                   if (tempStart && tempStart.type === 'point' && tempEnd && tempEnd.type === 'point') {
-                      const allPts = store.getPoints() || [];
-                      const startIdx = allPts.findIndex(x => x.id === tempStart.id);
-                      const endIdx = allPts.findIndex(x => x.id === tempEnd.id);
-                      if (startIdx !== -1 && endIdx !== -1) {
-                          const min = Math.min(startIdx, endIdx), max = Math.max(startIdx, endIdx);
-                          allLinkedIds = allPts.slice(min, max + 1).map(p => p.id);
-                      }
+                    const allPts = store.getPoints() || [];
+                    const startIdx = allPts.findIndex(x => x.id === tempStart.id);
+                    const endIdx = allPts.findIndex(x => x.id === tempEnd.id);
+                    if (startIdx !== -1 && endIdx !== -1) {
+                      const min = Math.min(startIdx, endIdx), max = Math.max(startIdx, endIdx);
+                      allLinkedIds = allPts.slice(min, max + 1).map(p => p.id);
+                    }
                   } else {
-                      // 如果起点终点相同，或有一边是文件夹，直接按单点处理
-                      if (tempStart && tempStart.type === 'point') allLinkedIds.push(tempStart.id);
-                      if (tempEnd && tempEnd.type === 'point' && tempEnd.id !== tempStart?.id) allLinkedIds.push(tempEnd.id);
+                    // 如果起点终点相同，或有一边是文件夹，直接按单点处理
+                    if (tempStart && tempStart.type === 'point') allLinkedIds.push(tempStart.id);
+                    if (tempEnd && tempEnd.type === 'point' && tempEnd.id !== tempStart?.id) allLinkedIds.push(tempEnd.id);
                   }
 
                   node.links.push({
@@ -1841,19 +1860,19 @@ window.openOutlineManagerGlobal = function () {
             onMouseLeave: (e) => { if (!pSelected) e.currentTarget.style.background = 'transparent'; },
             onClick: () => {
               const selected = { id: p.id, name: pText.substring(0, 20), type: 'point' };
-if (step === 'start') { 
-  tempStart = selected; 
-  step = 'end'; 
-  renderSelector(); 
-} else { 
-  tempEnd = selected; 
-  renderSelector(); 
-}
-// 增加防御：如果点到了文件夹，直接提示并 return
-if (p.isFolder) {
-    toastError('不能将文件夹作为大纲的起止点！');
-    return;
-}
+              if (step === 'start') {
+                tempStart = selected;
+                step = 'end';
+                renderSelector();
+              } else {
+                tempEnd = selected;
+                renderSelector();
+              }
+              // 增加防御：如果点到了文件夹，直接提示并 return
+              if (p.isFolder) {
+                toastError('不能将文件夹作为大纲的起止点！');
+                return;
+              }
             }
           }, [
             el('span', { text: '📄', style: { marginRight: '6px' } }),
@@ -2498,5 +2517,11 @@ if (p.isFolder) {
     }
   }, 300); // 每 300ms 检查一次
 })();
+
+// 全局大纲变化监听
+window.addEventListener('kg-outline-changed', () => {
+  const kgSb = window.renderSidebar || window.renderSidebarGlobal;
+  if (typeof kgSb === 'function') kgSb();
+});
 
 window.store = store;

@@ -297,7 +297,24 @@ export function pointCard(p, folderId) {
     el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); navigate(`#/edit-point/${p.id}`); } }),
 
     // 删除按钮
-    el('button', { class: 'btn btn-sm btn-danger', text: '🗑 删除', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: async (e) => { e.stopPropagation(); if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已移入回收站'); renderFolderDetail({ params: { taskId: folderId } }); const kgSb = window.renderSidebar || window.renderSidebarGlobal; if (typeof kgSb === 'function') kgSb(); } } }),
+    el('button', {
+      class: 'btn btn-sm btn-danger',
+      text: '🗑 删除',
+      style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' },
+      onClick: async (e) => {
+        e.stopPropagation();
+        if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) {
+          store.deletePoint(p.id);
+          toastSuccess('已移入回收站');
+          renderFolderDetail({ params: { taskId: folderId } });
+
+          // 广播大纲更新，强制刷新侧边栏
+          window.dispatchEvent(new Event('kg-outline-changed'));
+          const kgSb = window.renderSidebar || window.renderSidebarGlobal;
+          if (typeof kgSb === 'function') kgSb();
+        }
+      }
+    }),
 
     // ================= 上移（带大纲隔离） =================
     el('button', {
@@ -314,12 +331,12 @@ export function pointCard(p, folderId) {
           // 而不是去查 allPts，避免因为外部游离卡片打乱顺序
           const cardsInOutline = Array.from(outlineContainer.querySelectorAll('.point-card-container'));
           const currentIndex = cardsInOutline.indexOf(cardDom);
-          
+
           if (currentIndex > 0) {
             const prevCardDom = cardsInOutline[currentIndex - 1];
             // 交换 DOM
             outlineContainer.insertBefore(cardDom, prevCardDom);
-            
+
             // 交换数据层 order
             const prevId = prevCardDom.id.replace('point-card-', '');
             const currentId = cardDom.id.replace('point-card-', '');
@@ -330,7 +347,7 @@ export function pointCard(p, folderId) {
               store.updatePoint(p1.id, { order: p2.order });
               store.updatePoint(p2.id, { order: tempOrder });
             }
-            
+
             toastSuccess('顺序已更新');
             if (typeof window.__currentFolderRefresh === 'function') {
               window.__currentFolderRefresh();
@@ -370,12 +387,12 @@ export function pointCard(p, folderId) {
           // 大纲内部逻辑升级
           const cardsInOutline = Array.from(outlineContainer.querySelectorAll('.point-card-container'));
           const currentIndex = cardsInOutline.indexOf(cardDom);
-          
+
           if (currentIndex > -1 && currentIndex < cardsInOutline.length - 1) {
             const nextCardDom = cardsInOutline[currentIndex + 1];
             // 交换 DOM
             outlineContainer.insertBefore(nextCardDom, cardDom);
-            
+
             // 交换数据层 order
             const nextId = nextCardDom.id.replace('point-card-', '');
             const currentId = cardDom.id.replace('point-card-', '');
@@ -386,7 +403,7 @@ export function pointCard(p, folderId) {
               store.updatePoint(p1.id, { order: p2.order });
               store.updatePoint(p2.id, { order: tempOrder });
             }
-            
+
             toastSuccess('顺序已更新');
             if (typeof window.__currentFolderRefresh === 'function') {
               window.__currentFolderRefresh();

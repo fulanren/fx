@@ -1755,6 +1755,8 @@ export function renderFolderDetail({ params, query }) {
         onClick: () => {
           const nowCollapsed = localStorage.getItem('kg_outline_collapsed_' + outline.id) !== 'true';
           localStorage.setItem('kg_outline_collapsed_' + outline.id, nowCollapsed);
+          window.dispatchEvent(new Event('kg-outline-changed'));
+          if (typeof window.renderSidebar === 'function') window.renderSidebar();
           renderFolderDetail({ params, query });
         }
       }, [
