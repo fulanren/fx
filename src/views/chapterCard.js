@@ -306,18 +306,20 @@ export function pointCard(p, folderId) {
       onClick: (e) => {
         e.stopPropagation();
 
-        // 寻找当前卡片所在的 DOM 容器（判断是否在大纲盒子里）
         const cardDom = e.target.closest('.point-card-container');
         const outlineContainer = cardDom ? cardDom.closest('.outline-cards-container') : null;
 
         if (outlineContainer) {
-          // 在大纲内部：只在大纲内部进行上移
+          // 大纲内部逻辑升级：直接在大纲当前的 DOM 节点中交换
+          // 而不是去查 allPts，避免因为外部游离卡片打乱顺序
           const cardsInOutline = Array.from(outlineContainer.querySelectorAll('.point-card-container'));
           const currentIndex = cardsInOutline.indexOf(cardDom);
+          
           if (currentIndex > 0) {
             const prevCardDom = cardsInOutline[currentIndex - 1];
             // 交换 DOM
             outlineContainer.insertBefore(cardDom, prevCardDom);
+            
             // 交换数据层 order
             const prevId = prevCardDom.id.replace('point-card-', '');
             const currentId = cardDom.id.replace('point-card-', '');
@@ -328,8 +330,8 @@ export function pointCard(p, folderId) {
               store.updatePoint(p1.id, { order: p2.order });
               store.updatePoint(p2.id, { order: tempOrder });
             }
+            
             toastSuccess('顺序已更新');
-            // 重新渲染大纲范围，保证数据一致性
             if (typeof window.__currentFolderRefresh === 'function') {
               window.__currentFolderRefresh();
             } else {
@@ -365,13 +367,15 @@ export function pointCard(p, folderId) {
         const outlineContainer = cardDom ? cardDom.closest('.outline-cards-container') : null;
 
         if (outlineContainer) {
-          // 在大纲内部：只在大纲内部进行下移
+          // 大纲内部逻辑升级
           const cardsInOutline = Array.from(outlineContainer.querySelectorAll('.point-card-container'));
           const currentIndex = cardsInOutline.indexOf(cardDom);
+          
           if (currentIndex > -1 && currentIndex < cardsInOutline.length - 1) {
             const nextCardDom = cardsInOutline[currentIndex + 1];
             // 交换 DOM
             outlineContainer.insertBefore(nextCardDom, cardDom);
+            
             // 交换数据层 order
             const nextId = nextCardDom.id.replace('point-card-', '');
             const currentId = cardDom.id.replace('point-card-', '');
@@ -382,6 +386,7 @@ export function pointCard(p, folderId) {
               store.updatePoint(p1.id, { order: p2.order });
               store.updatePoint(p2.id, { order: tempOrder });
             }
+            
             toastSuccess('顺序已更新');
             if (typeof window.__currentFolderRefresh === 'function') {
               window.__currentFolderRefresh();

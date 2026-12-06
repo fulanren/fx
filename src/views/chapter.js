@@ -243,76 +243,106 @@ window.openCardSorter = function (folderId) {
         // 2. 渲染大纲内的内容
         if (!isCollapsed) {
           const link = outline.links && outline.links[0];
-          const startId = link ? link.startId : null;
-          const endId = link ? link.endId : null;
+          if (!link) return;
 
-          const startIndex = currentPoints.findIndex(p => p.id === startId);
-          const endIndex = currentPoints.findIndex(p => p.id === endId);
-
-          if (startIndex !== -1 && endIndex !== -1) {
-            const minIdx = Math.min(startIndex, endIndex);
-            const maxIdx = Math.max(startIndex, endIndex);
-
-            // 收集所有子大纲的物理区间
-            const childOutlines = outlines.filter(o => o.parentId === outline.id);
-            const subRanges = childOutlines.map(sub => {
-              const sl = sub.links && sub.links[0];
-              if (sl && sl.startId && sl.endId) {
-                const si = currentPoints.findIndex(cp => cp.id === sl.startId);
-                const ei = currentPoints.findIndex(cp => cp.id === sl.endId);
-                if (si !== -1 && ei !== -1) {
-                  return { sub, min: Math.min(si, ei), max: Math.max(si, ei), startId: sl.startId };
-                }
+          // 优先使用 cardIds 获取卡片列表，绝对不受终点删除影响
+          let cardsInRange = [];
+          if (link.cardIds && link.cardIds.length > 0) {
+            // 兼容你已经存入的 cardIds，并且保留它们在物理数组里的相对顺序
+            cardsInRange = currentPoints.filter(p => link.cardIds.includes(p.id));
+          } else {
+            // 老数据兜底：如果没有 cardIds，只能按起止点切片
+            const sIdx = currentPoints.findIndex(p => p.id === link.startId);
+            const eIdx = currentPoints.findIndex(p => p.id === link.endId);
+            if (sIdx !== -1) {
+              const maxIdx = eIdx !== -1 ? Math.max(sIdx, eIdx) : sIdx;
+              const minIdx = Math.min(sIdx, eIdx);
+              cardsInRange = currentPoints.slice(minIdx, maxIdx + 1);
+              // 兼容你之前存的排除项
+              if (link.excludedIds) {
+                cardsInRange = cardsInRange.filter(p => !link.excludedIds.includes(p.id));
               }
-              return null;
-            }).filter(Boolean);
+            }
+          }
+
+          if (cardsInRange.length > 0) {
+            // 收集所有子大纲的映射关系（基于 cardIds）
+            const childOutlines = outlines.filter(o => o.parentId === outline.id);
+            const subOutlineMap = new Map(); // 记录 子大纲起始卡片ID -> 子大纲对象
+
+            childOutlines.forEach(sub => {
+              const sl = sub.links && sub.links[0];
+              if (sl && sl.startId) {
+                subOutlineMap.set(sl.startId, sub);
+              }
+            });
 
             const cardsWrap = el('div', {
               class: 'sortable-group',
               style: { paddingLeft: (depth * 10 + 16) + 'px', display: 'flex', flexDirection: 'column', gap: '2px', paddingBottom: '4px' }
             });
 
-            // 3. 遍历物理卡片区间
-            for (let i = minIdx; i <= maxIdx; i++) {
-              const p = currentPoints[i];
+            // 4. 遍历精准过滤后的卡片列表
+            cardsInRange.forEach(p => {
+              // 检查这张卡片是不是某个子大纲的起点
+              const matchedSubOutline = subOutlineMap.get(p.id);
 
-              // 检查这张卡片是否落入了某个子大纲的区间
-              const matchedRange = subRanges.find(r => i >= r.min && i <= r.max);
-
-              if (matchedRange) {
-                // 如果是子大纲的起点，画出子大纲头部；
-                // 如果是子大纲内部的卡片，直接忽略（交给下方的 buildTree 递归去画）
-                if (matchedRange.startId === p.id) {
-                  const subIsCollapsed = collapsedOutlines.has(matchedRange.sub.id);
-                  cardsWrap.appendChild(el('div', {
-                    style: { display: 'flex', alignItems: 'center', padding: '2px 4px', marginTop: '2px', marginBottom: '2px', fontSize: '12px', fontWeight: 'bold', color: '#B8860B', cursor: 'pointer' },
-                    onClick: () => {
-                      if (subIsCollapsed) collapsedOutlines.delete(matchedRange.sub.id);
-                      else collapsedOutlines.add(matchedRange.sub.id);
-                      renderPanel();
-                    }
-                  }, [
-                    el('span', { text: subIsCollapsed ? '▸' : '▾', style: { fontSize: '10px', marginRight: '4px', width: '12px', display: 'inline-block' } }),
-                    el('span', { text: `📁 ${matchedRange.sub.text} (子)` })
-                  ]));
-                }
-              } else {
-                // 不属于任何子大纲，作为普通卡片渲染
-                const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
+              if (matchedSubOutline) {
+                // 如果是子大纲的起点，画出子大纲头部占位
+                const subIsCollapsed = collapsedOutlines.has(matchedSubOutline.id);
                 cardsWrap.appendChild(el('div', {
-                  class: 'sortable-item',
-                  'data-id': p.id,
-                  draggable: 'true',
-                  style: {
-                    display: 'flex', alignItems: 'center', padding: '2px 4px', background: 'var(--card)',
-                    border: '1px solid rgba(0,0,0,0.05)', borderRadius: '4px', cursor: 'grab', fontSize: '12px', lineHeight: '1.2'
+                  style: { display: 'flex', alignItems: 'center', padding: '2px 4px', marginTop: '2px', marginBottom: '2px', fontSize: '12px', fontWeight: 'bold', color: '#B8860B', cursor: 'pointer' },
+                  onClick: () => {
+                    if (subIsCollapsed) collapsedOutlines.delete(matchedSubOutline.id);
+                    else collapsedOutlines.add(matchedSubOutline.id);
+                    renderPanel();
                   }
                 }, [
-                  el('span', { text: '📄', style: { marginRight: '4px', opacity: 0.6 } }),
-                  el('span', { text: pText.substring(0, 20), style: { flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
+                  el('span', { text: subIsCollapsed ? '▸' : '▾', style: { fontSize: '10px', marginRight: '4px', width: '12px', display: 'inline-block' } }),
+                  el('span', { text: `📁 ${matchedSubOutline.text} (子)` })
                 ]));
+
+                // 注意：子大纲内部的卡片，会在最后的 buildTree 递归里自己渲染，这里跳过即可。
+              } else {
+                // 检查这张卡片是否已经被囊括进某个子大纲的 cardIds 里了
+                // 如果被囊括了，父大纲就不画它，避免重复
+                let isInsideSubOutline = false;
+                for (const sub of childOutlines) {
+                  const sl = sub.links && sub.links[0];
+                  if (sl) {
+                    if (sl.cardIds && sl.cardIds.includes(p.id)) {
+                      isInsideSubOutline = true; break;
+                    } else if (!sl.cardIds && sl.startId && sl.endId) {
+                      // 老数据兼容：检查是否在物理区间内
+                      const si = currentPoints.findIndex(cp => cp.id === sl.startId);
+                      const ei = currentPoints.findIndex(cp => cp.id === sl.endId);
+                      const currIdx = currentPoints.findIndex(cp => cp.id === p.id);
+                      if (si !== -1 && ei !== -1 && currIdx >= Math.min(si, ei) && currIdx <= Math.max(si, ei)) {
+                        isInsideSubOutline = true; break;
+                      }
+                    }
+                  }
+                }
+
+                if (!isInsideSubOutline) {
+                  // 不属于任何子大纲，作为普通卡片渲染
+                  const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
+                  cardsWrap.appendChild(el('div', {
+                    class: 'sortable-item',
+                    'data-id': p.id,
+                    draggable: 'true',
+                    style: {
+                      display: 'flex', alignItems: 'center', padding: '2px 4px', background: 'var(--card)',
+                      border: '1px solid rgba(0,0,0,0.05)', borderRadius: '4px', cursor: 'grab', fontSize: '12px', lineHeight: '1.2'
+                    }
+                  }, [
+                    el('span', { text: '📄', style: { marginRight: '4px', opacity: 0.6 } }),
+                    el('span', { text: pText.substring(0, 20), style: { flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
+                  ]));
+                }
               }
-            }
+            });
+
             if (cardsWrap.children.length > 0) {
               outlineContainer.appendChild(cardsWrap);
             }
@@ -413,44 +443,69 @@ window.openCardSorter = function (folderId) {
             return;
           }
 
-          // 保存顺序（补齐未渲染/折叠在大纲里的卡片，保证一张都不丢）
+          // 3. 保存卡片物理顺序（补齐未渲染/折叠在大纲里的卡片，保证一张都不丢）
           (store.getPoints(folderId) || []).forEach(p => {
             if (newOrderIds.indexOf(p.id) === -1) newOrderIds.push(p.id);
           });
           store.reorderPoints(folderId, newOrderIds);
 
-          // 重新计算大纲边界
+          // ================= 4. 核心补丁：重新计算大纲起止边界 =================
           const updatedOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
           let outlineChanged = false;
 
           updatedOutlines.forEach(outline => {
-            const startId = outline.links && outline.links[0] ? outline.links[0].startId : null;
-            const endId = outline.links && outline.links[0] ? outline.links[0].endId : null;
-
-            if (startId && newOrderIds.includes(startId)) {
-              const sIdx = newOrderIds.indexOf(startId);
-              const eIdx = newOrderIds.indexOf(endId);
-              if (eIdx !== -1) {
-                const minIdx = Math.min(sIdx, eIdx);
-                const maxIdx = Math.max(sIdx, eIdx);
-                outline.links = [{
-                  startId: newOrderIds[minIdx],
-                  startName: (store.getPoint(newOrderIds[minIdx])?.content || '').replace(/<[^>]+>/g, '').substring(0, 10),
-                  startType: 'point',
-                  endId: newOrderIds[maxIdx],
-                  endName: (store.getPoint(newOrderIds[maxIdx])?.content || '').replace(/<[^>]+>/g, '').substring(0, 10),
-                  endType: 'point'
-                }];
-                outlineChanged = true;
+            // 拿原本大纲里的所有卡片ID
+            let originalCardIds = new Set();
+            (outline.links || []).forEach(l => {
+              if (l.cardIds && Array.isArray(l.cardIds)) {
+                l.cardIds.forEach(id => originalCardIds.add(id));
+              } else {
+                if (l.startId) originalCardIds.add(l.startId);
+                if (l.endId) originalCardIds.add(l.endId);
               }
+            });
+
+            if (originalCardIds.size === 0) return;
+
+            // 根据最新排序后的 newOrderIds，找出这些卡片现在的先后顺序
+            const currentCardsInOrder = newOrderIds.filter(id => originalCardIds.has(id));
+
+            if (currentCardsInOrder.length > 0) {
+              // 更新起止点
+              const newStartId = currentCardsInOrder[0];
+              const newEndId = currentCardsInOrder[currentCardsInOrder.length - 1];
+
+              // 提取名字备用
+              const getPName = (id) => {
+                const p = store.getPoint(id);
+                return p ? (p.content || '').replace(/<[^>]+>/g, '').substring(0, 10) : '';
+              };
+
+              // 强制重写 links（保留 cardIds，让新起止点生效）
+              outline.links = [{
+                startId: newStartId,
+                startName: getPName(newStartId),
+                startType: 'point',
+                endId: newEndId,
+                endName: getPName(newEndId),
+                endType: 'point',
+                cardIds: currentCardsInOrder // 关键：让 cardIds 跟着新的顺序走
+              }];
+              outlineChanged = true;
+            } else {
+              // 如果原来的卡片全被删光了，直接清空大纲关联
+              outline.links = [];
+              outlineChanged = true;
             }
           });
 
           if (outlineChanged) {
             localStorage.setItem('kg_custom_outlines', JSON.stringify(updatedOutlines));
+            // 触发侧边栏大纲和主界面刷新事件
+            window.dispatchEvent(new Event('kg-outline-changed'));
           }
 
-          toastSuccess('排版已保存');
+          toastSuccess('排版已保存，大纲范围已同步');
           mask.remove();
           refreshFolderView();
         }
@@ -1470,13 +1525,29 @@ export function renderFolderDetail({ params, query }) {
     customOutlines.forEach(outline => {
       const startIds = [];
       const endIds = [];
+
+      // 收集当前大纲所有 links 的起止点和 cardIds
+      const allCardIdsInLinks = new Set();
       (outline.links || []).forEach(link => {
         if (link.startType === 'point' && link.startId) startIds.push(link.startId);
         if (link.endType === 'point' && link.endId) endIds.push(link.endId);
+        if (link.cardIds && Array.isArray(link.cardIds)) {
+          link.cardIds.forEach(id => allCardIdsInLinks.add(id));
+        }
       });
 
       const matchedCards = [];
-      if (startIds.length > 0 && endIds.length > 0) {
+
+      // 如果有 cardIds，直接按 ID 精准抓取（完全不受终点被删的影响）
+      if (allCardIdsInLinks.size > 0) {
+        points.forEach(p => {
+          if (allCardIdsInLinks.has(p.id)) {
+            matchedCards.push(p);
+          }
+        });
+      }
+      // 老数据兜底，按起止点切
+      else if (startIds.length > 0 && endIds.length > 0) {
         const startIndex = points.findIndex(p => p.id === startIds[0]);
         const endIndex = points.findIndex(p => p.id === endIds[0]);
 
@@ -1494,7 +1565,9 @@ export function renderFolderDetail({ params, query }) {
             const descNode = customOutlines.find(o => o.id === descId);
             if (descNode && descNode.links) {
               descNode.links.forEach(link => {
-                if (link.startType === 'point' && link.startId && link.endType === 'point' && link.endId) {
+                if (link.cardIds && link.cardIds.length > 0) {
+                  link.cardIds.forEach(id => occupiedByDescendants.add(id));
+                } else if (link.startType === 'point' && link.startId && link.endType === 'point' && link.endId) {
                   const dStart = points.findIndex(p => p.id === link.startId);
                   const dEnd = points.findIndex(p => p.id === link.endId);
                   if (dStart !== -1 && dEnd !== -1) {
@@ -1516,7 +1589,6 @@ export function renderFolderDetail({ params, query }) {
         }
         // 如果索引断裂（卡片被挤飞了），强行用 ID 把卡片拽回来！
         else {
-          // 哪怕只剩一张卡片还在数据里，也死死绑住，绝不让大纲变空！
           const startCard = points.find(p => p.id === startIds[0]);
           const endCard = points.find(p => p.id === endIds[0]);
 
@@ -1531,7 +1603,7 @@ export function renderFolderDetail({ params, query }) {
         if (p) matchedCards.push(p);
       }
 
-      // 终极兜底：如果算出来还是空的，把链接里关联的所有点全捞出来
+      // 如果算出来还是空的，把链接里关联的所有点全捞出来
       if (matchedCards.length === 0) {
         const allLinkedIds = new Set([...startIds, ...endIds]);
         points.forEach(p => {
@@ -1539,6 +1611,7 @@ export function renderFolderDetail({ params, query }) {
         });
       }
 
+      // 先存进 meta
       outlineMeta[outline.id] = { outline, matchedCards };
     });
 
@@ -1561,56 +1634,120 @@ export function renderFolderDetail({ params, query }) {
     const renderedOutlines = new Set();
 
     function buildOutlineBox(outline, depth) {
-      // 只拦截 ID，不拦截名字
-      if (renderedOutlines.has(outline.id)) {
-        return null;
-      }
-
+      if (renderedOutlines.has(outline.id)) return null;
       const meta = outlineMeta[outline.id];
       if (!meta) return null;
 
-      // 标记为已渲染
       renderedOutlines.add(outline.id);
 
-      const kids = (outlineChildMap[outline.id] || [])
-        .map(child => buildOutlineBox(child, depth + 1))
-        .filter(Boolean);
+      // 1. 找子大纲（基于正确的 parentId）
+      const childOutlines = customOutlines.filter(o => (o.parentId || o.parentOutlineId) === outline.id);
 
-      // 处理隐藏大纲（showOnList === false）
-      if (outline.showOnList === false) {
-        const flatWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '0' } });
-        if (meta.matchedCards && meta.matchedCards.length > 0) {
-          meta.matchedCards.forEach(p => {
-            const cardDom = pointCard(p, folderId);
-            if (cardDom) {
-              cardDom.style.setProperty('margin', '0', 'important');
-              cardDom.style.setProperty('padding', '0', 'important');
-              cardDom.style.setProperty('border', 'none', 'important');
-              cardDom.style.setProperty('border-bottom', '1px solid rgba(0,0,0,0.05)', 'important');
-              cardDom.style.setProperty('border-radius', '0', 'important');
-              cardDom.style.setProperty('box-shadow', 'none', 'important');
-              cardDom.style.setProperty('width', '100%', 'important');
-              cardDom.style.setProperty('background', 'transparent', 'important');
+      // 2. 收集子大纲包含的卡片ID，父大纲将跳过它们
+      const childCardIds = new Set();
+      childOutlines.forEach(o => {
+        (o.links || []).forEach(l => {
+          if (l.cardIds && Array.isArray(l.cardIds)) {
+            l.cardIds.forEach(id => childCardIds.add(id));
+          } else {
+            const p = store.getPoints(folderId).find(pt => pt.content === o.text);
+            if (p) childCardIds.add(p.id);
+
+            if (l.startType === 'point' && l.startId) childCardIds.add(l.startId);
+            if (l.endType === 'point' && l.endId) childCardIds.add(l.endId);
+          }
+        });
+      });
+
+      // 3. 递归渲染子大纲 DOM，并记录子大纲对应的 order 值，用于精准插入
+      const kids = [];
+      const kidOrderMap = new Map(); // order 值 -> 子大纲 DOM
+
+      childOutlines.forEach(childOutline => {
+        // 在渲染之前，先检查子大纲里的卡片是不是全被删了
+        let validSubCards = [];
+        const allFolderPoints = (store.getPoints(folderId) || []).filter(p => !p.deletedAt).sort((a, b) => (a.order || 0) - (b.order || 0));
+
+        (childOutline.links || []).forEach(l => {
+          if (l.cardIds && Array.isArray(l.cardIds)) {
+            l.cardIds.forEach(id => {
+              const p = allFolderPoints.find(x => x.id === id);
+              if (p) validSubCards.push(p);
+            });
+          } else {
+            const p = store.getPoints(folderId).find(pt => pt.content === childOutline.text);
+            if (p && !validSubCards.find(v => v.id === p.id)) validSubCards.push(p);
+            if (l.startType === 'point' && l.startId) {
+              const startP = allFolderPoints.find(x => x.id === l.startId);
+              if (startP && !validSubCards.find(v => v.id === startP.id)) validSubCards.push(startP);
             }
-            flatWrap.appendChild(cardDom);
-          });
-        }
-        kids.forEach(k => flatWrap.appendChild(k));
-        return flatWrap;
-      }
+            if (l.endType === 'point' && l.endId) {
+              const endP = allFolderPoints.find(x => x.id === l.endId);
+              if (endP && !validSubCards.find(v => v.id === endP.id)) validSubCards.push(endP);
+            }
+          }
+        });
 
-      // 如果匹配到的卡片数量是 0，且没有子级，说明它彻底空了，直接销毁它！
-      if (meta.matchedCards.length === 0 && kids.length === 0) {
-        return null;
-      }
+        // 如果这个子大纲管辖的卡片一张都不剩了（被删光了）
+        if (validSubCards.length === 0) {
+          // 归到父大纲：不渲染这个子大纲，且无需做任何添加。父大纲会自动接管它剩下的卡片。
+          return;
+        }
+
+        // 边界顺延：根据现有卡片的顺序，重新确定起点和终点
+        validSubCards.sort((a, b) => (a.order || 0) - (b.order || 0));
+        const newStartCard = validSubCards[0];
+        const newEndCard = validSubCards[validSubCards.length - 1];
+
+        // 生成子大纲 DOM
+        const kidDom = buildOutlineBox(childOutline, depth + 1);
+        if (kidDom) {
+          kids.push(kidDom);
+          // 将子大纲的 order 锚定到最新的起点卡片上
+          kidOrderMap.set(newStartCard.order || 0, { dom: kidDom, id: newStartCard.id });
+        }
+      });
+
+      // 4. 父大纲自己的卡片（过滤掉子大纲包揽的）
+      const parentCards = meta.matchedCards.filter(c => !childCardIds.has(c.id));
+
+      if (parentCards.length === 0 && kids.length === 0) return null;
 
       const boxCollapsed = localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true';
-      const shell = el('div', { style: { position: 'relative', paddingRight: '0', marginRight: '0', width: '100%', boxSizing: 'border-box' } });
+      const shell = el('div', { id: `outline-box-${outline.id}`, style: { position: 'relative', width: '100%', boxSizing: 'border-box' } });
 
       const outlineBox = el('div', {
-        style: { border: 'none', borderLeft: '3px solid rgba(255, 209, 102, 0.8)', borderBottom: '1px solid rgba(255, 209, 102, 0.3)', borderRadius: '0', margin: '0', padding: '0', background: 'transparent', overflow: 'hidden', width: '100%', boxSizing: 'border-box' }
+        id: `outline-inner-${outline.id}`,
+        style: { borderLeft: '3px solid rgba(255, 209, 102, 0.8)', borderBottom: '1px solid rgba(255, 209, 102, 0.3)', borderRadius: '0', margin: '0', padding: '0', background: 'transparent', overflow: 'hidden', width: '100%', boxSizing: 'border-box' }
       });
       shell.appendChild(outlineBox);
+
+      // 递归计算当前大纲包含的全部卡片（含所有子大纲的卡片）
+      const getTotalCardCount = (currentOutline) => {
+        let count = 0;
+        // 获取当前大纲真正匹配到的卡片（不包含子大纲剔除的）
+        const currentMeta = outlineMeta[currentOutline.id];
+        if (currentMeta && currentMeta.matchedCards) {
+          // 但要注意，currentMeta 里其实包含了子大纲的卡片，我们要去重统计
+        }
+
+        // 更稳妥的做法：直接收集当前大纲和所有子孙大纲的 cardIds 汇总去重
+        const allIds = new Set();
+        const collectIds = (o) => {
+          (o.links || []).forEach(l => {
+            if (l.cardIds && Array.isArray(l.cardIds)) {
+              l.cardIds.forEach(id => allIds.add(id));
+            } else {
+              if (l.startType === 'point' && l.startId) allIds.add(l.startId);
+              if (l.endType === 'point' && l.endId) allIds.add(l.endId);
+            }
+          });
+          // 递归子大纲
+          customOutlines.filter(child => (child.parentId || child.parentOutlineId) === o.id).forEach(collectIds);
+        };
+        collectIds(currentOutline);
+        return allIds.size;
+      };
 
       // 表头
       outlineBox.appendChild(el('div', {
@@ -1626,22 +1763,40 @@ export function renderFolderDetail({ params, query }) {
           el('span', { text: outline.text })
         ]),
         el('span', {
-          text: `包含 ${meta.matchedCards.length} 张卡片`,
+          text: `包含 ${getTotalCardCount(outline)} 张卡片`, // 这里换成了递归统计
           style: { fontSize: '10px', background: 'rgba(255, 255, 255, 0.6)', color: '#B8860B', padding: '0px 5px', borderRadius: '10px', fontWeight: 'normal' }
         })
       ]));
 
       if (!boxCollapsed) {
-        // 渲染卡片
-        if (meta.matchedCards.length > 0) {
-          // 加上专属 class 和 data 属性，用于拖拽识别
-          const cardsContainer = el('div', {
-            class: 'outline-cards-container',
-            'data-outline-id': outline.id,
-            style: { padding: '0', margin: '0', width: '100%', display: 'flex', flexDirection: 'column', gap: '0', background: 'transparent', boxSizing: 'border-box', minHeight: '10px' }
-          });
-          meta.matchedCards.forEach(p => {
-            const cardDom = pointCard(p, folderId);
+        const cardsContainer = el('div', {
+          class: 'outline-cards-container',
+          'data-outline-id': outline.id,
+          style: { display: 'flex', flexDirection: 'column', gap: '0', width: '100%' }
+        });
+
+        // 获取所有渲染的节点（父级卡片 + 子大纲），并按 order 混合排序
+        const renderItems = [];
+
+        // 放入父级普通卡片
+        parentCards.forEach(p => {
+          renderItems.push({ type: 'card', order: p.order || 0, data: p });
+        });
+
+        // 放入子大纲
+        kidOrderMap.forEach((kid, order) => {
+          renderItems.push({ type: 'kid', order: order, data: kid.dom });
+        });
+
+        // 按照 order 升序排序，这就是最终混合渲染的顺序
+        renderItems.sort((a, b) => a.order - b.order);
+
+        // 依次渲染
+        renderItems.forEach(item => {
+          if (item.type === 'kid') {
+            cardsContainer.appendChild(item.data);
+          } else {
+            const cardDom = pointCard(item.data, folderId);
             if (cardDom) {
               cardDom.style.setProperty('margin', '0', 'important');
               cardDom.style.setProperty('padding', '0', 'important');
@@ -1652,23 +1807,12 @@ export function renderFolderDetail({ params, query }) {
               cardDom.style.setProperty('width', '100%', 'important');
               cardDom.style.setProperty('box-sizing', 'border-box', 'important');
               cardDom.style.setProperty('background', 'transparent', 'important');
-              const innerCard = cardDom.querySelector('.card');
-              if (innerCard) {
-                innerCard.style.setProperty('margin', '0', 'important');
-                innerCard.style.setProperty('padding-left', '4px', 'important');
-                innerCard.style.setProperty('padding-right', '4px', 'important');
-                innerCard.style.setProperty('background', 'transparent', 'important');
-              }
+              cardsContainer.appendChild(cardDom);
             }
-            cardsContainer.appendChild(cardDom);
-          });
-          outlineBox.appendChild(cardsContainer);
-        }
+          }
+        });
 
-        // 渲染子级
-        if (kids.length > 0) {
-          outlineBox.appendChild(el('div', { style: { padding: '0', display: 'flex', flexDirection: 'column', gap: '0', width: '100%' } }, kids));
-        }
+        outlineBox.appendChild(cardsContainer);
       } else if (kids.length > 0) {
         outlineBox.appendChild(el('div', { text: `${kids.length} 个子级（已折叠）`, style: { padding: '2px 6px', fontSize: '10px', color: '#B8860B' } }));
       }

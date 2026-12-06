@@ -425,7 +425,7 @@ export function startFocusListMode(points, chapterId) {
   };
   updateQueue(); // 初始化队列
 
-  // 保留：清空所有卡片样式的辅助函数
+  // 清空所有卡片样式的辅助函数
   const clearAllCards = () => {
     document.querySelectorAll('.card').forEach(c => {
       // 暴力清空所有样式（直接干掉行内样式的优先级）

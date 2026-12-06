@@ -1488,11 +1488,18 @@ window.openOutlineManagerGlobal = function () {
     const finalName = name.trim();
     if (isDuplicateName(finalName, parentId)) return toastError('同级目录下已存在同名大纲');
 
+    // 自动从当前 URL 提取文件夹 ID，赋给大纲
+    let currentFolderId = null;
+    if (window.location.hash.includes('#/folder/')) {
+      currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
+    }
+
     const newNode = {
       // 加入随机后缀，防止 Date.now() 在同一毫秒内生成相同 ID
       id: 'ol_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
       text: finalName,
       parentId: parentId,
+      taskId: currentFolderId, // 自动绑定到当前所在文件夹
       collapsed: false,
       showOnList: true,
       links: []
@@ -1523,6 +1530,13 @@ window.openOutlineManagerGlobal = function () {
     localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
 
     renderManager();
+    // 通知侧边栏和底层页面实时刷新
+    if (typeof window.renderSidebar === 'function') {
+      window.renderSidebar();
+    }
+    window.dispatchEvent(new Event('kg-outline-changed'));
+
+    toastSuccess(`大纲「${finalName}」已创建`);
   };
 
   // 编辑弹窗
@@ -1580,11 +1594,16 @@ window.openOutlineManagerGlobal = function () {
 
     let availableTasks = allTasks.filter(t => t.parentId === currentFolderId);
 
+    // ================= 父大纲范围限制 =================
     if (parentOutline) {
       const parentPointsSet = new Set();
+
+      // 优先使用父大纲的 cardIds 来限制子大纲可选范围
       if (parentOutline.links && parentOutline.links.length > 0) {
         parentOutline.links.forEach(link => {
-          if (link.startType === 'point' && link.endType === 'point' && link.startId && link.endId) {
+          if (link.cardIds && link.cardIds.length > 0) {
+            link.cardIds.forEach(id => parentPointsSet.add(id));
+          } else if (link.startType === 'point' && link.endType === 'point' && link.startId && link.endId) {
             const startIdx = availablePoints.findIndex(p => p.id === link.startId);
             const endIdx = availablePoints.findIndex(p => p.id === link.endId);
             if (startIdx !== -1 && endIdx !== -1) {
@@ -1603,6 +1622,7 @@ window.openOutlineManagerGlobal = function () {
       availableTasks = [];
     }
 
+    // ================= 剔除已被其他大纲占用的卡片 =================
     const isCreatingSubOutline = !!parentOutline;
     if (!isCreatingSubOutline) {
       const occupiedIds = new Set();
@@ -1610,13 +1630,17 @@ window.openOutlineManagerGlobal = function () {
         if (o.id === node.id) return;
         if (!o.links) return;
         o.links.forEach(link => {
-          if (link.startType === 'point' && link.startId) occupiedIds.add(link.startId);
-          if (link.endType === 'point' && link.endId) occupiedIds.add(link.endId);
-          if (link.startType === 'point' && link.startId && link.endType === 'point' && link.endId) {
-            const sIdx = availablePoints.findIndex(p => p.id === link.startId);
-            const eIdx = availablePoints.findIndex(p => p.id === link.endId);
-            if (sIdx !== -1 && eIdx !== -1) {
-              availablePoints.slice(Math.min(sIdx, eIdx), Math.max(sIdx, eIdx) + 1).forEach(p => occupiedIds.add(p.id));
+          if (link.cardIds && link.cardIds.length > 0) {
+            link.cardIds.forEach(id => occupiedIds.add(id));
+          } else {
+            if (link.startType === 'point' && link.startId) occupiedIds.add(link.startId);
+            if (link.endType === 'point' && link.endId) occupiedIds.add(link.endId);
+            if (link.startType === 'point' && link.startId && link.endType === 'point' && link.endId) {
+              const sIdx = availablePoints.findIndex(p => p.id === link.startId);
+              const eIdx = availablePoints.findIndex(p => p.id === link.endId);
+              if (sIdx !== -1 && eIdx !== -1) {
+                availablePoints.slice(Math.min(sIdx, eIdx), Math.max(sIdx, eIdx) + 1).forEach(p => occupiedIds.add(p.id));
+              }
             }
           }
         });
@@ -1656,12 +1680,132 @@ window.openOutlineManagerGlobal = function () {
 
       if (step === 'end') {
         footer.appendChild(el('button', {
-          class: 'btn btn-sm btn-primary', text: '确认关联', onClick: () => {
+          class: 'btn btn-sm btn-primary', text: '下一步：选择范围', onClick: () => {
             if (!tempEnd) return toastError('请选择终点');
-            if (!node.links) node.links = [];
-            node.links.push({ startId: tempStart.id, startName: tempStart.name, startType: tempStart.type, endId: tempEnd.id, endName: tempEnd.name, endType: tempEnd.type });
-            selectorMask.remove();
-            if (onComplete) onComplete();
+
+            // 1. 提取起止点之间的所有卡片
+            const sIdx = availablePoints.findIndex(p => p.id === tempStart.id);
+            const eIdx = availablePoints.findIndex(p => p.id === tempEnd.id);
+            const minIdx = Math.min(sIdx, eIdx);
+            const maxIdx = Math.max(sIdx, eIdx);
+            const rangePoints = availablePoints.slice(minIdx, maxIdx + 1);
+
+            // 2. 创建范围选择弹窗
+            const rangeMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999999 } });
+            const rangeBox = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
+
+            // 记录选中的卡片 ID（默认全选）
+            const selectedRangeIds = new Set(rangePoints.map(p => p.id));
+
+            rangeBox.appendChild(el('h3', { text: '📋 确认大纲包含范围', style: { fontSize: '15px', margin: '0 0 8px 0', fontWeight: 'bold' } }));
+            rangeBox.appendChild(el('div', { text: '请勾选要包含在此大纲中的卡片：', style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' } }));
+
+            // 全选/非全选按钮
+            rangeBox.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
+              el('button', {
+                class: 'btn btn-sm btn-ghost', text: '全选', style: { flex: '1', height: '24px', fontSize: '12px' }, onClick: () => {
+                  rangePoints.forEach(p => selectedRangeIds.add(p.id));
+                  renderRangeList();
+                }
+              }),
+              el('button', {
+                class: 'btn btn-sm btn-ghost', text: '非全选', style: { flex: '1', height: '24px', fontSize: '12px' }, onClick: () => {
+                  selectedRangeIds.clear();
+                  renderRangeList();
+                }
+              })
+            ]));
+
+            const listWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '250px', overflowY: 'auto', border: '1px solid #eee', padding: '6px', borderRadius: '6px', background: 'var(--bg)' } });
+
+            const renderRangeList = () => {
+              listWrap.innerHTML = '';
+              rangePoints.forEach(p => {
+                const isChecked = selectedRangeIds.has(p.id);
+                const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
+
+                // 起点和终点强制选中，不允许取消
+                const isEdge = p.id === tempStart.id || p.id === tempEnd.id;
+
+                listWrap.appendChild(el('label', {
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 8px', cursor: isEdge ? 'not-allowed' : 'pointer',
+                    background: isEdge ? 'rgba(142, 202, 230, 0.1)' : 'transparent',
+                    borderRadius: '4px', fontSize: '13px', opacity: isEdge ? 0.8 : 1
+                  }
+                }, [
+                  el('input', {
+                    type: 'checkbox',
+                    checked: isChecked,
+                    disabled: isEdge,
+                    style: { width: '14px', height: '14px', margin: 0 },
+                    onChange: (e) => {
+                      if (isEdge) return;
+                      if (e.target.checked) selectedRangeIds.add(p.id);
+                      else selectedRangeIds.delete(p.id);
+                    }
+                  }),
+                  el('span', { text: isEdge ? `[${p.id === tempStart.id ? '起点' : '终点'}] ` : '', style: { color: 'var(--primary)', fontWeight: 'bold' } }),
+                  el('span', { text: pText.substring(0, 25) + (pText.length > 25 ? '...' : ''), style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
+                ]));
+              });
+            };
+
+            renderRangeList();
+            rangeBox.appendChild(listWrap);
+
+            // 底部按钮
+            rangeBox.appendChild(el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' } }, [
+              el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: () => rangeMask.remove() }),
+              el('button', {
+                class: 'btn btn-sm btn-primary', text: '确认并保存', onClick: () => {
+                  if (!node.links) node.links = [];
+
+                  // 不仅存起点终点，把中间涉及的所有卡片 ID 全部算出来
+                  let allLinkedIds = [];
+                  // 如果 tempStart 和 tempEnd 之间存在卡片序列，全量抓取
+                  if (tempStart && tempStart.type === 'point' && tempEnd && tempEnd.type === 'point') {
+                      const allPts = store.getPoints() || [];
+                      const startIdx = allPts.findIndex(x => x.id === tempStart.id);
+                      const endIdx = allPts.findIndex(x => x.id === tempEnd.id);
+                      if (startIdx !== -1 && endIdx !== -1) {
+                          const min = Math.min(startIdx, endIdx), max = Math.max(startIdx, endIdx);
+                          allLinkedIds = allPts.slice(min, max + 1).map(p => p.id);
+                      }
+                  } else {
+                      // 如果起点终点相同，或有一边是文件夹，直接按单点处理
+                      if (tempStart && tempStart.type === 'point') allLinkedIds.push(tempStart.id);
+                      if (tempEnd && tempEnd.type === 'point' && tempEnd.id !== tempStart?.id) allLinkedIds.push(tempEnd.id);
+                  }
+
+                  node.links.push({
+                    startId: tempStart.id,
+                    startName: tempStart.name,
+                    startType: tempStart.type,
+                    endId: tempEnd.id,
+                    endName: tempEnd.name,
+                    endType: tempEnd.type,
+                    cardIds: allLinkedIds // 把整个区间的卡片 ID 数组全存进去
+                  });
+
+                  // 1. 强行落盘
+                  localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+
+                  rangeMask.remove();
+                  selectorMask.remove();
+                  if (onComplete) onComplete();
+
+                  // 通知侧边栏和底层页面实时刷新
+                  if (typeof window.renderSidebar === 'function') window.renderSidebar();
+                  window.dispatchEvent(new Event('kg-outline-changed'));
+
+                  toastSuccess('范围已保存');
+                }
+              })
+            ]));
+
+            rangeMask.appendChild(rangeBox);
+            document.body.appendChild(rangeMask);
           }
         }));
       }
@@ -1697,8 +1841,19 @@ window.openOutlineManagerGlobal = function () {
             onMouseLeave: (e) => { if (!pSelected) e.currentTarget.style.background = 'transparent'; },
             onClick: () => {
               const selected = { id: p.id, name: pText.substring(0, 20), type: 'point' };
-              if (step === 'start') { tempStart = selected; step = 'end'; renderSelector(); }
-              else { tempEnd = selected; renderSelector(); }
+if (step === 'start') { 
+  tempStart = selected; 
+  step = 'end'; 
+  renderSelector(); 
+} else { 
+  tempEnd = selected; 
+  renderSelector(); 
+}
+// 增加防御：如果点到了文件夹，直接提示并 return
+if (p.isFolder) {
+    toastError('不能将文件夹作为大纲的起止点！');
+    return;
+}
             }
           }, [
             el('span', { text: '📄', style: { marginRight: '6px' } }),
@@ -2183,6 +2338,11 @@ window.openOutlineManagerGlobal = function () {
 
                   saveOutline();
                   renderManager();
+
+                  // 强行通知侧边栏刷新
+                  if (typeof window.renderSidebar === 'function') window.renderSidebar();
+                  window.dispatchEvent(new Event('kg-outline-changed'));
+
                   toastSuccess('已删除');
 
                   window.__renderedCardIds = null;
@@ -2249,20 +2409,16 @@ window.openOutlineManagerGlobal = function () {
         onClick: () => {
           // 将树状结构强制深度优先压平
           const flattenTree = (parentId = null, result = []) => {
-            // 找到该层级下的所有子节点
             const children = outlineData.filter(n => (n.parentId || null) === parentId);
             children.forEach(child => {
-              result.push(child); // 先把自己放进数组
-              flattenTree(child.id, result); // 再递归找它的子节点
+              result.push(child);
+              flattenTree(child.id, result);
             });
             return result;
           };
 
-          // 找出所有游离的节点（父级被删了的孤儿节点）
           const allNodes = flattenTree(null);
           const orphanNodes = outlineData.filter(n => !allNodes.includes(n));
-
-          // 重新组合（有序的树 + 游离节点放最后）
           outlineData = [...allNodes, ...orphanNodes];
 
           // 1. 强行落盘
@@ -2271,6 +2427,10 @@ window.openOutlineManagerGlobal = function () {
           // 2. 关闭弹窗
           msk.remove();
           if (typeof mgrMask !== 'undefined') mgrMask.remove();
+
+          // 通知侧边栏和底层页面实时刷新
+          if (typeof window.renderSidebar === 'function') window.renderSidebar();
+          window.dispatchEvent(new Event('kg-outline-changed'));
 
           // 3. 页面刷新
           const view = document.getElementById('view');

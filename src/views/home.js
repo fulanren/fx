@@ -493,7 +493,7 @@ export function renderHome() {
 
             box.appendChild(el('h3', { text: '📁 文件夹排序', style: { marginTop: 0, marginBottom: '12px', fontSize: '15px', textAlign: 'center' } }));
 
-            // 修复排版拥挤：增大间距，撑开高度
+            // 增大间距，撑开高度
             const options = [
               { id: 'manual', text: '✋ 手动排序 (保持原状)', desc: '保留原有的手动顺序' },
               { id: 'size_desc', text: '📦 大小 (大 → 小)', desc: '字数最多的文件夹排前面' },
@@ -619,6 +619,7 @@ export function renderSidebar() {
   }
 
   tree.innerHTML = '';
+  const processedOutlineIds = new Set();
 
   // ============ 1. 侧边栏小组件设置 ============
   let config = { errorBookPos: 'bottom', countdownPos: 'bottom', countdownSize: 'medium' };
@@ -665,7 +666,6 @@ export function renderSidebar() {
   const folderContainer = document.createElement('div');
   folderContainer.style.cssText = 'margin-top: 6px; padding: 0 4px;';
 
-  // [FIX-6] 实时从 store 获取最新数据，确保删除后立即生效
   const tasks = store.getTasks();
   const taskIds = new Set(tasks.map(t => t.id));
 
@@ -685,10 +685,27 @@ export function renderSidebar() {
   }
 
   const seen = new Set();
-  const INDENT = 6; // 统一缩进常量
+  const INDENT = 6;
 
   // --- 渲染卡片/知识点行 ---
   const renderPointRow = (p, depth) => {
+    // 在画卡片前，强制检查这张卡是否属于某个已折叠的大纲
+    try {
+      const allOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+      const collapsedState = JSON.parse(localStorage.getItem('kg_outline_collapsed_sidebar') || '[]');
+      for (const outline of allOutlines) {
+        // 只要当前大纲被折叠了
+        if (collapsedState.includes(outline.id) || localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true') {
+          // 且这张卡片属于这个大纲，直接罢工不画了
+          const isInside = (outline.links || []).some(l =>
+            (l.cardIds && l.cardIds.includes(p.id)) ||
+            (l.startId === p.id) || (l.endId === p.id)
+          );
+          if (isInside) return;
+        }
+      }
+    } catch (e) { }
+
     const hasExpl = !!(p.explanation && String(p.explanation).trim() !== '');
     const isOpen = openPoints.includes(p.id);
 
@@ -731,15 +748,27 @@ export function renderSidebar() {
     if (seen.has(task.id)) return;
     seen.add(task.id);
 
-    const isFolded = collapsed.includes(task.id);
-    const hasSub = tasks.some(t => effectiveParent(t) === task.id) || pointsOfTask(task.id).length > 0;
+    const renderedPointIds = new Set();
+    const handledOutlineIds = new Set();
 
+    const isFolded = collapsed.includes(task.id);
+
+    const myOutlines = (() => {
+      try {
+        const all = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+        return all.filter(o => o.taskId === task.id);
+      } catch (e) { return []; }
+    })();
+
+    const hasPoints = pointsOfTask(task.id).length > 0;
+    const hasSub = tasks.some(t => effectiveParent(t) === task.id);
+    const hasContent = hasSub || hasPoints || myOutlines.length > 0;
+
+    // 文件夹行
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 6px;padding-left:' + (depth * INDENT) + 'px;cursor:pointer;font-size:13px;color:var(--text);border-radius:4px;transition:all 0.15s;margin: 1px 0;background:transparent;';
-
     row.onmouseenter = () => { row.style.background = 'rgba(0,0,0,0.04)'; };
     row.onmouseleave = () => { row.style.background = 'transparent'; };
-
     row.onclick = (e) => {
       e.stopPropagation();
       navigate('#/folder/' + task.id);
@@ -748,11 +777,11 @@ export function renderSidebar() {
 
     const arrow = document.createElement('span');
     arrow.style.cssText = 'width:12px;text-align:center;color:var(--text-2);font-size:9px;user-select:none;flex-shrink:0;transition:transform 0.2s;';
-    arrow.textContent = hasSub ? (isFolded ? '▸' : '▾') : '';
-    arrow.onclick = (e) => { e.stopPropagation(); if (hasSub) toggleFold(task.id); };
+    arrow.textContent = hasContent ? (isFolded ? '▸' : '▾') : '';
+    arrow.onclick = (e) => { e.stopPropagation(); if (hasContent) toggleFold(task.id); };
 
     const folderIcon = document.createElement('span');
-    folderIcon.textContent = '📁'; // 永远显示黄色文件夹
+    folderIcon.textContent = '📁';
     folderIcon.style.cssText = 'font-size:12px;flex-shrink:0;margin-right:2px;';
 
     const name = document.createElement('span');
@@ -766,13 +795,231 @@ export function renderSidebar() {
 
     if (isFolded) return;
 
+    // 渲染子文件夹
     renderChildren(task.id, depth + 1);
-    pointsOfTask(task.id).forEach(p => renderPointRow(p, depth + 1));
+
+    const taskPoints = pointsOfTask(task.id);
+
+    // 收集被大纲收纳的卡片 ID
+    const outlineCardIds = new Set();
+    myOutlines.forEach(o => {
+      (o.links || []).forEach(l => {
+        if (l.cardIds && Array.isArray(l.cardIds)) {
+          l.cardIds.forEach(id => outlineCardIds.add(id));
+        } else {
+          if (l.startType === 'point' && l.startId) outlineCardIds.add(l.startId);
+          if (l.endType === 'point' && l.endId) outlineCardIds.add(l.endId);
+        }
+      });
+    });
+
+    // 画大纲头部
+    const renderOutlineHeader = (outline, targetDepth) => {
+      // 同时读取两个状态，只要有一个是折叠的，就判定为折叠
+      let state = [];
+      try { state = JSON.parse(localStorage.getItem('kg_outline_collapsed_sidebar') || '[]'); } catch (e) { }
+      const isOutlineCollapsed = state.includes(outline.id) || localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true';
+
+      const indentBox = document.createElement('div');
+      indentBox.style.cssText = `padding-left: ${targetDepth * INDENT + 12}px; width: 100%; box-sizing: border-box;`;
+
+      const outlineRow = document.createElement('div');
+      outlineRow.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 6px;cursor:pointer;font-size:12px;color:#B8860B;border-radius:4px;transition:all 0.15s;margin: 1px 0;background:transparent;font-weight:500;';
+      outlineRow.onmouseenter = () => { outlineRow.style.background = 'rgba(255, 209, 102, 0.15)'; };
+      outlineRow.onmouseleave = () => { outlineRow.style.background = 'transparent'; };
+
+      const outlineArrow = document.createElement('span');
+      outlineArrow.style.cssText = 'width:12px;text-align:center;color:#B8860B;font-size:9px;user-select:none;flex-shrink:0;';
+      outlineArrow.textContent = isOutlineCollapsed ? '▸' : '▾';
+
+      outlineArrow.onclick = (e) => {
+        e.stopPropagation();
+
+        // 同时切换侧边栏和主界面的状态
+        let state = [];
+        try { state = JSON.parse(localStorage.getItem('kg_outline_collapsed_sidebar') || '[]'); } catch (e) { }
+        const set = new Set(state);
+
+        let isNowCollapsed = false;
+        if (set.has(outline.id)) {
+          set.delete(outline.id);
+          isNowCollapsed = false;
+        } else {
+          set.add(outline.id);
+          isNowCollapsed = true;
+        }
+        localStorage.setItem('kg_outline_collapsed_sidebar', JSON.stringify([...set]));
+        localStorage.setItem('kg_outline_collapsed_' + outline.id, isNowCollapsed ? 'true' : 'false');
+
+        // 1. 刷新左侧侧边栏
+        renderSidebar();
+
+        // 2. 强制刷新右侧主界面
+        if (typeof window.renderFolderGlobal === 'function') {
+          window.renderFolderGlobal();
+        } else if (typeof window.__currentFolderRefresh === 'function') {
+          window.__currentFolderRefresh();
+        } else {
+          window.dispatchEvent(new HashChangeEvent('hashchange'));
+        }
+      };
+
+      const outlineName = document.createElement('span');
+      outlineName.textContent = outline.text || '未命名大纲';
+      outlineName.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+
+      outlineRow.appendChild(outlineArrow);
+      outlineRow.appendChild(outlineName);
+
+      outlineRow.onclick = (e) => {
+        e.stopPropagation();
+        navigate('#/folder/' + task.id);
+        setTimeout(() => {
+          const targetEl = document.getElementById('outline-inner-' + outline.id) || document.getElementById('outline-box-' + outline.id);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            targetEl.style.transition = 'background 0.5s';
+            targetEl.style.background = 'rgba(255, 209, 102, 0.5)';
+            setTimeout(() => { targetEl.style.background = ''; }, 1500);
+          }
+        }, 300);
+        if (window.innerWidth < 1024) document.body.classList.remove('sidebar-open');
+      };
+
+      indentBox.appendChild(outlineRow);
+      folderContainer.appendChild(indentBox);
+    };
+
+    // 画大纲里的卡片
+    const renderOutlineCards = (outline, targetDepth) => {
+      let state = [];
+      try { state = JSON.parse(localStorage.getItem('kg_outline_collapsed_sidebar') || '[]'); } catch (e) { }
+
+      // 只要侧边栏或主界面标记了折叠，直接不画！
+      if (state.includes(outline.id) || localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true') return;
+
+      const linkedIds = new Set();
+      (outline.links || []).forEach(l => {
+        if (l.cardIds && Array.isArray(l.cardIds)) {
+          l.cardIds.forEach(id => linkedIds.add(id));
+        } else {
+          if (l.startType === 'point' && l.startId) linkedIds.add(l.startId);
+          if (l.endType === 'point' && l.endId) linkedIds.add(l.endId);
+        }
+      });
+
+      linkedIds.forEach(cardId => {
+        const realCard = store.getPoint(cardId);
+        if (realCard && !renderedPointIds.has(realCard.id)) {
+          renderedPointIds.add(realCard.id);
+          renderPointRow(realCard, targetDepth);
+        }
+      });
+    };
+
+    // 2. 开始按顺序遍历卡片并渲染
+    const renderedCardIds = new Set();
+
+    // 2. 开始按顺序遍历卡片并渲染
+    taskPoints.forEach(p => {
+      // 如果这张卡片已经被渲染（无论是被父大纲、子大纲还是普通卡片），直接跳过
+      if (renderedPointIds.has(p.id)) return;
+
+      // 1. 找它是不是某个子大纲的“起点”
+      const childOutline = myOutlines.find(o =>
+        (o.links || []).some(l => l.startType === 'point' && l.startId === p.id)
+      );
+
+      // 2. 找它有没有“父大纲”
+      const parentOutline = myOutlines.find(o =>
+        (o.links || []).some(l => l.cardIds && l.cardIds.includes(p.id))
+      );
+
+      // --- 情况 A：它是某个子大纲的起点 ---
+      if (childOutline && !handledOutlineIds.has(childOutline.id)) {
+        handledOutlineIds.add(childOutline.id);
+        renderOutlineHeader(childOutline, depth + 1);
+
+        // 渲染子大纲里的卡片（重点：渲染时直接塞入 renderedPointIds 集合）
+        (childOutline.links || []).forEach(l => {
+          if (l.cardIds && Array.isArray(l.cardIds)) {
+            l.cardIds.forEach(id => {
+              if (!renderedPointIds.has(id)) {
+                const realCard = store.getPoint(id);
+                if (realCard) {
+                  renderedPointIds.add(id); // 标记已渲染
+                  renderPointRow(realCard, depth + 2);
+                }
+              }
+            });
+          } else {
+            if (l.startId && !renderedPointIds.has(l.startId)) {
+              const realCard = store.getPoint(l.startId);
+              if (realCard) {
+                renderedPointIds.add(l.startId);
+                renderPointRow(realCard, depth + 2);
+              }
+            }
+            if (l.endId && !renderedPointIds.has(l.endId)) {
+              const realCard = store.getPoint(l.endId);
+              if (realCard) {
+                renderedPointIds.add(l.endId);
+                renderPointRow(realCard, depth + 2);
+              }
+            }
+          }
+        });
+        return;
+      }
+
+      // --- 情况 B：它是父大纲里的卡片，但父大纲还没画过 ---
+      if (parentOutline && !handledOutlineIds.has(parentOutline.id) && parentOutline.id !== childOutline?.id) {
+        handledOutlineIds.add(parentOutline.id);
+        renderOutlineHeader(parentOutline, depth + 1);
+
+        // 渲染父大纲里的卡片
+        (parentOutline.links || []).forEach(l => {
+          if (l.cardIds && Array.isArray(l.cardIds)) {
+            l.cardIds.forEach(id => {
+              if (!renderedPointIds.has(id)) {
+                const realCard = store.getPoint(id);
+                if (realCard) {
+                  renderedPointIds.add(id);
+                  renderPointRow(realCard, depth + 2);
+                }
+              }
+            });
+          } else {
+            if (l.startId && !renderedPointIds.has(l.startId)) {
+              const realCard = store.getPoint(l.startId);
+              if (realCard) {
+                renderedPointIds.add(l.startId);
+                renderPointRow(realCard, depth + 2);
+              }
+            }
+            if (l.endId && !renderedPointIds.has(l.endId)) {
+              const realCard = store.getPoint(l.endId);
+              if (realCard) {
+                renderedPointIds.add(l.endId);
+                renderPointRow(realCard, depth + 2);
+              }
+            }
+          }
+        });
+        return;
+      }
+
+      // --- 情况 C：它是普通卡片 ---
+      if (!parentOutline && !childOutline) {
+        renderedPointIds.add(p.id); // 标记已渲染
+        renderPointRow(p, depth + 1);
+      }
+    });
   };
 
   renderChildren(null, 0);
 
-  // [FIX-5b] 补挂逻辑：严格限定为"parentId 成环"的文件夹
+  // 补挂逻辑
   const taskMap = new Map(tasks.map(t => [t.id, t]));
   const inCycle = (t) => {
     let cur = t, guard = 0;

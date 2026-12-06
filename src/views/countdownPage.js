@@ -165,7 +165,7 @@ export function renderCountdownPage() {
     const current = cd || { id: crypto.randomUUID(), name: '', date: '', target: '' };
 
     const mask = el('div', { class: 'confirm-mask' });
-    const nameInput = el('input', { type: 'text', value: current.name, placeholder: '如：2026 国考', style: { width: '100%', marginBottom: '12px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
+    const nameInput = el('input', { type: 'text', value: current.name, placeholder: '如：2026 **', style: { width: '100%', marginBottom: '12px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
     const dateInput = el('input', { type: 'date', value: current.date, style: { width: '100%', marginBottom: '12px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
     const targetInput = el('input', { type: 'text', value: current.target || '', placeholder: '如：行测 70+', style: { width: '100%', marginBottom: '16px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
 

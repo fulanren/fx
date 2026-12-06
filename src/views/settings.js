@@ -1531,7 +1531,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
               includeImagesInDoc,
               imageExportVersion,
               Array.from(selectedPointIds),
-              exportStylesState // 👈 传入我们在弹窗顶部定义好的新变量
+              exportStylesState // 传入我们在弹窗顶部定义好的新变量
             );
           }
         })
@@ -2213,7 +2213,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
   // 首次加载应用一次自定义背景状态
   setTimeout(() => {
     doc.body.focus();
-    updateIframeBg(); 
+    updateIframeBg();
     updateStatus();
   }, 100);
 
@@ -3555,7 +3555,7 @@ async function doImportFile(file, mask) {
   mask.remove();
 
   if (ext === 'zip') {
-    // 👉 走原有 ZIP 恢复逻辑
+    // 走原有 ZIP 恢复逻辑
     doImportParse(file, el('div'));
   }
   else if (ext === 'json') {
@@ -3934,7 +3934,7 @@ async function mergeImportedData(tasks, chapters, points) {
         chapterId: finalTaskId,
         updatedAt: new Date().toISOString()
       });
-      return; // 👈 注意：在 forEach 里，return 就等同于 continue，直接进入下一张卡片
+      return; // 注意：在 forEach 里，return 就等同于 continue，直接进入下一张卡片
     }
 
     // 附名模式
