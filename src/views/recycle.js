@@ -239,35 +239,49 @@ export function renderRecycle() {
         return 0;
       });
 
-      items.forEach(item => {
+      items.forEach((item, index) => {
         const isExpanded = expandedButtons.has(item.id);
         const p = item.payload || {};
+        const isSelected = selected.has(item.id);
 
-        // 提取内容文字
         const titleText = (p.name || p.content || p.id || '未命名').replace(/<[^>]+>/g, '').substring(0, 30);
-        // 计算剩余天数
         const diffDays = item.deletedAt ? Math.max(0, 30 - Math.floor((Date.now() - new Date(item.deletedAt).getTime()) / (1000 * 60 * 60 * 24))) : 30;
 
         const card = el('div', {
           style: {
             display: 'flex', alignItems: 'center',
-            // 取消两端对齐，让左侧和右侧自然靠拢
-            background: 'var(--card)',
-            padding: '6px 10px', // 缩小上下左右内边距
-            borderRadius: '6px',
-            border: '1px solid rgba(0,0,0,0.04)', marginBottom: '6px',
-            boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
+            background: isSelected ? 'rgba(142, 202, 230, 0.15)' : 'var(--card)',
+            padding: '6px 10px',
+            borderRadius: '0px', // 彻底扁平
+            border: 'none',
+            // 底边加上极细的红线
+            borderBottom: '1px solid rgba(239, 71, 111, 0.25)',
+            marginBottom: '0px',
+            boxShadow: 'none',
+            cursor: multiMode ? 'pointer' : 'default',
+            transition: 'background 0.2s'
+          },
+          onClick: () => {
+            if (multiMode) {
+              if (isSelected) selected.delete(item.id);
+              else selected.add(item.id);
+              renderRecycle();
+            }
           }
         }, [
-          // 左侧：图标 + 标题
+          // 左侧：图标 + 标题 (批量模式下显示复选框)
           el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flex: '1', minWidth: '0' } }, [
-            el('span', { text: type === 'point' ? '📄' : (type === 'task' ? '📁' : '🖼️'), style: { fontSize: '14px', opacity: '0.6' } }),
+            multiMode ? el('input', {
+              type: 'checkbox',
+              checked: isSelected,
+              style: { margin: 0, pointerEvents: 'none' },
+              readOnly: true
+            }) : el('span', { text: type === 'point' ? '📄' : (type === 'task' ? '📁' : '🖼️'), style: { fontSize: '14px', opacity: '0.6' } }),
             el('span', { text: titleText, style: { fontSize: '13px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
           ]),
 
           // 右侧操作区
-          el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '0', marginLeft: '10px' } }, [
-            // 常驻：余X天
+          !multiMode ? el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '0', marginLeft: '10px' } }, [
             el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px' } }),
 
             isExpanded ? el('button', {
@@ -296,7 +310,7 @@ export function renderRecycle() {
                 renderRecycle();
               }
             })
-          ])
+          ]) : null
         ]);
         view.appendChild(card);
       });
