@@ -11,6 +11,12 @@ const selected = new Set();
 let searchKeyword = '';
 let searchScope = 'all'; // 'all' | 'name' | 'type' | 'path'
 
+// 在文件顶部或 renderRecycle 外部定义全局折叠状态（如果你原来没有的话）
+let isPointListCollapsed = false;
+let isTaskListCollapsed = false;
+let expandedButtons = new Set();
+let recycleSortType = 'deletedAt_desc'; // 记录当前排序方式，默认最新删除置顶
+
 export function renderRecycle() {
   const view = document.getElementById('view');
   clear(view);
@@ -45,31 +51,13 @@ export function renderRecycle() {
 
   // ===== 顶部工具栏 =====
   const toolbar = el('div', {
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: '6px',
-      flexWrap: 'wrap',
-      marginBottom: '6px',
-    }
+    style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' }
   });
 
-  // 搜索范围下拉
   const scopeSelect = el('select', {
     value: searchScope,
-    style: {
-      padding: '5px 6px',
-      fontSize: '12px',
-      border: '1px solid var(--border)',
-      borderRadius: '6px',
-      background: 'var(--bg-1)',
-      color: 'var(--text-1)',
-      flexShrink: 0,
-    },
-    onChange: (e) => {
-      searchScope = e.target.value;
-      renderRecycle();
-    },
+    style: { padding: '5px 6px', fontSize: '12px', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg-1)', color: 'var(--text-1)', flexShrink: 0 },
+    onChange: (e) => { searchScope = e.target.value; renderRecycle(); },
   }, [
     el('option', { value: 'all', text: '全部' }),
     el('option', { value: 'name', text: '名称' }),
@@ -78,25 +66,13 @@ export function renderRecycle() {
   ]);
   toolbar.appendChild(scopeSelect);
 
-  // 搜索输入框
   const searchInput = el('input', {
     type: 'text',
     placeholder: searchScope === 'all' ? '搜索名称/类型/路径...' :
       searchScope === 'name' ? '搜索名称...' :
         searchScope === 'type' ? '搜索类型...' : '搜索路径...',
     value: searchKeyword,
-    style: {
-      flex: '1',
-      minWidth: '120px',
-      maxWidth: '220px',
-      padding: '5px 10px',
-      fontSize: '13px',
-      border: '1px solid var(--border)',
-      borderRadius: '6px',
-      outline: 'none',
-      background: 'var(--bg-1)',
-      color: 'var(--text-1)',
-    },
+    style: { flex: '1', minWidth: '120px', maxWidth: '220px', padding: '5px 10px', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '6px', outline: 'none', background: 'var(--bg-1)', color: 'var(--text-1)' },
     onInput: (e) => {
       searchKeyword = e.target.value;
       renderRecycle();
@@ -104,54 +80,33 @@ export function renderRecycle() {
       if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
     },
     onKeydown: (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        jumpToFirstMatch();
-      }
+      if (e.key === 'Enter') { e.preventDefault(); jumpToFirstMatch(); }
     },
   });
   toolbar.appendChild(searchInput);
 
-  // 清空按钮
   if (searchKeyword) {
     toolbar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost',
-      text: '✕',
-      style: { padding: '4px 8px', flexShrink: 0 },
-      onClick: () => {
-        searchKeyword = '';
-        renderRecycle();
-      },
+      class: 'btn btn-sm btn-ghost', text: '✕', style: { padding: '4px 8px', flexShrink: 0 },
+      onClick: () => { searchKeyword = ''; renderRecycle(); },
     }));
   }
 
-  // 统计文字
   toolbar.appendChild(el('div', {
     style: { fontSize: '12px', color: 'var(--text-2)', flex: '1', minWidth: '0', textAlign: 'right' },
-    text: multiMode
-      ? `已选 ${selected.size} / ${filtered.length} 项`
-      : (keyword ? `找到 ${filtered.length} / ${bin.length} 项` : `共 ${bin.length} 项`)
+    text: multiMode ? `已选 ${selected.size} / ${filtered.length} 项` : (keyword ? `找到 ${filtered.length} / ${bin.length} 项` : `共 ${bin.length} 项`)
   }));
 
-  // 批量模式按钮
   if (multiMode) {
-    toolbar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost', text: '全选',
-      onClick: () => { filtered.forEach(i => selected.add(i.id)); renderRecycle(); },
-    }));
-    toolbar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost', text: '非全选',
-      onClick: () => { selected.clear(); renderRecycle(); },
-    }));
+    toolbar.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { filtered.forEach(i => selected.add(i.id)); renderRecycle(); } }));
+    toolbar.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '非全选', onClick: () => { selected.clear(); renderRecycle(); } }));
     toolbar.appendChild(el('button', {
       class: 'btn btn-sm btn-primary', text: '批量恢复',
       onClick: () => {
         if (selected.size === 0) { alert('请先勾选'); return; }
         selected.forEach(id => store.restoreRecycle(id));
         toastSuccess(`已恢复 ${selected.size} 项`);
-        selected.clear();
-        multiMode = false;
-        renderRecycle();
+        selected.clear(); multiMode = false; renderRecycle();
       },
     }));
     toolbar.appendChild(el('button', {
@@ -161,23 +116,68 @@ export function renderRecycle() {
         if (await confirmBox({ title: '批量删除', message: `彻底删除选中的 ${selected.size} 项？无法恢复`, danger: true, confirmText: '删除' })) {
           selected.forEach(id => store.purgeRecycle(id));
           toastSuccess(`已删除 ${selected.size} 项`);
-          selected.clear();
-          multiMode = false;
-          renderRecycle();
+          selected.clear(); multiMode = false; renderRecycle();
         }
       },
     }));
-    toolbar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost', text: '完成',
-      onClick: () => { multiMode = false; selected.clear(); renderRecycle(); },
-    }));
+    toolbar.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '完成', onClick: () => { multiMode = false; selected.clear(); renderRecycle(); } }));
   } else {
     toolbar.appendChild(el('button', {
       class: 'btn btn-sm btn-ghost', text: '☑ 批量',
       onClick: () => { multiMode = true; renderRecycle(); },
     }));
-  }
 
+    // 排序按钮
+    toolbar.appendChild(el('button', {
+      class: 'btn btn-sm btn-ghost', text: '⇅ 排序',
+      style: { marginLeft: '6px' },
+      onClick: () => {
+        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
+        const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
+        const close = () => mask.remove();
+
+        const doSort = (type) => {
+          recycleSortType = type;
+          close();
+          renderRecycle();
+        };
+
+        box.appendChild(el('h3', { text: '🗑️ 回收站排序', style: { marginTop: 0, marginBottom: '12px', fontSize: '15px', textAlign: 'center', color: 'var(--text-1)' } }));
+
+        const options = [
+          { id: 'deletedAt_desc', text: '⏱️ 删除 (最新优先)', desc: '刚删除的排前面' },
+          { id: 'deletedAt_asc', text: '⏱️ 删除 (最旧优先)', desc: '快过期的排前面' },
+          { id: 'name_asc', text: '🔤 名称 (拼音 A-Z)', desc: '拼音升序' },
+          { id: 'name_desc', text: '🔤 名称 (拼音 Z-A)', desc: '拼音降序' },
+          { id: 'size_desc', text: '📦 大小 (大 → 小)', desc: '字数最多的排前面' },
+          { id: 'size_asc', text: '📦 大小 (小 → 大)', desc: '字数最少的排前面' }
+        ];
+
+        const scrollWrap = el('div', { style: { maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', paddingRight: '2px' } });
+
+        options.forEach(opt => {
+          scrollWrap.appendChild(el('button', {
+            class: 'btn btn-ghost',
+            style: {
+              width: '100%', justifyContent: 'center', alignItems: 'flex-start', flexDirection: 'column',
+              padding: '6px 12px', border: '1px solid rgba(0,0,0,0.06)', height: 'auto !important', minHeight: '44px',
+              lineHeight: '1.4', boxSizing: 'border-box', borderRadius: '8px', background: 'var(--bg-card)'
+            },
+            onClick: () => doSort(opt.id)
+          }, [
+            el('div', { text: opt.text, style: { fontSize: '14px', fontWeight: '600', color: 'var(--text-1)', marginBottom: '2px' } }),
+            el('div', { text: opt.desc, style: { fontSize: '11px', color: 'var(--text-2)' } })
+          ]));
+        });
+
+        box.appendChild(scrollWrap);
+        box.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { width: '100%', marginTop: '12px', height: '32px', fontSize: '13px' }, onClick: close }));
+        mask.appendChild(box);
+        mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+        document.body.appendChild(mask);
+      }
+    }));
+  }
   view.appendChild(toolbar);
 
   // ===== 无搜索结果 =====
@@ -195,20 +195,123 @@ export function renderRecycle() {
 
   for (const [type, items] of Object.entries(groups)) {
     if (!items || items.length === 0) continue;
-    view.appendChild(el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)', margin: '6px 0 3px' }, text: (TYPE_LABEL[type] || type) + `（${items.length}）` }));
-    items.forEach(item => view.appendChild(recycleCard(item)));
+
+    const isCollapsed = (type === 'task' || type === 'chapter') ? isTaskListCollapsed : isPointListCollapsed;
+
+    // 分组标题（可展收）
+    view.appendChild(el('div', {
+      style: { display: 'flex', alignItems: 'center', cursor: 'pointer', padding: '8px 0', userSelect: 'none' },
+      onClick: () => {
+        if (type === 'task' || type === 'chapter') isTaskListCollapsed = !isTaskListCollapsed;
+        else isPointListCollapsed = !isPointListCollapsed;
+        renderRecycle();
+      }
+    }, [
+      el('span', { text: isCollapsed ? '▸' : '▾', style: { fontSize: '12px', color: 'var(--text-2)', marginRight: '6px' } }),
+      el('span', { text: (TYPE_LABEL[type] || type) + `（${items.length}）`, style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' } })
+    ]));
+
+    if (!isCollapsed) {
+      // 【核心排序应用】
+      items.sort((a, b) => {
+        if (recycleSortType === 'deletedAt_desc') return new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0);
+        if (recycleSortType === 'deletedAt_asc') return new Date(a.deletedAt || 0) - new Date(b.deletedAt || 0);
+        if (recycleSortType === 'name_asc') {
+          const na = (a.payload?.name || a.payload?.content || a.id || '');
+          const nb = (b.payload?.name || b.payload?.content || b.id || '');
+          return na.localeCompare(nb, 'zh-CN');
+        }
+        if (recycleSortType === 'name_desc') {
+          const na = (a.payload?.name || a.payload?.content || a.id || '');
+          const nb = (b.payload?.name || b.payload?.content || b.id || '');
+          return nb.localeCompare(na, 'zh-CN');
+        }
+        if (recycleSortType === 'size_desc') {
+          const sa = (a.payload?.content || '').length + (a.payload?.explanation || '').length;
+          const sb = (b.payload?.content || '').length + (b.payload?.explanation || '').length;
+          return sb - sa;
+        }
+        if (recycleSortType === 'size_asc') {
+          const sa = (a.payload?.content || '').length + (a.payload?.explanation || '').length;
+          const sb = (b.payload?.content || '').length + (b.payload?.explanation || '').length;
+          return sa - sb;
+        }
+        return 0;
+      });
+
+      items.forEach(item => {
+        const isExpanded = expandedButtons.has(item.id);
+        const p = item.payload || {};
+
+        // 提取内容文字
+        const titleText = (p.name || p.content || p.id || '未命名').replace(/<[^>]+>/g, '').substring(0, 30);
+        // 计算剩余天数
+        const diffDays = item.deletedAt ? Math.max(0, 30 - Math.floor((Date.now() - new Date(item.deletedAt).getTime()) / (1000 * 60 * 60 * 24))) : 30;
+
+        const card = el('div', {
+          style: {
+            display: 'flex', alignItems: 'center',
+            // 取消两端对齐，让左侧和右侧自然靠拢
+            background: 'var(--card)',
+            padding: '6px 10px', // 缩小上下左右内边距
+            borderRadius: '6px',
+            border: '1px solid rgba(0,0,0,0.04)', marginBottom: '6px',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
+          }
+        }, [
+          // 左侧：图标 + 标题
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flex: '1', minWidth: '0' } }, [
+            el('span', { text: type === 'point' ? '📄' : (type === 'task' ? '📁' : '🖼️'), style: { fontSize: '14px', opacity: '0.6' } }),
+            el('span', { text: titleText, style: { fontSize: '13px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
+          ]),
+
+          // 右侧操作区
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '0', marginLeft: '10px' } }, [
+            // 常驻：余X天
+            el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px' } }),
+
+            isExpanded ? el('button', {
+              class: 'btn btn-sm', text: '恢复',
+              style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+              onClick: (e) => { e.stopPropagation(); store.restoreRecycle(item.id); toastSuccess('已恢复'); renderRecycle(); }
+            }) : null,
+            isExpanded ? el('button', {
+              class: 'btn btn-sm', text: '彻底删除',
+              style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+              onClick: async (e) => {
+                e.stopPropagation();
+                if (await confirmBox({ title: '彻底删除', message: '无法恢复，确定删除？', danger: true, confirmText: '删除' })) {
+                  store.purgeRecycle(item.id); toastSuccess('已删除'); renderRecycle();
+                }
+              }
+            }) : null,
+
+            el('button', {
+              class: 'btn btn-sm btn-ghost', text: isExpanded ? '×' : '⋮',
+              style: { width: '18px', height: '18px', minHeight: '18px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isExpanded ? '12px' : '14px', color: 'var(--text-2)', borderRadius: '4px' },
+              onClick: (e) => {
+                e.stopPropagation();
+                if (isExpanded) expandedButtons.delete(item.id);
+                else expandedButtons.add(item.id);
+                renderRecycle();
+              }
+            })
+          ])
+        ]);
+        view.appendChild(card);
+      });
+    }
   }
 
-  view.appendChild(el('div', { style: { marginTop: '10px', display: 'flex', gap: '8px' } }, [
+  // ===== 底部清空按钮 =====
+  view.appendChild(el('div', { style: { marginTop: '16px', display: 'flex', gap: '8px' } }, [
     el('button', {
-      class: 'btn btn-danger', text: '清空回收站', style: { flex: '1' },
+      class: 'btn btn-danger', text: '清空回收站', style: { flex: '1', height: '24px', minHeight: '24px', padding: '0', fontSize: '13px', borderRadius: '6px', background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', border: '1px solid rgba(239, 71, 111, 0.2)' },
       onClick: async () => {
         if (await confirmBox({ title: '清空回收站', message: '所有内容将永久删除，无法恢复', danger: true, confirmText: '清空' })) {
           store.emptyRecycle();
           toastSuccess('已清空');
-          multiMode = false;
-          selected.clear();
-          searchKeyword = '';
+          multiMode = false; selected.clear(); searchKeyword = ''; expandedButtons.clear();
           renderRecycle();
         }
       },
