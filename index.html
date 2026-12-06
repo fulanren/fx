@@ -26,11 +26,18 @@
 <body>
   <div id="app">
     <aside id="sidebar" class="hidden">
+      <!-- 顶部固定区 -->
       <div class="sidebar-head">
         <span>资料复习</span>
         <button id="sidebar-close" title="收起">✕</button>
       </div>
-      <div id="sidebar-tree"></div>
+
+      <!-- 下方滚动区 -->
+      <div id="sidebar-tree">
+        <!-- 树的内容由 JS 渲染在这里 -->
+      </div>
+
+      <!-- 拖拽调整宽度的把手 -->
       <div id="sidebar-resizer" title="拖动调整宽度"></div>
     </aside>
     <div id="main">
@@ -118,9 +125,9 @@
         window.__swDisabled = true;
       }
       if (!('serviceWorker' in navigator)) return;
-      
+
       // 默认关闭 Service Worker（若需开启离线缓存，可注释掉下面这一行 return）
-      if (true) return; 
+      if (true) return;
 
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').then(reg => {

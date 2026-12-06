@@ -2214,8 +2214,8 @@ window.openOutlineManagerGlobal = function () {
             style: { margin: 0, width: '14px', height: '14px', flexShrink: 0 },
             onChange: (e) => {
               e.stopPropagation();
-              if (e.target.checked) batchSelectedIds.add(node.id);
-              else batchSelectedIds.delete(node.id);
+              // 调用已有的联动函数，实现父选子选、父消子消
+              toggleSelectWithChildren(node.id, e.target.checked);
               renderManager();
             }
           }),
@@ -2349,7 +2349,7 @@ window.openOutlineManagerGlobal = function () {
                 if (window.confirm(msg)) {
                   const idsToRemove = new Set([node.id, ...descendants]);
 
-                  // 直接把包含的子大纲都删掉，它里面的卡片因为找不到大纲了，自然就变成游离卡片了。
+                  // 1. 只删除大纲数据，保留卡片
                   outlineData = outlineData.filter(n => !idsToRemove.has(n.id));
 
                   if (selectedOutlineId === node.id) selectedOutlineId = null;
@@ -2358,13 +2358,18 @@ window.openOutlineManagerGlobal = function () {
                   saveOutline();
                   renderManager();
 
-                  // 强行通知侧边栏刷新
+                  // 2. 强行通知侧边栏刷新
                   if (typeof window.renderSidebar === 'function') window.renderSidebar();
                   window.dispatchEvent(new Event('kg-outline-changed'));
 
                   toastSuccess('已删除');
 
+                  // 清空主界面渲染时的全局缓存
                   window.__renderedCardIds = null;
+                  if (window.__kgGroupedCardIds) {
+                    window.__kgGroupedCardIds.clear();
+                  }
+
                   if (typeof window.renderFolderGlobal === 'function') {
                     window.renderFolderGlobal();
                   } else if (window.location.hash.includes('/folder/')) {
@@ -2406,15 +2411,46 @@ window.openOutlineManagerGlobal = function () {
           if (batchSelectedIds.size === 0) return toastError('请先勾选要删除的大纲');
           const selectedOutlineIds = Array.from(batchSelectedIds).filter(id => outlineData.some(o => o.id === id));
           if (selectedOutlineIds.length === 0) return toastError('未选中任何大纲');
-          if (window.confirm(`确定删除选中的 ${selectedOutlineIds.length} 个大纲及其下属所有子级吗？`)) {
-            const getAllDescendants = (id) => { let res = []; const children = outlineData.filter(n => n.parentId === id); children.forEach(c => { res.push(c.id); res = res.concat(getAllDescendants(c.id)); }); return res; };
+
+          if (window.confirm(`确定删除选中的 ${selectedOutlineIds.length} 个大纲及其下属所有子级吗？\n\n它们包含的卡片将自动变为游离卡片。`)) {
+            // 1. 递归获取所有子孙节点
+            const getAllDescendants = (id) => {
+              let res = [];
+              const children = outlineData.filter(n => n.parentId === id);
+              children.forEach(c => { res.push(c.id); res = res.concat(getAllDescendants(c.id)); });
+              return res;
+            };
+
             let idsToRemove = new Set();
-            selectedOutlineIds.forEach(id => { idsToRemove.add(id); getAllDescendants(id).forEach(cid => idsToRemove.add(cid)); });
+            selectedOutlineIds.forEach(id => {
+              idsToRemove.add(id);
+              getAllDescendants(id).forEach(cid => idsToRemove.add(cid));
+            });
+
+            // 2. 只删除大纲数据（保留卡片）
             outlineData = outlineData.filter(n => !idsToRemove.has(n.id));
-            batchSelectedIds.clear(); saveOutline(); renderManager(); toastSuccess('已删除');
+            batchSelectedIds.clear();
+            saveOutline();
+            renderManager();
+
+            // 3. 通知侧边栏刷新
+            if (typeof window.renderSidebar === 'function') window.renderSidebar();
+            window.dispatchEvent(new Event('kg-outline-changed'));
+
+            toastSuccess('已删除');
+
+            // 清空主界面渲染时的全局缓存 
             window.__renderedCardIds = null;
-            if (typeof window.renderFolderGlobal === 'function') window.renderFolderGlobal();
-            else if (window.location.hash.includes('/folder/')) window.dispatchEvent(new HashChangeEvent('hashchange'));
+            if (window.__kgGroupedCardIds) {
+              window.__kgGroupedCardIds.clear();
+            }
+
+            // 4. 刷新主界面
+            if (typeof window.renderFolderGlobal === 'function') {
+              window.renderFolderGlobal();
+            } else if (window.location.hash.includes('/folder/')) {
+              window.dispatchEvent(new HashChangeEvent('hashchange'));
+            }
           }
         }
       }),

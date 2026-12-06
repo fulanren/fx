@@ -1424,10 +1424,18 @@ export function renderFolderDetail({ params, query }) {
 
       // 获取当前所有未删除的卡片 ID
       const validPointIds = new Set((store.getPoints() || []).map(p => p.id));
+      const allOutlineIds = new Set(rawOutlines.map(o => o.id));
 
-      // 过滤掉所有失效或“幽灵”大纲
+      // 过滤掉所有失效、孤儿或“幽灵”大纲
       const validOutlines = rawOutlines.filter(n => {
         if (!n.text) return false;
+
+        // 如果它的 parentId 不为空，但父大纲已经不存在了，直接判定为孤儿并废弃！
+        if (n.parentId && !allOutlineIds.has(n.parentId)) {
+          console.warn('自动清理残留的孤儿大纲:', n.text);
+          return false;
+        }
+
         if (!n.links || n.links.length === 0) {
           return rawOutlines.some(child => (child.parentId === n.id || child.parentOutlineId === n.id));
         }
@@ -1466,9 +1474,11 @@ export function renderFolderDetail({ params, query }) {
         console.log(`✅ 已自愈并强制拉回 ${fixedCount} 张被误移出大纲的卡片到文件夹 ${folderId}`);
       }
 
-      // 如果发现删除了卡片导致大纲失效，更新本地存储
+      // 如果发现删除了卡片或孤儿大纲，立刻更新本地存储
       if (validOutlines.length !== rawOutlines.length) {
         localStorage.setItem('kg_custom_outlines', JSON.stringify(validOutlines));
+        // 顺便通知侧边栏刷新一下
+        if (typeof window.renderSidebar === 'function') window.renderSidebar();
       }
 
       // 终极物理去重锁
@@ -1822,23 +1832,57 @@ export function renderFolderDetail({ params, query }) {
       return shell;
     }
 
-    // 只执行一次渲染，删掉下面多余的 customOutlines.forEach 循环
-    function renderOutlineLevel(pid, depth) {
-      (outlineChildMap[pid] || []).forEach(o => {
-        const box = buildOutlineBox(o, depth);
-        // 只在根层级挂载，子层级已经在 buildOutlineBox 里挂载好了
-        if (box && depth === 0) {
-          list.appendChild(box);
-        }
-      });
-    }
-    renderOutlineLevel(null, 0);
+    // 1. 准备混合渲染队列
+    const topLevelItems = [];
 
-    // 渲染剩余没有进入收纳盒的普通卡片
-    points.forEach(p => {
-      if (groupedCardIds && groupedCardIds.has(p.id)) return;
-      list.appendChild(pointCard(p, folderId));
+    // 2. 找出所有“不应该在任何其他大纲内部被渲染”的大纲
+    // 也就是：拥有 parentId，但父级不存在了（孤儿），或者根本没有任何 parentId 的大纲（顶级）
+    const allOutlineIds = new Set(customOutlines.map(o => o.id));
+
+    customOutlines.forEach(o => {
+      const pId = o.parentId || o.parentOutlineId;
+      // 如果它没有父级，或者它的父级是个幽灵（不存在了），那它就是我们要渲染的最外层大纲
+      if (!pId || !allOutlineIds.has(pId)) {
+        // 生成它的 DOM
+        const box = buildOutlineBox(o, 0);
+        if (box) {
+          // 计算这个大纲的最小 order
+          let minOrder = Infinity;
+          const allPts = store.getPoints(folderId) || [];
+          (o.links || []).forEach(l => {
+            let ids = [];
+            if (l.cardIds) ids = l.cardIds;
+            else { if (l.startId) ids.push(l.startId); if (l.endId) ids.push(l.endId); }
+            ids.forEach(id => {
+              const p = allPts.find(x => x.id === id);
+              if (p && p.order < minOrder) minOrder = p.order;
+            });
+          });
+
+          if (minOrder === Infinity) minOrder = 99999;
+          topLevelItems.push({ type: 'outline', order: minOrder, dom: box });
+        }
+      }
     });
+
+    // 3. 收集剩余没有进入任何大纲的普通卡片（游离卡片）
+    points.forEach(p => {
+      if (groupedCardIds && groupedCardIds.has(p.id)) return; // 被大纲吃掉的跳过
+      topLevelItems.push({ type: 'card', order: p.order || 0, data: p });
+    });
+
+    // 4. 按 order 物理混合排序
+    topLevelItems.sort((a, b) => a.order - b.order);
+
+    // 5. 依次渲染到列表中
+    topLevelItems.forEach(item => {
+      if (item.type === 'outline') {
+        list.appendChild(item.dom);
+      } else {
+        list.appendChild(pointCard(item.data, folderId));
+      }
+    });
+
     view.appendChild(list);
 
     // 在列表渲染完毕后，执行自动定位

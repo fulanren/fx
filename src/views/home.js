@@ -771,7 +771,13 @@ export function renderSidebar() {
     const myOutlines = (() => {
       try {
         const all = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
-        return all.filter(o => o.taskId === task.id);
+        const allIds = new Set(all.map(o => o.id));
+        // 过滤掉 parentId 存在但父级已经不存在的“孤儿大纲”
+        return all.filter(o => {
+          if (o.taskId !== task.id) return false;
+          if (o.parentId && !allIds.has(o.parentId)) return false; // 孤儿剔除
+          return true;
+        });
       } catch (e) { return []; }
     })();
 
