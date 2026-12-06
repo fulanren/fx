@@ -541,13 +541,20 @@ export function updatePoint(id, patch) {
   write(K.points, list);
   return list[i];
 }
+// ============ 单张删除（已合并清理逻辑） ============
 export function deletePoint(id) {
   const list = read(K.points);
   const p = list.find(x => x.id === id);
   if (!p) return;
+
   pushRecycle('point', p);
   p.deletedAt = now();
   write(K.points, list);
+
+  // 清理大纲绑定，防止侧边栏幽灵卡片
+  if (typeof cleanOutlinesForDeletedPoints === 'function') {
+    cleanOutlinesForDeletedPoints([id]);
+  }
 }
 
 // ============ 自评 ============
@@ -635,20 +642,8 @@ export function batchDeletePoints(ids) {
   write(K.points, list);
 
   // 清理大纲里对这些卡片的绑定，防止侧边栏“幽灵卡片”
-  cleanOutlinesForDeletedPoints(Array.from(deletedIds));
-}
-
-// ============ 单张删除（如果你有这个方法，也加上同样的清理逻辑） ============
-export function deletePoint(id) {
-  const list = read(K.points);
-  const p = list.find(x => x.id === id);
-  if (p) {
-    pushRecycle('point', p);
-    p.deletedAt = now();
-    write(K.points, list);
-
-    // 清理大纲绑定
-    cleanOutlinesForDeletedPoints([id]);
+  if (typeof cleanOutlinesForDeletedPoints === 'function') {
+    cleanOutlinesForDeletedPoints(Array.from(deletedIds));
   }
 }
 
