@@ -52,9 +52,6 @@ export async function render() {
     }
   }
 
-  // [融合] 已注册的 /chapter/:id 路由优先命中（新版章节页）；
-  // 若没有任何路由命中，再按稳定版旧逻辑把 /chapter/xxx 当文件夹 ID 改写到 /folder/xxx，
-  // 保证历史链接不 404。
   if (path.startsWith('/chapter/')) {
     const id = path.split('/')[2];
     if (id) {

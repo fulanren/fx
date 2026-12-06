@@ -2430,7 +2430,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         style: { padding: '0 4px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '20px' },
         onClick: (e) => { e.preventDefault(); openFavoriteManager(panel); }
       }),
-      // 2. 清除选中按钮（放在管理后面）
       // 2. 清除选中按钮（带确认框，深度清理）
       el('button', {
         class: 'btn btn-sm btn-ghost', text: '清除选中',

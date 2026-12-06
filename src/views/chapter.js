@@ -211,9 +211,18 @@ window.openCardSorter = function (folderId) {
 
     const buildTree = (parentId, depth = 0) => {
       const children = childMap[parentId] || [];
+
+      // 按大纲定义顺序排序
+      children.sort((a, b) => {
+        const aIdx = outlines.findIndex(o => o.id === a.id);
+        const bIdx = outlines.findIndex(o => o.id === b.id);
+        return aIdx - bIdx;
+      });
+
       children.forEach(outline => {
         const isCollapsed = collapsedOutlines.has(outline.id);
 
+        // 1. 渲染大纲标题
         const titleEl = el('div', {
           style: {
             display: 'flex', alignItems: 'center', paddingLeft: (depth * 10) + 'px',
@@ -231,40 +240,91 @@ window.openCardSorter = function (folderId) {
         ]);
         outlineContainer.appendChild(titleEl);
 
+        // 2. 渲染大纲内的内容
         if (!isCollapsed) {
-          const startId = outline.links && outline.links[0] ? outline.links[0].startId : null;
-          const endId = outline.links && outline.links[0] ? outline.links[0].endId : null;
+          const link = outline.links && outline.links[0];
+          const startId = link ? link.startId : null;
+          const endId = link ? link.endId : null;
+
           const startIndex = currentPoints.findIndex(p => p.id === startId);
           const endIndex = currentPoints.findIndex(p => p.id === endId);
 
           if (startIndex !== -1 && endIndex !== -1) {
-            const cards = currentPoints.slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1);
+            const minIdx = Math.min(startIndex, endIndex);
+            const maxIdx = Math.max(startIndex, endIndex);
+
+            // 收集所有子大纲的物理区间
+            const childOutlines = outlines.filter(o => o.parentId === outline.id);
+            const subRanges = childOutlines.map(sub => {
+              const sl = sub.links && sub.links[0];
+              if (sl && sl.startId && sl.endId) {
+                const si = currentPoints.findIndex(cp => cp.id === sl.startId);
+                const ei = currentPoints.findIndex(cp => cp.id === sl.endId);
+                if (si !== -1 && ei !== -1) {
+                  return { sub, min: Math.min(si, ei), max: Math.max(si, ei), startId: sl.startId };
+                }
+              }
+              return null;
+            }).filter(Boolean);
+
             const cardsWrap = el('div', {
               class: 'sortable-group',
               style: { paddingLeft: (depth * 10 + 16) + 'px', display: 'flex', flexDirection: 'column', gap: '2px', paddingBottom: '4px' }
             });
 
-            cards.forEach(p => {
-              const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
-              cardsWrap.appendChild(el('div', {
-                class: 'sortable-item',
-                'data-id': p.id,
-                draggable: 'true',
-                style: {
-                  display: 'flex', alignItems: 'center', padding: '2px 4px', background: 'var(--card)',
-                  border: '1px solid rgba(0,0,0,0.05)', borderRadius: '4px', cursor: 'grab', fontSize: '12px', lineHeight: '1.2'
+            // 3. 遍历物理卡片区间
+            for (let i = minIdx; i <= maxIdx; i++) {
+              const p = currentPoints[i];
+
+              // 检查这张卡片是否落入了某个子大纲的区间
+              const matchedRange = subRanges.find(r => i >= r.min && i <= r.max);
+
+              if (matchedRange) {
+                // 如果是子大纲的起点，画出子大纲头部；
+                // 如果是子大纲内部的卡片，直接忽略（交给下方的 buildTree 递归去画）
+                if (matchedRange.startId === p.id) {
+                  const subIsCollapsed = collapsedOutlines.has(matchedRange.sub.id);
+                  cardsWrap.appendChild(el('div', {
+                    style: { display: 'flex', alignItems: 'center', padding: '2px 4px', marginTop: '2px', marginBottom: '2px', fontSize: '12px', fontWeight: 'bold', color: '#B8860B', cursor: 'pointer' },
+                    onClick: () => {
+                      if (subIsCollapsed) collapsedOutlines.delete(matchedRange.sub.id);
+                      else collapsedOutlines.add(matchedRange.sub.id);
+                      renderPanel();
+                    }
+                  }, [
+                    el('span', { text: subIsCollapsed ? '▸' : '▾', style: { fontSize: '10px', marginRight: '4px', width: '12px', display: 'inline-block' } }),
+                    el('span', { text: `📁 ${matchedRange.sub.text} (子)` })
+                  ]));
                 }
-              }, [
-                el('span', { text: '📄', style: { marginRight: '4px', opacity: 0.6 } }),
-                el('span', { text: pText.substring(0, 20), style: { flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
-              ]));
-            });
-            outlineContainer.appendChild(cardsWrap);
+              } else {
+                // 不属于任何子大纲，作为普通卡片渲染
+                const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
+                cardsWrap.appendChild(el('div', {
+                  class: 'sortable-item',
+                  'data-id': p.id,
+                  draggable: 'true',
+                  style: {
+                    display: 'flex', alignItems: 'center', padding: '2px 4px', background: 'var(--card)',
+                    border: '1px solid rgba(0,0,0,0.05)', borderRadius: '4px', cursor: 'grab', fontSize: '12px', lineHeight: '1.2'
+                  }
+                }, [
+                  el('span', { text: '📄', style: { marginRight: '4px', opacity: 0.6 } }),
+                  el('span', { text: pText.substring(0, 20), style: { flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
+                ]));
+              }
+            }
+            if (cardsWrap.children.length > 0) {
+              outlineContainer.appendChild(cardsWrap);
+            }
           }
         }
+
+        // 4. 递归渲染子大纲
         buildTree(outline.id, depth + 1);
       });
     };
+
+    // 初始化调用
     buildTree('root', 0);
 
     if (outlineContainer.children.length === 0) {
@@ -1868,7 +1928,6 @@ function handleFolderToggle(taskId) {
     else collapsedFolders.add(taskId);
   }
 }
-
 
 // ================= 纯点击式位置调整逻辑（大纲安全版） =================
 window.isAdjustingOrder = false; // 标记是否处于调整模式

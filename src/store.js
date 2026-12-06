@@ -491,6 +491,9 @@ export function createPoint(patch) {
 
     content: patch.content || '未命名卡片',
     explanation: patch.explanation || '',
+    contentFormat: patch.contentFormat || 'html',        // （content 实际含 editor-link HTML）
+    explanationFormat: patch.explanationFormat || 'html',
+    outline: patch.outline || null,                      // 预留，大纲落地后用）
     imageIds: patch.imageIds || [],
     compositeImageIds: patch.compositeImageIds || [],
     files: patch.files || [],
@@ -516,6 +519,16 @@ export function updatePoint(id, patch) {
   const list = read(K.points);
   const i = list.findIndex(p => p.id === id);
   if (i < 0) return null;
+
+  // 改了 content/explanation 但没声明格式，按内容嗅探（兜老调用方）
+  if (patch.content !== undefined && patch.contentFormat === undefined) {
+    const s = String(patch.content || '');
+    patch.contentFormat = s.includes('<') ? 'html' : 'text';
+  }
+  if (patch.explanation !== undefined && patch.explanationFormat === undefined) {
+    const s = String(patch.explanation || '').trim();
+    patch.explanationFormat = (s.startsWith('<') || s.includes('class="')) ? 'html' : (s ? 'text' : 'html');
+  }
 
   // 如果更新了 taskId，顺手把 chapterId 也同步更新，保证双向兼容
   if (patch.taskId !== undefined) {
@@ -1276,6 +1289,7 @@ export function pasteData(targetId = null) {
 
 // ============ 垃圾清理引擎 ============
 export async function cleanOrphanImages() {
+  if (window.__importing) return 0;   // 导入期间冻结清理，防止图片被当孤儿删
   try {
     const { dbAll, dbDelete } = await import('./db.js'); // 动态引入避免循环依赖
 

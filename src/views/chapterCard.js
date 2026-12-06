@@ -240,7 +240,63 @@ export function pointCard(p, folderId) {
       flexShrink: 0
     }
   }, [
+    //  文件详情（放在编辑按钮前面）
+    el('button', {
+      class: 'btn btn-sm btn-ghost',
+      text: 'ⓘ',
+      title: '详情',
+      style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '14px', fontWeight: 'bold' },
+      onClick: (e) => {
+        e.stopPropagation();
+
+        // 1. 计算纯文本字数
+        const plainContent = (p.content || '').replace(/<[^>]+>/g, '');
+        const plainExplain = (p.explanation || '').replace(/<[^>]+>/g, '');
+        const totalChars = plainContent.length + plainExplain.length;
+
+        // 2. 估算体积 (字数 * 2 + 基础元数据 JSON)
+        const roughSize = (JSON.stringify(p).length) / 1024;
+        const sizeStr = roughSize > 1024 ? (roughSize / 1024).toFixed(2) + ' MB' : roughSize.toFixed(1) + ' KB';
+
+        // 3. 时间计算
+        const createTime = p.createdAt ? new Date(p.createdAt).toLocaleString() : '未知';
+        const updateTime = p.updatedAt ? new Date(p.updatedAt).toLocaleString() : createTime;
+
+        // 4. 附件数量
+        const imgCount = (p.imageIds || []).length + (p.compositeImageIds || []).length;
+        const pdfCount = (p.pdfFiles || []).length;
+
+        // 5. 弹出详情面板
+        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
+        const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+          el('h3', { text: '💡 卡片详情', style: { marginTop: 0, marginBottom: '12px', fontSize: '16px' } }),
+          el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' } }, [
+            el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '内容字数:', style: { color: 'var(--text-2)' } }), el('span', { text: `${plainContent.length} 字` })]),
+            el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '解释字数:', style: { color: 'var(--text-2)' } }), el('span', { text: `${plainExplain.length} 字` })]),
+            el('div', { style: { display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' } }, [el('span', { text: '总字数:', style: { color: 'var(--text-2)' } }), el('span', { text: `${totalChars} 字` })]),
+
+            (imgCount > 0 || pdfCount > 0) ? el('div', { style: { display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #eee', paddingTop: '8px' } }, [
+              el('span', { text: '包含附件:', style: { color: 'var(--text-2)' } }),
+              el('span', { text: `${imgCount > 0 ? imgCount + ' 图 ' : ''}${pdfCount > 0 ? pdfCount + ' PDF' : ''}` })
+            ]) : null,
+
+            el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '存储体积:', style: { color: 'var(--text-2)' } }), el('span', { text: sizeStr })]),
+            el('div', { style: { display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #eee', paddingTop: '8px' } }, [el('span', { text: '创建时间:', style: { color: 'var(--text-2)' } }), el('span', { text: createTime })]),
+            el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '最后修改:', style: { color: 'var(--text-2)' } }), el('span', { text: updateTime })]),
+          ]),
+          el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '16px' } }, [
+            el('button', { class: 'btn btn-sm btn-primary', text: '关闭', onClick: () => mask.remove() })
+          ])
+        ]);
+        mask.appendChild(box);
+        document.body.appendChild(mask);
+      }
+    }),
+
+    // 编辑按钮
     el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); navigate(`#/edit-point/${p.id}`); } }),
+
+    // 删除按钮
     el('button', { class: 'btn btn-sm btn-danger', text: '🗑 删除', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: async (e) => { e.stopPropagation(); if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) { store.deletePoint(p.id); toastSuccess('已移入回收站'); renderFolderDetail({ params: { taskId: folderId } }); const kgSb = window.renderSidebar || window.renderSidebarGlobal; if (typeof kgSb === 'function') kgSb(); } } }),
 
     // ================= 上移（带大纲隔离） =================
@@ -1442,6 +1498,53 @@ export function taskCard(task, currentFolderId, depth = 0) {
               }, 100);
             }
           }),
+          // 详情按钮（加在编辑按钮后面）
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            style: { padding: '0 6px', height: '24px', minHeight: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            title: '文件夹详情',
+            onClick: (e) => {
+              e.stopPropagation(); // 防止触发展开文件夹
+
+              // 1. 统计卡片和字数
+              const points = store.getPoints(task.id) || [];
+              let totalChars = 0;
+              points.forEach(p => {
+                const plainText = (p.content || '').replace(/<[^>]+>/g, '');
+                totalChars += plainText.length;
+              });
+
+              // 2. 估算体积
+              const roughSize = (JSON.stringify(points).length + JSON.stringify(task).length) / 1024;
+              const sizeStr = roughSize > 1024 ? (roughSize / 1024).toFixed(2) + ' MB' : roughSize.toFixed(1) + ' KB';
+
+              // 3. 时间兼容
+              const createTime = task.createdAt ? new Date(task.createdAt).toLocaleString() : '未知';
+              const updateTime = task.updatedAt ? new Date(task.updatedAt).toLocaleString() : createTime;
+
+              // 4. 弹窗详情
+              const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
+              const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+                el('h3', { text: '📁 文件夹详情', style: { marginTop: 0, marginBottom: '12px', fontSize: '16px' } }),
+                el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' } }, [
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '名称:', style: { color: 'var(--text-2)' } }), el('span', { text: task.name, fontWeight: 'bold' })]),
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '包含卡片:', style: { color: 'var(--text-2)' } }), el('span', { text: `${points.length} 张` })]),
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '总字数:', style: { color: 'var(--text-2)' } }), el('span', { text: `约 ${totalChars} 字` })]),
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '占用体积:', style: { color: 'var(--text-2)' } }), el('span', { text: sizeStr })]),
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #eee', paddingTop: '8px' } }, [el('span', { text: '创建时间:', style: { color: 'var(--text-2)' } }), el('span', { text: createTime })]),
+                  el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '最后修改:', style: { color: 'var(--text-2)' } }), el('span', { text: updateTime })]),
+                ]),
+                el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '16px' } }, [
+                  el('button', { class: 'btn btn-sm btn-primary', text: '知道了', onClick: () => mask.remove() })
+                ])
+              ]);
+              mask.appendChild(box);
+              document.body.appendChild(mask);
+            }
+          }, [
+            // 这里的 SVG 就是一个普通的 i (信息图标)
+            el('span', { innerHTML: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`, style: { display: 'flex', pointerEvents: 'none' } })
+          ]),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '📄',
             style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, title: '复制到...',

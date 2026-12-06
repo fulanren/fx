@@ -1,21 +1,18 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 let __b64Fired = false;
 export function migrate() {
-  // 存量瘦身与 schema 版本无关，必须放在 stored===SCHEMA_VERSION 的提前 return 之前，
-  // 否则老用户（版本号已是 1）永远不会触发迁移。
   if (!__b64Fired) {
     __b64Fired = true;
     import('./utils/migrateBase64.js')
       .then(m => {
-        if (!m || typeof m.migrateBase64Images !== 'function') {
-          return;
-        }
+        if (!m || typeof m.migrateBase64Images !== 'function') return;
         return m.migrateBase64Images({ auto: true });
       })
       .catch(e => console.warn('[migrate] base64 瘦身未执行：', e && e.message ? e.message : e));
   }
   const stored = Number(localStorage.getItem('kg_schema_version') || 0);
   if (stored === SCHEMA_VERSION) return;
+
   if (stored < 1) {
     ['kg_tasks', 'kg_chapters', 'kg_points', 'kg_inbox', 'kg_recycle_bin',
       'kg_timer_records', 'kg_audio_index', 'kg_patterns'].forEach(k => {
@@ -30,6 +27,20 @@ export function migrate() {
     }
     if (!localStorage.getItem('kg_streak')) localStorage.setItem('kg_streak', '0');
   }
+
+  if (stored < 2) {
+    const points = JSON.parse(localStorage.getItem('kg_points') || '[]');
+    let n = 0;
+    points.forEach(p => {
+      if (p.contentFormat === undefined) p.contentFormat = 'html';
+      if (p.explanationFormat === undefined) p.explanationFormat = 'html';
+      if (p.outline === undefined) p.outline = null;
+      n++;
+    });
+    localStorage.setItem('kg_points', JSON.stringify(points));
+    console.log(`[migrate] v2: 补 contentFormat/explanationFormat/outline，共 ${n} 条`);
+  }
+
   localStorage.setItem('kg_schema_version', String(SCHEMA_VERSION));
 }
 export function cleanExpiredDrafts() {

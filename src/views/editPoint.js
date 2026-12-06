@@ -14,15 +14,7 @@ import { dbPut, dbAll, getImageCached } from '../db.js';
 import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
-
-// ==== 图片引用化：objectURL 缓存 + explanation 水合/去水合 ====
-const __imgUrlCache = new Map();
-function imgObjectUrl(id, blob) {
-  if (__imgUrlCache.has(id)) return __imgUrlCache.get(id);
-  const u = URL.createObjectURL(blob);
-  __imgUrlCache.set(id, u);
-  return u;
-}
+import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
 
 // ==================== 自动将纯文本 [[...]] 转为蓝色外壳 ====================
 function formatTextLinks(html) {
@@ -38,25 +30,6 @@ function formatTextLinks(html) {
 
   return html.replace(regex, (match, type, id, name) => {
     return `<span class="editor-link" data-link="${match}" style="color: #5C6BC0; font-size: inherit; line-height: inherit; font-weight: inherit; cursor: pointer;">${name}</span>`;
-  });
-}
-
-/** 渲染进编辑框前调用：把 data-img-id 换成 objectURL（仅内存，不落库） */
-export async function hydrateExplainImgs(html) {
-  if (!html) return html || '';
-  const ids = [...new Set([...html.matchAll(/data-img-id="([^"]+)"/g)].map(m => m[1]))];
-  const map = new Map();
-  for (const id of ids) {
-    const rec = await getImageCached(id);
-    const blob = rec && (rec.annotatedBlob || rec.originalBlob);
-    if (blob instanceof Blob && blob.size > 0) map.set(id, imgObjectUrl(id, blob));
-  }
-  return html.replace(/<img[^>]*>/g, tag => {
-    const m = tag.match(/data-img-id="([^"]+)"/);
-    if (!m) return tag;
-    const u = map.get(m[1]) || '';
-    let out = tag.replace(/\s*src="[^"]*"/, '');
-    return u ? out.replace(/^<img/, `<img src="${u}"`) : out;
   });
 }
 
@@ -176,26 +149,6 @@ window.addEventListener('do-highlight-link', (e) => {
   window.history.replaceState(null, '', fakeUrl);
   applyHighlightFromUrl();
 });
-
-/** 仅导出用：把 data-img-id 换成 base64，产出自包含 HTML（不写回 store） */
-export async function explainToSelfContained(html) {
-  const ids = [...new Set([...html.matchAll(/data-img-id="([^"]+)"/g)].map(m => m[1]))];
-  const map = new Map();
-  for (const id of ids) {
-    const rec = await getImageCached(id);
-    const blob = rec && (rec.annotatedBlob || rec.originalBlob);
-    if (!(blob instanceof Blob) || blob.size === 0) continue;
-    map.set(id, await new Promise(res => {
-      const r = new FileReader(); r.onloadend = () => res(r.result); r.readAsDataURL(blob);
-    }));
-  }
-  return html.replace(/<img[^>]*>/g, tag => {
-    const m = tag.match(/data-img-id="([^"]+)"/);
-    if (!m) return tag;
-    const u = map.get(m[1]); if (!u) return tag;
-    return tag.replace(/\s*src="[^"]*"/, '').replace(/^<img/, `<img src="${u}"`);
-  });
-}
 
 export function renderEditPoint({ params, query }) {
   let savedRange = null;
