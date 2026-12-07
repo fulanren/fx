@@ -647,48 +647,84 @@ globalBackToTop.onclick = () => {
 function updateBackToTopVisibility() {
   // 如果用户设置里隐藏了回到顶部，就直接返回
   if (localStorage.getItem('kg_hide_back_to_top') === '1') {
-    const btn = document.getElementById('fab-back-to-top');
-    if (btn) btn.style.display = 'none';
+    const btnTop = document.getElementById('fab-back-to-top');
+    const btnBottom = document.getElementById('fab-back-to-bottom');
+    if (btnTop) btnTop.style.display = 'none';
+    if (btnBottom) btnBottom.style.display = 'none';
     return;
   }
 
   let scrollTop = 0;
+  let scrollHeight = 0;
+  let clientHeight = 0;
+
   const pdfContainer = document.querySelector('.pdf-scroll-container');
   const viewContainer = document.getElementById('view');
 
   if (pdfContainer && viewContainer && viewContainer.contains(pdfContainer)) {
     scrollTop = pdfContainer.scrollTop;
+    scrollHeight = pdfContainer.scrollHeight;
+    clientHeight = pdfContainer.clientHeight;
   } else if (viewContainer) {
     scrollTop = viewContainer.scrollTop;
+    scrollHeight = viewContainer.scrollHeight;
+    clientHeight = viewContainer.clientHeight;
   } else {
     scrollTop = window.scrollY;
+    scrollHeight = document.body.scrollHeight;
+    clientHeight = window.innerHeight;
   }
 
   const fabBackToTop = document.getElementById('fab-back-to-top');
+  const fabBackToBottom = document.getElementById('fab-back-to-bottom');
+  const drawer = document.getElementById('fab-hidden-drawer');
 
+  // ================= 1. 回到顶部逻辑 =================
   if (fabBackToTop) {
-    // 只要滚动超过 50px 就显示，并把外层隐藏的抽屉也一起撑开
     if (scrollTop > 50) {
       if (fabBackToTop.style.display === 'none') {
         fabBackToTop.style.display = 'flex';
-        // 如果父级抽屉是隐藏的，强行把它亮出来，保证能看到
-        const drawer = document.getElementById('fab-hidden-drawer');
-        if (drawer && drawer.style.display === 'none') {
-          drawer.style.display = 'flex';
-        }
+        if (drawer && drawer.style.display === 'none') drawer.style.display = 'flex';
       }
     } else {
       if (fabBackToTop.style.display !== 'none') {
         fabBackToTop.style.display = 'none';
       }
     }
-  } else {
-    // 旧火箭逻辑保持不动
+  }
+
+  // ================= 2. 回到底部逻辑 =================
+  if (fabBackToBottom) {
+    // 计算距离底部的距离
+    const distanceToBottom = scrollHeight - scrollTop - clientHeight;
+
+    // 如果距离底部大于 50px（说明下面还有内容），就显示回到底部按钮
+    if (distanceToBottom > 50) {
+      if (fabBackToBottom.style.display === 'none') {
+        fabBackToBottom.style.display = 'flex';
+        // 如果父级抽屉被收起了，也一并亮出来
+        if (drawer && drawer.style.display === 'none') drawer.style.display = 'flex';
+      }
+    } else {
+      if (fabBackToBottom.style.display !== 'none') {
+        fabBackToBottom.style.display = 'none';
+      }
+    }
+  }
+
+  // ================= 3. 旧火箭逻辑 =================
+  if (!fabBackToTop) {
     if (globalBackToTop) {
       if (scrollTop > 50) {
-        if (globalBackToTop.style.display !== 'flex') { globalBackToTop.style.display = 'flex'; setTimeout(() => globalBackToTop.style.opacity = '1', 10); }
+        if (globalBackToTop.style.display !== 'flex') {
+          globalBackToTop.style.display = 'flex';
+          setTimeout(() => globalBackToTop.style.opacity = '1', 10);
+        }
       } else {
-        if (globalBackToTop.style.display !== 'none') { globalBackToTop.style.opacity = '0'; setTimeout(() => globalBackToTop.style.display = 'none', 200); }
+        if (globalBackToTop.style.display !== 'none') {
+          globalBackToTop.style.opacity = '0';
+          setTimeout(() => globalBackToTop.style.display = 'none', 200);
+        }
       }
     }
   }
@@ -1076,7 +1112,7 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       alignItems: 'center'
     }
   }, [
-    // 回到顶部（放回抽屉里了）
+    // 回到顶部
     el('div', {
       id: 'fab-back-to-top',
       title: '回到顶部',
@@ -1095,7 +1131,29 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       }
     }),
 
-    // 插入大纲按钮（常驻显示）
+    // 回到底部按钮
+    el('div', {
+      id: 'fab-back-to-bottom',
+      title: '回到底部',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#E0F7FA', color: '#00BCD4', // 这里采用了清新的青色/浅蓝配色
+        display: 'none', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>`,
+      onClick: () => {
+        const scrollContainer = document.querySelector('.pdf-scroll-container') || document.getElementById('view') || window;
+        if (scrollContainer === window) {
+          window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+        } else {
+          scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' });
+        }
+      }
+    }),
+
+    // 插入大纲按钮
     el('div', {
       title: '查看/插入大纲',
       style: {
@@ -1115,7 +1173,7 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       }
     }),
 
-    // 批量新建（绿色，文件夹带加号）
+    // 批量新建
     el('div', {
       title: '批量新建',
       style: {
@@ -1137,7 +1195,7 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       }
     }),
 
-    // 新建文件夹（黄色）
+    // 新建文件夹
     el('div', {
       title: '新建文件夹',
       style: {
@@ -1259,13 +1317,39 @@ function openBatchCreateModal(folderId) {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
   const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
 
+  // 统一的刷新函数，防止跳回首页
+  const refreshCurrentView = () => {
+    // 1. 刷新侧边栏
+    if (typeof window.renderSidebar === 'function') window.renderSidebar();
+    window.dispatchEvent(new Event('kg-outline-changed'));
+
+    // 2. 根据当前路由判断刷新哪里
+    const hash = window.location.hash;
+    if (hash.includes('/folder/')) {
+      // 当前在文件夹内：提取 ID，原地刷新
+      const currentFolderId = hash.split('/folder/')[1].split('?')[0];
+      if (typeof window.renderFolderGlobal === 'function') {
+        window.renderFolderGlobal();
+      } else if (typeof renderFolderDetail === 'function') {
+        renderFolderDetail({ params: { taskId: currentFolderId }, query: {} });
+      }
+    } else {
+      // 当前在首页：刷新首页
+      if (typeof renderHome === 'function') {
+        renderHome();
+      } else if (typeof window.renderHomeGlobal === 'function') {
+        window.renderHomeGlobal();
+      }
+    }
+  };
+
   const renderPanel = () => {
     box.innerHTML = '';
     box.appendChild(el('h3', { text: '📦 批量新建', style: { fontSize: '16px', marginBottom: '12px' } }));
 
     // 双色区分风：左侧浅蓝，右侧浅绿
     box.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '16px', fontSize: '12px', flexWrap: 'nowrap' } }, [
-
+      
       // 左侧：新建类型（浅蓝色系）
       el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
         el('span', { text: '新建类型：', style: { color: 'var(--text-2)', whiteSpace: 'nowrap' } }),
@@ -1353,6 +1437,7 @@ function openBatchCreateModal(folderId) {
             if (names.length === 0) return toastError('请输入内容');
 
             if (type === 'point') {
+              // 注意：这里传入的 folderId 可能是 null
               const existingPoints = store.getPoints(folderId || null) || [];
               const existingContents = new Set(existingPoints.map(p => p.content));
               let count = 0;
@@ -1367,13 +1452,14 @@ function openBatchCreateModal(folderId) {
                   }
                 }
                 existingContents.add(finalName);
+                
+                // 创建卡片
                 store.createPoint({ taskId: folderId || null, content: finalName });
                 count++;
               });
               toastSuccess(`成功创建 ${count} 张卡片`);
               mask.remove();
-              if (window.currentPageRefresh) window.currentPageRefresh();
-              else if (typeof renderHome === 'function') renderHome();
+              refreshCurrentView(); // 使用新的刷新逻辑
 
             } else {
               tempFolders = [...names];
@@ -1436,8 +1522,7 @@ function openBatchCreateModal(folderId) {
 
           toastSuccess(`成功创建 ${count} 个文件夹`);
           mask.remove();
-          if (window.currentPageRefresh) window.currentPageRefresh();
-          else if (typeof renderHome === 'function') renderHome();
+          refreshCurrentView(); // 使用新的刷新逻辑
         }
       })
     ]));
