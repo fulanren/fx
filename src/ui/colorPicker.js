@@ -29,6 +29,22 @@ export function removeFavColor(color) {
 export function renderColorPicker({ current, onChange, allowNone = false }) {
   let expanded = false; // 是否展开全部颜色
 
+  // 颜色圆点直径：缩小到 20px，避免选中光圈被相邻圆点挤压
+  const DOT_SIZE = 20;
+  const dotStyle = (active) => ({
+    width: DOT_SIZE + 'px',
+    height: DOT_SIZE + 'px',
+    minWidth: DOT_SIZE + 'px',
+    borderRadius: '50%',
+    border: active ? '2px solid #fff' : '1px solid rgba(0,0,0,.12)',
+    // 选中外圈收紧为 1px，并留出与相邻圆点的间隙
+    boxShadow: active ? '0 0 0 1px var(--primary)' : 'none',
+    boxSizing: 'border-box',
+    padding: '0',
+    flexShrink: '0',
+    cursor: 'pointer',
+  });
+
   const wrap = el('div', {
     class: 'color-picker',
     style: {
@@ -144,14 +160,14 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     // 用户控制是否显示收藏色
     const showFavs = localStorage.getItem('kg_show_fav_colors') !== '0';
 
-    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '6px', flexWrap: 'nowrap', alignItems: 'center' } });
+    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '8px', flexWrap: 'nowrap', alignItems: 'center' } });
 
     // 预设色
     presets.forEach(c => {
       const dot = el('button', {
         type: 'button',
         class: 'color-picker-dot' + (c === current ? ' active' : ''),
-        style: { background: c },
+        style: { ...dotStyle(c === current), background: c },
       });
       bindColorDot(dot, c, false);
       colorRow.appendChild(dot);
@@ -173,16 +189,16 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
         const dot = el('button', {
           type: 'button',
           class: 'color-picker-dot' + (c === current ? ' active' : ''),
-          style: { background: c, position: 'relative' },
+          style: { ...dotStyle(c === current), background: c, position: 'relative' },
         });
         bindColorDot(dot, c, true);
         dot.appendChild(el('span', {
           style: {
             position: 'absolute',
-            bottom: '-2px',
-            right: '-2px',
-            width: '6px',
-            height: '6px',
+            bottom: '-1px',
+            right: '-1px',
+            width: '8px',
+            height: '8px',
             borderRadius: '50%',
             background: 'var(--primary-dark)',
             border: '1px solid #fff',
@@ -195,7 +211,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     // 自定义颜色
     const custom = el('label', {
       class: 'color-picker-dot',
-      style: { background: 'rgba(142,202,230,.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px' },
+      style: { ...dotStyle(false), background: 'rgba(142,202,230,.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', position: 'relative' },
       title: '自定义颜色',
     }, [
       el('span', { text: '🎨' }),
@@ -213,7 +229,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
       const noneBtn = el('button', {
         type: 'button',
         class: 'color-picker-dot' + (current === 'none' ? ' active' : ''),
-        style: { background: 'linear-gradient(45deg, #fff 25%, #eee 25%, #eee 50%, #fff 50%, #fff 75%, #eee 75%)', backgroundSize: '8px 8px' },
+        style: { ...dotStyle(current === 'none'), background: 'linear-gradient(45deg, #fff 25%, #eee 25%, #eee 50%, #fff 50%, #fff 75%, #eee 75%)', backgroundSize: '8px 8px' },
         title: '无色',
         onClick: () => { current = 'none'; onChange('none'); refresh(); },
       });

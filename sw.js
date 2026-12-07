@@ -6,7 +6,8 @@
  *   install  预缓存「应用外壳 + 核心 JS/CSS」；大体积 wasm/语言包不预缓存
  *   activate 删除旧版本缓存并立即接管已打开页面
  *   fetch    导航 NetworkFirst（断网回落 index.html）
- *            同源静态资源 CacheFirst（vendor / 字体 / wasm / 语言包）
+ *            应用代码/样式（src/ assets/）NetworkFirst：改了立即生效，断网回落缓存
+ *            vendor / 字体 / wasm / 语言包 CacheFirst（体量大、很少变）
  *            跨源残留请求 Stale-While-Revalidate
  *            非 GET 一律放行
  *
@@ -19,7 +20,7 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v5';                  // <- 每次发版手动 +1，这里是唯一要改的地方
+const VERSION = 'v6';                  // <- 每次发版手动 +1，这里是唯一要改的地方
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清
@@ -110,6 +111,18 @@ const SHELL = [
   './src/views/settings.js',
   './src/views/template.js',
   './src/views/uploadPdf.js',
+
+  /* ==== 拆分后的新模块（缺这些会导致断网进不去标注/设置/编辑页）==== */
+  './src/views/annotatorShared.js',
+  './src/views/annotatorTextLink.js',
+  './src/views/editPointHelpers.js',
+  './src/views/pdfViewerActions.js',
+  './src/views/pdfViewerTools.js',
+  './src/views/settingsExport.js',
+  './src/views/settingsImport.js',
+  './src/views/textToolbar.js',
+  './src/views/textToolbarContent.js',
+  './src/views/textToolbarPanels.js',
 
   /* tesseract 的 core/*.wasm 与 tessdata 中英文包（合计 20-40MB）故意不预缓存：
    * 它们只在第一次用 OCR 时才需要，交给下面的 CacheFirst 在联网期间自动落盘即可。
@@ -219,8 +232,31 @@ self.addEventListener('fetch', (e) => {
   /* 3) 带 query 且不像静态资源的同源请求（接口式调用）不缓存，避免污染 */
   if (url.search && !STATIC_RE.test(url.pathname)) return;
 
-  /* 4) 同源静态资源：CacheFirst（vendor / wasm / tessdata / KaTeX 字体全走这里） */
+  /* 4) 同源静态资源 */
   if (STATIC_RE.test(url.pathname)) {
+    /* 4a) 应用代码与样式：NetworkFirst —— 联网时永远拿最新版，断网才回落缓存。
+     * 这是"覆盖了 JS/CSS 却没生效"的根治：CacheFirst 会一直返回旧代码。 */
+    const isAppCode = /\/src\/|\/assets\/|\/index\.html$/.test(url.pathname);
+    if (isAppCode) {
+      e.respondWith((async () => {
+        const cache = await caches.open(RUNTIME);
+        try {
+          const res = await fetch(req);
+          if (res && res.ok && res.type === 'basic') {
+            await cache.put(req, res.clone());
+            trim(RUNTIME, RUNTIME_MAX);
+          }
+          return res;
+        } catch (err) {
+          const hit = await cache.match(req);
+          if (hit) return hit;
+          throw err;
+        }
+      })());
+      return;
+    }
+
+    /* 4b) vendor / wasm / 字体 / tessdata：体量大且很少变，继续 CacheFirst */
     e.respondWith((async () => {
       const isVendor = url.pathname.indexOf('vendor/') !== -1;
       const hit = await caches.match(req, { ignoreSearch: isVendor });   // vendor 带 ?v= 也命中同一份

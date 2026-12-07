@@ -1,0 +1,1543 @@
+import { el } from '../utils/dom.js';
+import { confirmBox } from '../ui/confirm.js';
+import { toastSuccess, toastError } from '../ui/toast.js';
+import { dbPut } from '../db.js';
+
+// ==================== 通用颜色收藏管理弹窗（顶层独立函数，原样搬运）====================
+function openGlobalFavColorManager() {
+  let selected = new Set();
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+
+  const renderManager = () => {
+    mask.innerHTML = '';
+    const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px' } });
+    box.appendChild(el('h3', { text: '⭐ 管理收藏颜色', style: { fontSize: '14px', margin: '0 0 10px 0', color: 'var(--text)' } }));
+
+    let favColors = [];
+    try { favColors = JSON.parse(localStorage.getItem('kg_fav_colors') || '[]'); } catch (e) { }
+
+    const list = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 24px)', gap: '6px', marginBottom: '12px', justifyContent: 'start' } });
+
+    if (favColors.length === 0) {
+      list.appendChild(el('div', { text: '暂无收藏颜色', style: { gridColumn: '1 / -1', textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', padding: '10px 0' } }));
+    } else {
+      favColors.forEach((c) => {
+        const hex = typeof c === 'string' ? c : c.hex;
+        const isSel = selected.has(hex);
+        list.appendChild(el('div', {
+          style: {
+            width: '24px', height: '24px', background: hex === 'transparent' ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : hex,
+            borderRadius: '4px', cursor: 'pointer',
+            border: isSel ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
+            position: 'relative', boxSizing: 'border-box'
+          },
+          onClick: () => { if (isSel) selected.delete(hex); else selected.add(hex); renderManager(); }
+        }, [
+          isSel ? el('span', {
+            text: '✓', style: { position: 'absolute', top: '-4px', right: '-4px', background: 'var(--primary)', color: '#fff', borderRadius: '50%', width: '12px', height: '12px', fontSize: '9px', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+          }) : null
+        ]));
+      });
+    }
+    box.appendChild(list);
+
+    const actionRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' } }, [
+      el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } }, [
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { favColors.forEach(c => selected.add(typeof c === 'string' ? c : c.hex)); renderManager(); } }),
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
+        el('button', {
+          class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
+            if (selected.size === 0) return;
+            const newList = favColors.filter(c => !selected.has(typeof c === 'string' ? c : c.hex));
+            localStorage.setItem('kg_fav_colors', JSON.stringify(newList));
+            selected.clear(); renderManager();
+            // 刷新底下的面板（如果它开着的话）
+            document.querySelectorAll('.edit-point-panel').forEach(p => {
+              if (p.style.display === 'flex') p.dispatchEvent(new Event('refresh-req'));
+            });
+          }
+        }),
+      ]),
+      el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 12px', fontSize: '12px', minHeight: '24px' }, onClick: () => mask.remove() })
+    ]);
+
+    box.appendChild(actionRow);
+    mask.appendChild(box);
+  };
+
+  renderManager();
+  document.body.appendChild(mask);
+}
+
+// ==================== 面板构建器工厂 ====================
+// api 由主文件 textToolbar.js 注入，包含所有跨模块共享符号。
+export function createPanelBuilders(api) {
+  const { el, ctx, icons, createToolBtn, showPanelAtBtn, closePanels, execFormat,
+          updateFormatStatus, toolbarInner, fontSizePanel, lineHeightPanel, themePanel,
+          toastSuccess, toastError, confirmBox, dbPut } = api;
+  const { queueSave, saveExplainRange, syncActiveForm, explainInput, contentInput } = ctx;
+
+  // ==================== 1. 字号 ====================
+  const buildFontPanel = (panel) => {
+    const fontSizes = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48];
+
+    const fontCustomInput = el('input', {
+      type: 'text', inputmode: 'decimal', value: '16',
+      style: { flex: '1', minWidth: '60px', fontSize: '14px', padding: '6px 8px', border: '1px solid var(--primary)', background: 'var(--card)', borderRadius: '6px', outline: 'none', textAlign: 'center', color: 'var(--text)' }
+    });
+
+    //3.3 打开面板时：一致则填值，混合则留空显示“混合”
+    try {
+      if (ctx.savedRange && !ctx.savedRange.collapsed && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+        const range = ctx.savedRange;
+        const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT, {
+          acceptNode: (n) => range.intersectsNode(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+        });
+        const sizes = new Set();
+        let n;
+        while ((n = walker.nextNode())) {
+          const p = n.parentElement;
+          if (p) sizes.add(Math.round(parseFloat(getComputedStyle(p).fontSize) || 15));
+        }
+        if (sizes.size === 1) {
+          fontCustomInput.value = String([...sizes][0]);
+        } else {
+          fontCustomInput.value = '';
+          fontCustomInput.placeholder = '混合';
+        }
+      } else {
+        fontCustomInput.value = String(Math.round(parseFloat(getComputedStyle(ctx.activeEditor).fontSize) || 15));
+      }
+    } catch { }
+
+    //输入框获得焦点时不覆盖 savedRange
+    fontCustomInput.addEventListener('focus', () => {
+      // savedRange 已在 showPanelAtBtn 里保存，这里什么都不做
+    });
+
+    const grid = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } });
+    fontSizes.forEach(s => {
+      grid.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost', text: s + 'px',
+        style: { flex: '1 0 28%', padding: '6px 0', minWidth: '50px', justifyContent: 'center', background: 'var(--bg)' },
+        onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); fontCustomInput.value = s; }
+      }));
+    });
+
+    let isGridExpanded = false;
+    const toggleGridBtn = el('button', {
+      class: 'btn btn-sm btn-ghost', text: '展开更多',
+      style: { width: '100%', fontSize: '12px', padding: '4px', marginTop: '4px', color: 'var(--text-2)' },
+      onMousedown: (e) => e.preventDefault(),
+      onClick: (e) => {
+        e.preventDefault();
+        isGridExpanded = !isGridExpanded;
+        grid.style.maxHeight = isGridExpanded ? '150px' : '60px';
+        grid.style.overflowY = isGridExpanded ? 'auto' : 'hidden';
+        e.target.textContent = isGridExpanded ? '收起' : '展开更多';
+      }
+    });
+
+    grid.style.maxHeight = '60px';
+    grid.style.overflowY = 'hidden';
+    grid.style.transition = 'max-height 0.2s ease';
+
+    panel.appendChild(grid);
+    panel.appendChild(toggleGridBtn);
+
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '-',
+        style: { padding: '0 8px', minHeight: '28px', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: (e) => { e.preventDefault(); fontCustomInput.value = Math.max(1, Number(fontCustomInput.value || 12) - 1); }
+      }),
+      fontCustomInput,
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '+',
+        style: { padding: '0 8px', minHeight: '28px', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: (e) => { e.preventDefault(); fontCustomInput.value = Number(fontCustomInput.value || 12) + 1; }
+      })
+    ]));
+
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginTop: '8px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { flex: '1', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: closePanels
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '确定', style: { flex: '1' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          const val = fontCustomInput.value;
+          if (!val) return closePanels();
+
+          // 先恢复 savedRange，再操作
+          ctx.activeEditor.focus();
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+
+          if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+            sel.addRange(ctx.savedRange);
+          } else {
+            closePanels();
+            return;
+          }
+
+          const range = sel.getRangeAt(0);
+
+          if (!range.collapsed) {
+            // 1. 提取选区内容
+            const frag = range.extractContents();
+
+            // 2. 清除 fragment 内所有元素的内联 font-size 和 <font size>
+            frag.querySelectorAll('*').forEach(node => {
+              if (node.style && node.style.fontSize) node.style.removeProperty('font-size');
+              if (node.tagName === 'FONT') node.removeAttribute('size');
+            });
+
+            // 3. 包新 span，设新字号（!important 确保覆盖）
+            const span = document.createElement('span');
+            span.style.setProperty('font-size', val + 'px', 'important');
+            span.appendChild(frag);
+            range.insertNode(span);
+
+            // 4. 重新选中 span 内容
+            const r = document.createRange();
+            r.selectNodeContents(span);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            ctx.savedRange = r.cloneRange();
+          } else {
+            // 折叠光标：插入零宽字符 span，只影响接下来输入的字
+            const span = document.createElement('span');
+            span.style.setProperty('font-size', val + 'px', 'important');
+            span.appendChild(document.createTextNode('\u200b'));
+            range.insertNode(span);
+
+            const r = document.createRange();
+            r.setStart(span.firstChild, 1);
+            r.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            ctx.savedRange = r.cloneRange();
+          }
+
+          syncActiveForm();
+          queueSave();
+          // ❌ 删除了这里导致报错的 recordToolbarAction();
+
+          requestAnimationFrame(() => updateFormatStatus());
+          closePanels();
+        }
+      })
+    ]));
+
+    setTimeout(() => {
+      fontCustomInput.focus();
+      fontCustomInput.select();
+    }, 50);
+  };
+
+  const btnFont = createToolBtn(icons.fontSize, '字号', () => showPanelAtBtn(fontSizePanel, btnFont, buildFontPanel));
+  toolbarInner.appendChild(btnFont);
+
+  // ==================== 2. 行距 ====================
+  const buildLinePanel = (panel) => {
+    const lineHeights = [1.0, 1.15, 1.5, 1.8, 2.0, 2.5];
+
+    const lineCustomInput = el('input', {
+      type: 'text', inputmode: 'decimal', value: '1.5',
+      style: { flex: '1', minWidth: '60px', fontSize: '14px', padding: '6px 8px', border: '1px solid var(--primary)', background: 'var(--card)', borderRadius: '6px', outline: 'none', textAlign: 'center', color: 'var(--text)' }
+    });
+    lineCustomInput.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.target.focus(); });
+
+    const grid = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } });
+    lineHeights.forEach(l => {
+      grid.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost', text: String(l),
+        style: { flex: '1 0 28%', padding: '6px 0', minWidth: '50px', justifyContent: 'center', background: 'var(--bg)' },
+        onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); lineCustomInput.value = l; }
+      }));
+    });
+    panel.appendChild(grid);
+
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '-',
+        style: { padding: '0 8px', minHeight: '28px', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: (e) => { e.preventDefault(); lineCustomInput.value = Math.max(0.1, Number(lineCustomInput.value || 1.5) - 0.1).toFixed(1); }
+      }),
+      lineCustomInput,
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '+',
+        style: { padding: '0 8px', minHeight: '28px', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: (e) => { e.preventDefault(); lineCustomInput.value = (Number(lineCustomInput.value || 1.5) + 0.1).toFixed(1); }
+      })
+    ]));
+
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginTop: '8px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { flex: '1', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: closePanels
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '确定', style: { flex: '1' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          const val = lineCustomInput.value;
+          if (!val) return closePanels();
+
+          // 先恢复 savedRange，再操作
+          ctx.activeEditor.focus();
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+
+          if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+            sel.addRange(ctx.savedRange);
+          } else {
+            closePanels();
+            return;
+          }
+
+          const range = sel.getRangeAt(0);
+
+          if (!range.collapsed) {
+            // 有选中：只改选中部分
+            const span = document.createElement('span');
+            span.style.setProperty('line-height', val, 'important');
+            span.appendChild(range.extractContents());
+            range.insertNode(span);
+
+            const r = document.createRange();
+            r.selectNodeContents(span);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            ctx.savedRange = r.cloneRange();
+          } else {
+            // 折叠光标：行距是块级属性，作用于整个输入框更合理
+            explainInput.style.setProperty('line-height', val, 'important');
+          }
+
+          syncActiveForm();
+          queueSave();
+          requestAnimationFrame(() => updateFormatStatus());
+          closePanels();
+        }
+      })
+    ]));
+
+    setTimeout(() => {
+      lineCustomInput.focus();
+      lineCustomInput.select();
+    }, 50);
+  };
+
+  const btnLine = createToolBtn(icons.lineHeight, '行距', () => showPanelAtBtn(lineHeightPanel, btnLine, buildLinePanel));
+  toolbarInner.appendChild(btnLine);
+
+  // ==================== 2.5 对齐 ====================
+  const alignmentPanel = el('div', {
+    class: 'edit-point-panel',
+    style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '8px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,.1)', gap: '4px' }
+  });
+  document.body.appendChild(alignmentPanel);
+
+  const alignIcons = {
+    left: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
+    center: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
+    right: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
+    justify: `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`
+  };
+
+  const buildAlignPanel = (panel) => {
+    panel.style.display = 'flex';
+    panel.innerHTML = '';
+    [
+      ['left', '左对齐'],
+      ['center', '居中'],
+      ['right', '右对齐'],
+      ['justify', '两端对齐']
+    ].forEach(([cmd, title]) => {
+      const b = el('button', {
+        class: 'btn btn-sm btn-ghost', title,
+        style: { padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '32px', height: '32px' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          ctx.activeEditor.focus();
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+
+          if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+            sel.addRange(ctx.savedRange);
+          } else {
+            closePanels();
+            return;
+          }
+
+          if (cmd === 'justify') {
+            const range = sel.getRangeAt(0);
+            if (!range.collapsed) {
+              // 1. 提取内容
+              const frag = range.extractContents();
+
+              // 2. 获取纯文本长度，判断是否只有文字
+              const plainText = frag.textContent.replace(/[\r\n\t]/g, '');
+              const hasElement = frag.querySelector('img, table, .math-node'); // 是否包含不可拉伸元素
+
+              // 3. 创建容器
+              const div = document.createElement('div');
+
+              if (!hasElement && plainText.length > 1) {
+                // ==========================================
+                // 【暴力方案A】纯文本：直接利用 flex 强制均分
+                // ==========================================
+                div.style.cssText = 'display: flex !important; justify-content: space-between !important; width: 100% !important; box-sizing: border-box !important;';
+
+                const chars = plainText.split('');
+                chars.forEach(char => {
+                  const span = document.createElement('span');
+                  span.textContent = char;
+                  // 强制不让字体塌缩
+                  span.style.cssText = 'display: inline-block; flex-shrink: 0;';
+                  div.appendChild(span);
+                });
+              } else {
+                // ==========================================
+                // 【暴力方案B】包含复杂元素：利用 word-spacing 撑开
+                // ==========================================
+                div.style.cssText = 'text-align: justify !important; text-align-last: justify !important; display: block !important; width: 100% !important; box-sizing: border-box !important;';
+
+                // 提取纯文本，利用字间距强行拉开空隙（把 2px 改成 1em 试试）
+                if (plainText.length > 1) {
+                  // 根据文字长度动态计算间距 (总宽度 / 字数 - 字号)
+                  // 这里简单粗暴给个大间距
+                  div.style.setProperty('word-spacing', '15px', 'important');
+                }
+                div.appendChild(frag);
+              }
+
+              // 4. 插入并重置光标
+              range.insertNode(div);
+
+              sel.removeAllRanges();
+              const newRange = document.createRange();
+              newRange.selectNodeContents(div);
+              newRange.collapse(false);
+              sel.addRange(newRange);
+              ctx.savedRange = newRange.cloneRange();
+
+            } else {
+              document.execCommand('justifyFull', false, null);
+            }
+          } else {
+            // 正常左、中、右对齐
+            document.execCommand('justify' + cmd.charAt(0).toUpperCase() + cmd.slice(1), false, null);
+          }
+
+          syncActiveForm();
+          saveExplainRange();
+          queueSave();
+          requestAnimationFrame(() => updateFormatStatus());
+          closePanels();
+        }
+      });
+      b.innerHTML = alignIcons[cmd];
+      panel.appendChild(b);
+    });
+  };
+
+  const btnAlign = createToolBtn(
+    `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
+    '对齐',
+    () => showPanelAtBtn(alignmentPanel, btnAlign, buildAlignPanel)
+  );
+  toolbarInner.appendChild(btnAlign);
+
+  // 颜色收藏工具
+  const FAV_COLOR_KEY = 'kg_fav_colors';
+  function getFavoriteColors() {
+    try { return JSON.parse(localStorage.getItem(FAV_COLOR_KEY) || '[]'); } catch { return []; }
+  }
+  function saveFavoriteColors(list) {
+    localStorage.setItem(FAV_COLOR_KEY, JSON.stringify(list));
+  }
+  function addFavoriteColor(hex, alpha = 1, bdHex = '') {
+    const list = getFavoriteColors();
+
+    // 确保颜色格式统一，全部转为小写
+    let finalHex = hex || '#000000';
+    if (finalHex.startsWith('rgb')) {
+      // 简单把 rgb(x, y, z) 转为 #xxxxxx
+      const rgb = finalHex.match(/\d+/g);
+      if (rgb) {
+        finalHex = '#' + rgb.map(x => parseInt(x).toString(16).padStart(2, '0')).join('');
+      }
+    }
+    finalHex = finalHex.toLowerCase();
+
+    let finalBd = (bdHex || '').toLowerCase();
+
+    // 去重时忽略十六进制颜色的大小写
+    if (list.some(c => c.hex.toLowerCase() === finalHex && Math.abs(c.alpha - alpha) < 0.01 && (c.bd || '').toLowerCase() === finalBd)) {
+      return;
+    }
+
+    list.push({
+      id: crypto.randomUUID ? crypto.randomUUID() : 'c_' + Date.now() + Math.random(),
+      hex: finalHex,
+      alpha: alpha,
+      bd: finalBd
+    });
+    saveFavoriteColors(list);
+  }
+  function removeFavoriteColors(ids) {
+    const set = new Set(ids);
+    saveFavoriteColors(getFavoriteColors().filter(c => !set.has(c.id)));
+  }
+  function hexToRgba(hex, alpha) {
+    const h = hex.replace('#', '');
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function applyThemeBgImage(dataUrl) {
+    explainInput.style.backgroundImage = `url(${dataUrl})`;
+    explainInput.style.backgroundSize = 'cover';
+    explainInput.style.backgroundPosition = 'center';
+    explainInput.style.backgroundColor = 'transparent'; // 清除纯色背景避免干扰
+
+    syncActiveForm();
+    queueSave();
+    closePanels();
+    toastSuccess('背景已应用');
+  }
+
+  // ==================== 3. 主题 ====================
+  const buildThemePanel = (panel) => {
+    panel.style.padding = '10px';
+    panel.style.width = '240px';
+    panel.style.gap = '6px';
+
+    const bgColorInput = el('input', { type: 'color', value: '#F0F5E9', style: { width: '28px', height: '24px', padding: '0', border: '1px solid #ccc', borderRadius: '4px', background: 'transparent' } });
+    const borderColorInput = el('input', { type: 'color', value: '#B5E48C', style: { width: '28px', height: '24px', padding: '0', border: '1px solid #ccc', borderRadius: '4px', background: 'transparent' } });
+
+    const bgAlphaInput = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: '1', style: { flex: '1', margin: '0 6px' } });
+    const bgAlphaLabel = el('span', { text: '100%', style: { fontSize: '12px', color: 'var(--text-2)', minWidth: '34px', textAlign: 'right' } });
+
+    bgAlphaInput.addEventListener('input', () => {
+      bgAlphaLabel.textContent = Math.round(Number(bgAlphaInput.value) * 100) + '%';
+    });
+
+    // 背景色 + 边框色 并排一行
+    panel.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '4px' } }, [
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+        el('span', { text: '背景', style: { fontSize: '12px', color: 'var(--text-2)' } }),
+        bgColorInput,
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '透明',
+          style: { padding: '0 4px', fontSize: '11px', height: '24px', minHeight: 'auto' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: () => { bgColorInput.value = '#FFFFFF'; bgAlphaInput.value = '0'; bgAlphaLabel.textContent = '0%'; }
+        })
+      ]),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+        el('span', { text: '边框', style: { fontSize: '12px', color: 'var(--text-2)' } }),
+        borderColorInput
+      ])
+    ]));
+
+    // 透明度一行
+    panel.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } }, [
+      el('span', { text: '透明', style: { fontSize: '12px', color: 'var(--text-2)', minWidth: '28px' } }),
+      bgAlphaInput,
+      bgAlphaLabel
+    ]));
+
+    // 收藏按钮 + 导入 + 恢复默认
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginTop: '2px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '⭐ 收藏',
+        style: { flex: '1', fontSize: '12px', height: '28px', minHeight: 'auto' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          const bgHex = bgColorInput.value;
+          const bdHex = borderColorInput.value;
+          const alpha = Number(bgAlphaInput.value);
+          addFavoriteColor(bgHex, alpha, bdHex);
+          toastSuccess('已收藏');
+          renderFav();
+        }
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '📥 导入',
+        style: { flex: '1', fontSize: '12px', height: '28px', minHeight: 'auto' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => { alert('导入功能接入这里'); }
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '恢复默认',
+        style: { flex: '1', fontSize: '12px', height: '28px', minHeight: 'auto', background: 'var(--bg)', color: 'var(--text-2)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          explainInput.style.background = '';
+          explainInput.style.backgroundColor = 'transparent';
+          explainInput.style.border = '1px solid rgba(0,0,0,.1)';
+          syncActiveForm();
+          queueSave();
+          if (ctx.pushHistory) ctx.pushHistory();
+          closePanels();
+        }
+      })
+    ]));
+
+    // ============ 颜色收藏夹 ============
+    const favWrap = el('div', { style: { marginTop: '4px', borderTop: '1px dashed rgba(0,0,0,.1)', paddingTop: '6px' } });
+    let favExpanded = false;
+    let favManageMode = false;
+    const favSelected = new Set();
+
+    const favHeader = el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontSize: '12px', color: 'var(--text-2)' },
+      onMousedown: (e) => e.preventDefault(),
+      onClick: () => { favExpanded = !favExpanded; renderFav(); }
+    });
+    favWrap.appendChild(favHeader);
+    const favBody = el('div', { style: { marginTop: '4px' } });
+    favWrap.appendChild(favBody);
+    panel.appendChild(favWrap);
+
+    function renderFav() {
+      //把马卡龙色和之前的预设合并
+      const builtinPresets = [
+        { id: 'preset_0', hex: '#FFB3BA', alpha: 1, bd: '#FFB3BA', isPreset: true },
+        { id: 'preset_1', hex: '#FFDFBA', alpha: 1, bd: '#FFDFBA', isPreset: true },
+        { id: 'preset_2', hex: '#FFFFBA', alpha: 1, bd: '#FFFFBA', isPreset: true },
+        { id: 'preset_3', hex: '#BAFFC9', alpha: 1, bd: '#BAFFC9', isPreset: true },
+        { id: 'preset_4', hex: '#BAE1FF', alpha: 1, bd: '#BAE1FF', isPreset: true },
+        { id: 'preset_5', hex: '#B5B2FF', alpha: 1, bd: '#B5B2FF', isPreset: true },
+        { id: 'preset_6', hex: '#E0BBE4', alpha: 1, bd: '#E0BBE4', isPreset: true },
+        { id: 'preset_7', hex: '#F0F5E9', alpha: 1, bd: '#B5E48C', isPreset: true },
+        { id: 'preset_8', hex: '#FFF9E6', alpha: 1, bd: '#FFD166', isPreset: true },
+        { id: 'preset_9', hex: '#F4F4F5', alpha: 1, bd: '#D4D4D8', isPreset: true },
+        { id: 'preset_10', hex: '#2B2D42', alpha: 1, bd: '#2B2D42', isPreset: true },
+      ];
+      const customList = getFavoriteColors();
+      const allColors = [...builtinPresets, ...customList];
+
+      favHeader.innerHTML = '';
+      favHeader.appendChild(el('span', { text: `颜色管理 (${allColors.length})` }));
+      favHeader.appendChild(el('span', { text: favExpanded ? '▾' : '▸' }));
+
+      if (!favExpanded) { favBody.innerHTML = ''; return; }
+      favBody.innerHTML = '';
+
+      const toolbar = el('div', { style: { display: 'flex', gap: '4px', marginBottom: '6px', flexWrap: 'wrap' } });
+      toolbar.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost', text: favManageMode ? '完成' : '管理',
+        style: { fontSize: '11px', padding: '0 6px', height: '22px', minHeight: 'auto' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => { favManageMode = !favManageMode; favSelected.clear(); renderFav(); }
+      }));
+      if (favManageMode) {
+        toolbar.appendChild(el('button', {
+          class: 'btn btn-sm btn-ghost', text: '全选',
+          style: { fontSize: '11px', padding: '0 6px', height: '22px', minHeight: 'auto' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: () => { customList.forEach(c => favSelected.add(c.id)); renderFav(); }
+        }));
+        toolbar.appendChild(el('button', {
+          class: 'btn btn-sm btn-danger', text: `删除(${favSelected.size})`,
+          style: { fontSize: '11px', padding: '0 6px', height: '22px', minHeight: 'auto' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: () => {
+            if (favSelected.size === 0) return;
+            removeFavoriteColors([...favSelected]);
+            favSelected.clear();
+            renderFav();
+            toastSuccess('已删除');
+          }
+        }));
+      }
+      favBody.appendChild(toolbar);
+
+      const grid = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px' } });
+      allColors.forEach(c => {
+        const isSel = favSelected.has(c.id);
+        const swatch = el('div', {
+          style: {
+            width: '24px', height: '24px', borderRadius: '4px', cursor: 'pointer',
+            background: c.hex, opacity: c.alpha,
+            border: isSel ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.15)',
+            position: 'relative', boxSizing: 'border-box'
+          },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: () => {
+            if (favManageMode) {
+              if (c.isPreset) return;
+              if (favSelected.has(c.id)) favSelected.delete(c.id); else favSelected.add(c.id);
+              renderFav();
+            } else {
+              bgColorInput.value = c.hex;
+              if (c.bd) borderColorInput.value = c.bd;
+              bgAlphaInput.value = String(c.alpha);
+              bgAlphaLabel.textContent = Math.round(c.alpha * 100) + '%';
+            }
+          }
+        });
+        if (isSel) {
+          swatch.appendChild(el('span', {
+            text: '✓', style: { position: 'absolute', top: '-5px', right: '-5px', background: 'var(--primary)', color: '#fff', borderRadius: '50%', width: '12px', height: '12px', fontSize: '9px', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+          }));
+        }
+        grid.appendChild(swatch);
+      });
+      favBody.appendChild(grid);
+    }
+    renderFav();
+
+    // 底部按钮：撤回 + 应用 + 取消
+    panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginTop: '4px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '撤回',
+        style: { flex: '1', height: '30px', minHeight: 'auto', fontSize: '12px', background: 'var(--bg)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          doUndo();
+          closePanels();
+        }
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '应用',
+        style: { flex: '1', height: '30px', minHeight: 'auto', fontSize: '12px' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          const alpha = Number(bgAlphaInput.value);
+          const bgColor = hexToRgba(bgColorInput.value, alpha);
+          const borderColor = '1px solid ' + borderColorInput.value;
+
+          // 1. 应用样式到编辑器
+          if (ctx.activeEditor === contentInput) {
+            contentInput.style.background = bgColor;
+            contentInput.style.border = borderColor;
+
+            // 把样式存进 form
+            ctx.form.contentStyle = { background: bgColor, border: borderColor };
+          } else {
+            explainInput.style.background = bgColor;
+            explainInput.style.border = borderColor;
+
+            // 把样式存进 form
+            ctx.form.explainStyle = { background: bgColor, border: borderColor };
+          }
+
+          // 2. 保存到数据库
+          syncActiveForm();
+          queueSave();
+
+          // 如果你有 store.updatePoint 可以直接在这里调用保存
+          // store.updatePoint(entityId, { contentStyle: form.contentStyle, explainStyle: form.explainStyle });
+
+          toastSuccess('背景已应用');
+          closePanels();
+        }
+      }),
+      // ===== 取消按钮（不应用，直接收起） =====
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { flex: '1', height: '30px', minHeight: 'auto', fontSize: '12px', background: 'var(--bg)', color: 'var(--text-2)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => { closePanels(); }
+      })
+    ]));
+  };
+
+  const btnTheme = createToolBtn(icons.theme, '主题与背景', () => showPanelAtBtn(themePanel, btnTheme, buildThemePanel));
+  toolbarInner.appendChild(btnTheme);
+
+
+  const colorPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)' } });
+  document.body.appendChild(colorPanel);
+
+  const buildColorPanel = (cmd) => (panel) => {
+    panel.innerHTML = '';
+    panel.style.width = '210px';
+    panel.style.padding = '10px';
+    panel.style.borderRadius = '10px';
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    panel.style.gap = '6px';
+
+    // 左侧文字，右侧管理按钮
+    panel.appendChild(el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--text-2)', fontWeight: 'bold' }
+    }, [
+      el('span', { text: cmd === 'foreColor' ? '🎨 文字颜色' : '🖍 背景高亮' }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost',
+        text: '管理',
+        style: { padding: '0 4px', height: 'auto', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--primary-dark)' },
+        onClick: (e) => { e.preventDefault(); openFavoriteManager(panel); }
+      })
+    ]));
+
+    // 1. 合并预设色和收藏色
+    const basicColors = ['#EF476F', '#2B2D42', '#118AB2', '#073B4C'];
+    const customList = getFavoriteColors();
+    const allColors = [...basicColors, 'transparent'];
+    customList.forEach(c => {
+      if (!allColors.includes(c.hex)) allColors.push(c.hex);
+    });
+
+    // 2. 渲染合并后的色板
+    // 把 22px 改成 18px，间距也改成 3px
+    const grid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 18px)', gap: '3px', justifyContent: 'start' } });
+    allColors.forEach(c => {
+      grid.appendChild(el('div', {
+        style: {
+          width: '18px', height: '18px',
+          background: c === 'transparent' ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : c,
+          borderRadius: '3px', border: '1px solid rgba(0,0,0,.1)', cursor: 'pointer',
+          boxSizing: 'border-box'
+        },
+        title: c === 'transparent' ? '透明 / 清除' : c,
+        onPointerDown: (e) => e.preventDefault(),
+        onClick: () => {
+          ctx.currentColor = c;
+          execFormat(cmd, c);
+          closePanels();
+        }
+      }));
+    });
+    panel.appendChild(grid);
+
+    // 3. 底部操作栏（收藏、自定义、取消、管理）
+    const customBar = el('div', {
+      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px dashed rgba(0,0,0,.08)', paddingTop: '6px', marginTop: '2px', gap: '4px', flexWrap: 'wrap' }
+    });
+
+    let currentCustomColor = cmd === 'foreColor' ? '#EF476F' : '#FFD166';
+
+    // 收藏按钮
+    customBar.appendChild(el('button', {
+      class: 'btn btn-sm btn-ghost', text: '⭐ 收藏',
+      style: { flex: '1', minWidth: '40px', height: '24px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255, 209, 102, 0.2)', color: '#B8860B', fontSize: '11px', border: '1px solid rgba(255, 209, 102, 0.4)', borderRadius: '4px' },
+      onPointerDown: (e) => e.preventDefault(),
+      onClick: (e) => {
+        e.preventDefault(); e.stopPropagation();
+        let hexToSave = currentCustomColor || '#000000';
+        addFavoriteColor(hexToSave, 1);
+        toastSuccess('已收藏颜色');
+        buildColorPanel(cmd)(panel); // 刷新面板，让收藏色立刻出现
+      }
+    }));
+
+    // 自定义按钮
+    const customLabel = el('label', {
+      class: 'btn btn-sm btn-ghost',
+      style: { flex: '1', minWidth: '50px', height: '24px', padding: '0 4px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(186, 225, 255, 0.3)', color: 'var(--primary-dark)', fontSize: '11px', border: '1px solid rgba(186, 225, 255, 0.6)', borderRadius: '4px', cursor: 'pointer', position: 'relative' }
+    }, [
+      el('div', { style: { width: '10px', height: '10px', borderRadius: '2px', background: currentCustomColor, border: '1px solid rgba(0,0,0,.2)', marginRight: '4px' } }),
+      el('span', { text: '自定义' }),
+      el('input', {
+        type: 'color', value: currentCustomColor,
+        style: { position: 'absolute', inset: '0', opacity: '0', cursor: 'pointer' },
+        onInput: (e) => { currentCustomColor = e.target.value; execFormat(cmd, currentCustomColor); }
+      })
+    ]);
+    customBar.appendChild(customLabel);
+
+    // 取消按钮（放在自定义后面）
+    customBar.appendChild(el('button', {
+      class: 'btn btn-sm btn-ghost', text: '取消',
+      style: { flex: 'none', width: '40px', height: '24px', padding: '0', fontSize: '11px', color: 'var(--text-2)', border: '1px solid rgba(0,0,0,.1)', borderRadius: '4px' },
+      onPointerDown: (e) => e.preventDefault(),
+      onClick: (e) => { e.preventDefault(); closePanels(); }
+    }));
+
+    panel.appendChild(customBar);
+  };
+
+  // 文字修饰面板（两行三列，含预览与取色）
+  let currentMarkStyle = 'mark-line-single';
+  let currentMarkColor = '#EF476F';
+
+  let favoriteColors = JSON.parse(localStorage.getItem('kg_fav_mark_colors') || '[]'); // 无收藏记录时回退为空数组
+
+  let isStyleExpanded = true;
+  let isFavExpanded = false;
+
+  // ========== 通用取色器（平板/Safari 兼容版）==========
+  let _activeColorPicker = null;
+  function openNativeColorPicker(initialColor, onInput, onDone) {
+    // 清掉上一个残留，防止透明 input 叠加
+    if (_activeColorPicker && _activeColorPicker.isConnected) _activeColorPicker.remove();
+    _activeColorPicker = null;
+
+    const picker = document.createElement('input');
+    picker.type = 'color';
+    picker.value = initialColor || '#000000';
+    // 留在视口内（1×1 + 近透明），平板才认这个 click
+    picker.style.cssText = [
+      'position:fixed', 'top:0', 'left:0',
+      'width:1px', 'height:1px',
+      'opacity:0.01', 'border:none', 'padding:0',
+      'z-index:999999', 'pointer-events:auto'
+    ].join(';');
+
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      // 延到面板关闭动画之后再移除，根治 Safari 秒退
+      setTimeout(() => {
+        try { picker.remove(); } catch (e) { }
+        if (_activeColorPicker === picker) _activeColorPicker = null;
+      }, 350);
+    };
+
+    picker.addEventListener('input', (e) => {
+      if (onInput) onInput(e.target.value);
+    });
+
+    picker.addEventListener('change', (e) => {
+      const hex = e.target.value;
+      if (onInput) onInput(hex);   // 兜底：旧 Safari 不触发 input
+      if (onDone) onDone(hex);
+      cleanup();
+    });
+
+    picker.addEventListener('cancel', cleanup);
+    picker.addEventListener('blur', cleanup);
+
+    document.body.appendChild(picker);
+    _activeColorPicker = picker;
+
+    try {
+      picker.click();              // 必须在用户手势的同步栈内调用
+    } catch (err) {
+      console.warn('[取色器] 当前环境不支持原生取色，请改用色板', err);
+      cleanup();
+    }
+  }
+
+  const buildTextDecoPanel = (panel) => {
+    panel.innerHTML = '';
+    panel.style.width = '260px';
+    panel.style.padding = '10px';
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    panel.style.gap = '8px';
+
+    // 1. 样式标题与折叠区
+    const styleHeader = el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', color: 'var(--text-2)', paddingBottom: '4px', borderBottom: '1px dashed rgba(0,0,0,.05)' },
+      onClick: () => { isStyleExpanded = !isStyleExpanded; buildTextDecoPanel(panel); }
+    }, [
+      el('span', { text: '🖍 文字修饰样式' }),
+      el('span', { text: isStyleExpanded ? '▾' : '▸' })
+    ]);
+    panel.appendChild(styleHeader);
+
+    if (isStyleExpanded) {
+      const styles = [
+        { id: 'underline', label: 'U 下划线' },
+        { id: 'mark-line-single', label: '▁ 单实线' },
+        { id: 'mark-line-double', label: '═ 双实线' },
+        { id: 'mark-line-wave', label: '〰 波浪线' },
+        { id: 'mark-line-dotted', label: '⋯ 点状线' },
+        { id: 'mark-line-thick', label: '▄ 加粗线' }
+      ];
+
+      const btnGrid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' } });
+      styles.forEach(s => {
+        btnGrid.appendChild(el('button', {
+          class: `btn btn-sm ${currentMarkStyle === s.id ? 'btn-primary' : 'btn-ghost'}`,
+          style: { fontSize: '11px', padding: '4px', minHeight: '26px', display: 'flex', justifyContent: 'center' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: () => { currentMarkStyle = s.id; buildTextDecoPanel(panel); }
+        }, [el('span', { text: s.label })]));
+      });
+      panel.appendChild(btnGrid);
+    }
+
+    // 2. 颜色选择区标题行
+    const colorTitleRow = el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }
+    });
+    colorTitleRow.appendChild(el('div', {
+      style: { fontSize: '12px', fontWeight: 'bold', color: 'var(--text-2)' },
+      text: '🎨 线条颜色'
+    }));
+
+    // 把“管理”、“清除选中”、“自定义”放在一行
+    const rightActions = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+      // 1. 管理按钮
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '管理',
+        style: { padding: '0 4px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '20px' },
+        onClick: (e) => { e.preventDefault(); openFavoriteManager(panel); }
+      }),
+      // 2. 清除选中按钮（带确认框，深度清理）
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '清除选中',
+        style: { padding: '0 4px', fontSize: '11px', color: 'var(--danger)', height: 'auto', minHeight: '20px' },
+        onClick: async (e) => {
+          e.preventDefault();
+
+          const isConfirm = await confirmBox({
+            title: '清除格式',
+            message: '确定要清除选中文字的修饰（下划线/波浪线等）吗？',
+            confirmText: '清除',
+            danger: true
+          });
+          if (!isConfirm) return;
+
+          ctx.activeEditor.focus();
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+            sel.addRange(ctx.savedRange);
+          }
+
+          if (!sel.rangeCount) return;
+          const range = sel.getRangeAt(0);
+
+          // 1. 先尝试原生清理
+          document.execCommand('removeFormat');
+
+          // 2. 深度清理未被原生清除的自定义 span / border 样式
+          if (!range.collapsed) {
+            // 提取选区内的所有元素
+            const frag = range.cloneContents();
+            const walker = document.createTreeWalker(frag, NodeFilter.SHOW_ELEMENT);
+            let node;
+            const elementsToUnwrap = [];
+
+            while ((node = walker.nextNode())) {
+              // 遇到带样式的 span 或者相关的标签就标记
+              if (node.tagName === 'SPAN' || node.tagName === 'FONT' || node.tagName === 'U') {
+                elementsToUnwrap.push(node);
+              }
+            }
+
+            // 如果有需要清理的节点，重新处理选区
+            if (elementsToUnwrap.length > 0) {
+              const extracted = range.extractContents();
+              const walker2 = document.createTreeWalker(extracted, NodeFilter.SHOW_ELEMENT);
+              let n2;
+              while ((n2 = walker2.nextNode())) {
+                if (n2.tagName === 'SPAN' || n2.tagName === 'FONT' || n2.tagName === 'U') {
+                  // 清除所有可能影响线条的自定义样式
+                  n2.style.removeProperty('text-decoration');
+                  n2.style.removeProperty('border');
+                  n2.style.removeProperty('border-bottom');
+                  n2.style.removeProperty('border-bottom-style');
+                  n2.style.removeProperty('color');
+                  n2.style.removeProperty('background-color');
+
+                  // 如果 span 已经没有任何样式了，直接拆掉它保留纯文本
+                  if (n2.getAttribute('style') === '' || n2.getAttribute('style') === null) {
+                    while (n2.firstChild) n2.parentNode.insertBefore(n2.firstChild, n2);
+                    n2.parentNode.removeChild(n2);
+                  }
+                }
+              }
+
+              range.insertNode(extracted);
+
+              // 重新选中替换后的内容
+              const newRange = document.createRange();
+              newRange.selectNodeContents(range.commonAncestorContainer);
+              sel.removeAllRanges();
+              sel.addRange(newRange);
+              ctx.savedRange = newRange.cloneRange();
+            }
+          }
+
+          syncActiveForm();
+          saveExplainRange();
+          queueSave();
+          if (ctx.pushHistory) ctx.pushHistory();
+          closePanels();
+        }
+      }),
+      // 3. 自定义取色器（你原本的代码，保持不动）
+      (() => {
+        const markColorInput = document.createElement('input');
+        markColorInput.type = 'color';
+        markColorInput.value = currentMarkColor;
+        markColorInput.className = 'color-swatch-btn';
+        markColorInput.addEventListener('input', (ev) => { currentMarkColor = ev.target.value; });
+        markColorInput.addEventListener('change', (ev) => { currentMarkColor = ev.target.value; buildTextDecoPanel(panel); });
+        markColorInput.addEventListener('pointerdown', () => { if (typeof saveExplainRange === 'function') saveExplainRange(); });
+
+        return el('label', {
+          style: { display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '11px', color: 'var(--primary-dark)' }
+        }, [markColorInput, el('span', { text: '自定义' })]);
+      })()
+    ]);
+
+    colorTitleRow.appendChild(rightActions);
+    panel.appendChild(colorTitleRow);
+
+    // 3. 颜色网格
+    const basicColors = ['#EF476F', '#2B2D42', '#118AB2', '#073B4C'];
+    if (!Array.isArray(favoriteColors)) favoriteColors = [];
+
+    const allColors = [...basicColors];
+    favoriteColors.forEach(c => {
+      if (!allColors.includes(c)) allColors.push(c);
+    });
+
+    //把 1fr 改成固定的 20px，并增加列数，让色块变小且不占满行
+    const colorGrid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 16px)', gap: '4px', marginTop: '6px', justifyContent: 'start' } });
+
+    allColors.forEach(c => {
+      colorGrid.appendChild(el('div', {
+        style: {
+          width: '100%', aspectRatio: '1', background: c, borderRadius: '4px',
+          cursor: 'pointer', border: currentMarkColor === c ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
+          transform: currentMarkColor === c ? 'scale(1.15)' : 'scale(1)',
+          transition: 'all 0.1s', boxSizing: 'border-box'
+        },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => { currentMarkColor = c; buildTextDecoPanel(panel); }
+      }));
+    });
+    panel.appendChild(colorGrid);
+
+    // 4. 底部操作栏
+    const footer = el('div', { style: { display: 'flex', gap: '6px', marginTop: '8px' } });
+
+    // 收藏按钮
+    footer.appendChild(el('button', {
+      class: 'btn btn-sm btn-ghost', text: '⭐ 收藏',
+      style: { flex: '1', padding: '6px', fontSize: '12px', minHeight: '28px', background: 'rgba(255, 209, 102, 0.2)', color: '#B8860B', border: '1px solid rgba(255, 209, 102, 0.4)' },
+      onClick: (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (!Array.isArray(favoriteColors)) favoriteColors = [];
+        if (!favoriteColors.includes(currentMarkColor)) {
+          favoriteColors.push(currentMarkColor);
+          localStorage.setItem('kg_fav_mark_colors', JSON.stringify(favoriteColors));
+          toastSuccess('已收藏颜色');
+          setTimeout(() => buildTextDecoPanel(panel), 50);
+        } else {
+          toastError('该颜色已收藏');
+        }
+      }
+    }));
+
+    // 应用按钮（放在前面，更顺手）
+    footer.appendChild(el('button', {
+      class: 'btn btn-sm btn-primary', text: '应用',
+      style: { flex: '1', padding: '6px', fontSize: '12px', minHeight: '28px' },
+      onClick: () => { if (currentMarkStyle === 'underline') execFormat('underline'); else execFormat(currentMarkStyle, currentMarkColor); closePanels(); }
+    }));
+
+    // 取消按钮（放到最后）
+    footer.appendChild(el('button', {
+      class: 'btn btn-sm btn-ghost', text: '取消',
+      style: { flex: '1', padding: '6px', fontSize: '12px', minHeight: '28px', color: 'var(--text-2)' },
+      onClick: () => closePanels()
+    }));
+
+    panel.appendChild(footer);
+    // 渲染完成后，强行计算并限制它的高度
+    setTimeout(() => {
+      const rect = panel.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.top;
+
+      // 如果下方空间不足以放下面板，就强制把面板往上顶，并开启内部滚动
+      if (rect.height > spaceBelow) {
+        panel.style.maxHeight = (spaceBelow - 20) + 'px';
+        panel.style.overflowY = 'auto';
+
+        // 如果还是太靠下，直接固定位置
+        if (rect.top > 100) {
+          panel.style.top = Math.max(10, window.innerHeight - rect.height - 20) + 'px';
+        }
+      }
+    }, 10);
+  };
+
+  // 收藏颜色管理器
+  function openFavoriteManager(mainPanel) {
+    let selected = new Set();
+    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+
+    const renderManager = () => {
+      mask.innerHTML = '';
+      //缩小弹窗最大宽度和内边距
+      const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px' } });
+
+      // 标题字号调小，减少底部间距
+      box.appendChild(el('h3', { text: '⭐ 管理收藏颜色', style: { fontSize: '14px', margin: '0 0 10px 0', color: 'var(--text)' } }));
+
+      // 色块固定 24p
+      const list = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 24px)', gap: '6px', marginBottom: '12px', justifyContent: 'start' } });
+
+      if (favoriteColors.length === 0) {
+        list.appendChild(el('div', { text: '暂无收藏颜色', style: { gridColumn: '1 / -1', textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', padding: '10px 0' } }));
+      } else {
+        favoriteColors.forEach((c) => {
+          const isSel = selected.has(c);
+          list.appendChild(el('div', {
+            style: {
+              width: '24px',
+              height: '24px',
+              background: c,
+              borderRadius: '4px',
+              cursor: 'pointer',
+              border: isSel ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
+              position: 'relative',
+              boxSizing: 'border-box'
+            },
+            onClick: () => { if (isSel) selected.delete(c); else selected.add(c); renderManager(); }
+          }, [
+            isSel ? el('span', {
+              text: '✓',
+              style: {
+                position: 'absolute', top: '-4px', right: '-4px',
+                background: 'var(--primary)', color: '#fff',
+                borderRadius: '50%', width: '12px', height: '12px',
+                fontSize: '9px', display: 'flex', alignItems: 'center', justifyContent: 'center'
+              }
+            }) : null
+          ]));
+        });
+      }
+      box.appendChild(list);
+
+      // 把操作按钮和“完成”放在同一行，取消“完成”按钮的独占一行
+      const actionRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' } }, [
+        // 左侧小按钮组
+        el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } }, [
+          el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { favoriteColors.forEach(c => selected.add(c)); renderManager(); } }),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
+          el('button', {
+            class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
+              if (selected.size === 0) return toastError('请先勾选颜色');
+              favoriteColors = favoriteColors.filter(c => !selected.has(c));
+              localStorage.setItem('kg_fav_mark_colors', JSON.stringify(favoriteColors));
+              selected.clear(); renderManager(); buildTextDecoPanel(mainPanel);
+              toastSuccess('已删除');
+            }
+          }),
+        ]),
+        // 右侧完成按钮
+        el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 12px', fontSize: '12px', minHeight: '24px' }, onClick: () => mask.remove() })
+      ]);
+
+      box.appendChild(actionRow);
+
+      mask.appendChild(box);
+    };
+
+    renderManager();
+    document.body.appendChild(mask);
+  }
+
+
+  // ==================== 插入形状/符号面板（必须先定义） ====================
+  const symbolPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,.1)', width: '260px' } });
+  document.body.appendChild(symbolPanel);
+
+  const buildSymbolPanel = (panel) => {
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    panel.style.width = '210px'; // 整体变窄
+    panel.style.padding = '8px'; // 减小面板整体内边距
+    panel.innerHTML = '';
+
+    const defaultSymbols = ['□', '△', '○', '☆', '→', '⇨', '✔', '✖', '⚠', '①', '②', '●', '■', '◆', '★', '✉', '☎', '☑', '☒', '⌛', '⟶', '⟹', '±', '∓', '∞', '∝', '∵', '∴', '≌', '∽', '∠', '⊥', '∥'];
+
+    let favSymbols = [];
+    try { favSymbols = JSON.parse(localStorage.getItem('kg_fav_symbols')) || []; } catch (e) { }
+
+    let currentColor = '#2B2D42';
+    try { currentColor = localStorage.getItem('kg_shape_color') || '#2B2D42'; } catch (e) { }
+
+    const saveFavSymbols = () => { localStorage.setItem('kg_fav_symbols', JSON.stringify(favSymbols)); };
+
+    const insertSymbol = (sym) => {
+      ctx.activeEditor.focus();
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+
+      // 1. 恢复选区
+      if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) {
+        sel.addRange(ctx.savedRange);
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(ctx.activeEditor);
+        range.collapse(false);
+        sel.addRange(range);
+      }
+
+      // 2. 插入符号
+      document.execCommand('insertHTML', false, `<span style="color: ${currentColor}">${sym}</span>`);
+
+      // 3. 保存数据（全部通过 ctx 来调用，避免报错）
+      if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+      if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
+      if (typeof ctx.queueSave === 'function') ctx.queueSave();
+
+      // 4. 保存历史记录（走 ctx 的兜底）
+      if (ctx.pushHistory) ctx.pushHistory();
+      else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+
+      // 5. 更新缓存选区并关闭面板
+      if (sel.rangeCount > 0) ctx.savedRange = sel.getRangeAt(0).cloneRange();
+      if (typeof closePanels === 'function') closePanels();
+    };
+
+    // ================== 1. 顶部标题栏 ==================
+    panel.appendChild(el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '4px', fontWeight: '600', display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+      el('span', { text: '📦 符号' }),
+      el('div', { style: { display: 'flex', gap: '4px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '⭐ 收藏',
+          style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px', color: '#B8860B' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: (e) => {
+            e.stopPropagation();
+            const inputEl = document.getElementById('custom-symbol-input');
+            const val = inputEl ? inputEl.value.trim() : '';
+            if (!val) return toastError('请先输入形状/文字');
+            if (!favSymbols.includes(val)) {
+              favSymbols.push(val); saveFavSymbols(); buildSymbolPanel(panel); toastSuccess('已加入收藏');
+            } else { toastError('已在收藏中'); }
+          }
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '⚙️ 管理',
+          style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px', color: 'var(--primary)' },
+          onMousedown: (e) => e.preventDefault(),
+          onClick: (e) => { e.stopPropagation(); openFavManager(); }
+        })
+      ])
+    ]));
+
+    // ================== 2. 符号网格 ==================
+    const orderedSymbols = [...new Set([...favSymbols, ...defaultSymbols])];
+    const grid = el('div', {
+      style: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(4, 1fr)', // 固定4列
+        gap: '3px', // 间距
+        maxHeight: '102px', // 30px * 3行 + 3px * 2间距 = 96px，留6px容错
+        overflowY: 'auto',
+        padding: '0',
+        alignContent: 'start'
+      }
+    });
+
+    orderedSymbols.forEach(sym => {
+      const isFav = favSymbols.includes(sym);
+      grid.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost',
+        style: {
+          padding: '0',
+          fontSize: '16px', // 字号稍微调大填补视觉
+          height: '30px',   // 高度压缩
+          width: '100%',
+          background: isFav ? 'rgba(255,209,102,0.15)' : 'var(--bg)',
+          border: isFav ? '1px solid rgba(255,209,102,0.4)' : '1px solid transparent',
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          borderRadius: '4px',
+          color: currentColor,
+          boxSizing: 'border-box'
+        },
+        innerHTML: sym,
+        onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); },
+        onClick: () => insertSymbol(sym),
+        onContextMenu: (e) => {
+          e.preventDefault();
+          if (isFav) { favSymbols = favSymbols.filter(s => s !== sym); toastSuccess('已取消收藏'); }
+          else { favSymbols.push(sym); toastSuccess('已收藏'); }
+          saveFavSymbols(); buildSymbolPanel(panel);
+        }
+      }));
+    });
+    panel.appendChild(grid);
+
+    // ================== 3. 颜色选择区 ==================
+    panel.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '6px', paddingTop: '6px' } }, [
+      el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
+        el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: '🎨 颜色' }),
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '管理',
+            style: { padding: '0 2px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '16px' },
+            onClick: (e) => { e.preventDefault(); openGlobalFavColorManager(); }
+          }),
+          (() => {
+            const colorInput = document.createElement('input');
+            colorInput.type = 'color';
+            colorInput.value = currentColor;
+            colorInput.className = 'color-swatch-btn';
+            colorInput.style.cssText = 'width:14px; height:14px; padding:0; border:none; cursor:pointer;';
+            colorInput.addEventListener('change', (ev) => {
+              currentColor = ev.target.value;
+              localStorage.setItem('kg_shape_color', currentColor);
+              buildSymbolPanel(panel);
+            });
+            return el('label', { style: { display: 'flex', alignItems: 'center', gap: '2px', cursor: 'pointer', fontSize: '11px', color: 'var(--primary-dark)' } }, [
+              colorInput, el('span', { text: '自定义' })
+            ]);
+          })()
+        ])
+      ]),
+
+      (() => {
+        const wrap = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 14px)', gap: '3px', justifyContent: 'start' } });
+        const basicColors = ['#EF476F', '#2B2D42', '#118AB2', '#073B4C'];
+        let favColors = [];
+        try { favColors = JSON.parse(localStorage.getItem('kg_fav_colors') || '[]'); } catch (e) { }
+        const extraColors = favColors.map(c => typeof c === 'string' ? c : c.hex).filter(c => c && !basicColors.includes(c));
+        const allColors = [...basicColors, ...extraColors, 'transparent'];
+
+        allColors.forEach(c => {
+          if (!c) return;
+          const isTransparent = c === 'transparent';
+          const isSelected = currentColor === c;
+          wrap.appendChild(el('div', {
+            style: {
+              width: '14px', height: '14px', borderRadius: '3px',
+              background: isTransparent ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : c,
+              cursor: 'pointer',
+              border: isSelected ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
+              transform: isSelected ? 'scale(1.1)' : 'scale(1)',
+              transition: 'all 0.15s', boxSizing: 'border-box'
+            },
+            onMousedown: (e) => e.preventDefault(),
+            onClick: () => {
+              currentColor = isTransparent ? '#000000' : c;
+              localStorage.setItem('kg_shape_color', currentColor);
+              buildSymbolPanel(panel);
+            }
+          }));
+        });
+        return wrap;
+      })()
+    ]));
+
+    // ================== 4. 底部操作区 ==================
+    const customRow = el('div', { style: { display: 'flex', gap: '3px', marginTop: '6px', borderTop: '1px dashed rgba(0,0,0,.1)', paddingTop: '6px', alignItems: 'center' } }, [
+      el('input', {
+        type: 'text', placeholder: '自定义...', id: 'custom-symbol-input',
+        style: { flex: '1', minWidth: '0', padding: '3px 4px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '11px', outline: 'none', background: 'var(--bg)', color: 'var(--text)' },
+        onMousedown: (e) => e.stopPropagation()
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '插入',
+        style: { padding: '0 4px', height: '22px', minHeight: '22px', fontSize: '11px', flexShrink: '0', borderRadius: '4px' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => {
+          const val = document.getElementById('custom-symbol-input').value.trim();
+          if (!val) return;
+          if (!favSymbols.includes(val) && !defaultSymbols.includes(val)) { favSymbols.push(val); saveFavSymbols(); }
+          insertSymbol(val);
+        }
+      }),
+      el('label', {
+        class: 'btn btn-sm btn-ghost',
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', height: '22px', minHeight: '22px', fontSize: '11px', flexShrink: '0', background: 'rgba(142,202,230,.1)', color: 'var(--primary-dark)', border: '1px solid rgba(142,202,230,.3)', borderRadius: '4px', cursor: 'pointer', margin: '0' },
+        title: '上传自定义形状图片',
+        onMousedown: (e) => e.preventDefault()
+      }, [
+        el('span', { text: '🖼️' }),
+        el('input', {
+          type: 'file', accept: 'image/png, image/svg+xml', style: { display: 'none' },
+          onChange: (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            ctx.activeEditor.focus();
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) sel.addRange(ctx.savedRange);
+            document.execCommand('insertHTML', false, `<img src="${url}" style="display:inline-block; vertical-align:middle; max-height:1.2em; width:auto; margin:0 2px;" />`);
+            syncActiveForm(); saveExplainRange(); queueSave(); if (ctx.pushHistory) ctx.pushHistory(); closePanels();
+          }
+        })
+      ]),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { padding: '0 4px', height: '22px', minHeight: '22px', fontSize: '11px', flexShrink: '0', borderRadius: '4px', color: 'var(--text-2)' },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: () => closePanels()
+      })
+    ]);
+    panel.appendChild(customRow);
+
+    // ================== 5. 形状收藏管理 ==================
+    function openFavManager() {
+      const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+      const box = el('div', { class: 'confirm-box', style: { maxWidth: '300px', padding: '16px' } });
+      let selectedFavs = new Set();
+
+      const renderManager = () => {
+        box.innerHTML = '';
+        box.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } }, [
+          el('h3', { text: '⭐ 管理形状收藏', style: { margin: 0, fontSize: '15px' } }),
+          el('div', { style: { display: 'flex', gap: '4px' } }, [
+            el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: (e) => { e.preventDefault(); favSymbols.forEach((_, i) => selectedFavs.add(i)); renderManager(); } }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: '非全选', style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: (e) => { e.preventDefault(); selectedFavs.clear(); renderManager(); } }),
+            el('button', {
+              class: 'btn btn-sm btn-danger', text: `删除(${selectedFavs.size})`, style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onClick: (e) => {
+                e.preventDefault(); if (selectedFavs.size === 0) return;
+                favSymbols = favSymbols.filter((_, i) => !selectedFavs.has(i));
+                selectedFavs.clear(); saveFavSymbols(); renderManager(); buildSymbolPanel(panel);
+              }
+            })
+          ])
+        ]));
+
+        const list = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '16px', maxHeight: '200px', overflowY: 'auto', minHeight: '40px' } });
+        if (favSymbols.length === 0) { list.appendChild(el('div', { text: '暂无收藏', style: { fontSize: '12px', color: 'var(--text-2)', width: '100%', textAlign: 'center', padding: '10px 0' } })); }
+        else {
+          favSymbols.forEach((sym, idx) => {
+            const isSelected = selectedFavs.has(idx);
+            list.appendChild(el('div', {
+              style: { width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: isSelected ? 'rgba(239,71,111,0.1)' : 'var(--bg)', border: isSelected ? '1px solid var(--danger)' : '1px solid #ddd', borderRadius: '4px', position: 'relative', cursor: 'pointer', fontSize: '16px' },
+              innerHTML: sym,
+              onClick: () => { if (isSelected) selectedFavs.delete(idx); else selectedFavs.add(idx); renderManager(); }
+            }));
+          });
+        }
+        box.appendChild(list);
+        box.appendChild(el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, [
+          el('button', { class: 'btn btn-sm btn-danger', text: '清空全部', onClick: () => { if (confirm('确定清空所有收藏吗？')) { favSymbols = []; selectedFavs.clear(); saveFavSymbols(); renderManager(); buildSymbolPanel(panel); } } }),
+          el('button', { class: 'btn btn-sm btn-primary', text: '完成', onClick: () => mask.remove() })
+        ]));
+      };
+      renderManager();
+      mask.appendChild(box);
+      mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+      document.body.appendChild(mask);
+    }
+  };
+
+
+  return {
+    btnFont, btnLine, btnAlign, btnTheme,
+    buildFontPanel, buildLinePanel, buildAlignPanel, buildThemePanel,
+    buildColorPanel, buildTextDecoPanel, buildSymbolPanel,
+    getFavoriteColors, saveFavoriteColors, addFavoriteColor, removeFavoriteColors,
+    hexToRgba, applyThemeBgImage, openFavoriteManager, openNativeColorPicker,
+    alignmentPanel, colorPanel, symbolPanel
+  };
+}

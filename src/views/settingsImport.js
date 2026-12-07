@@ -1,0 +1,1149 @@
+import { el, clear } from '../utils/dom.js';
+import * as store from '../store.js';
+import { toastSuccess, toastError } from '../ui/toast.js';
+import { confirmBox } from '../ui/confirm.js';
+import { dbGet, dbPut } from '../db.js';
+import { hydrateForExport } from '../utils/richimg.js';
+import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
+import { MODULES } from './settings.js';
+
+// ============ 导入弹窗 ============
+export function openImportModal() {
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } }, [
+    el('div', { class: 'confirm-box', style: { maxWidth: '480px', textAlign: 'center' } }, [
+      el('h3', { text: '📥 导入数据' }),
+
+      // 导入提示
+      el('div', {
+        style: { margin: '0 0 16px', padding: '10px', background: 'rgba(142, 202, 230, 0.1)', border: '1px solid rgba(142, 202, 230, 0.3)', borderRadius: '8px', fontSize: '12px', color: 'var(--primary-dark)', lineHeight: '1.5', textAlign: 'left' }
+      }, [
+        el('strong', { text: '💡 提示：' }),
+        el('span', { text: '为了100%还原所有文字、图片和PDF，请上传由本系统导出的 .zip 包。' }),
+        el('br'),
+        el('span', { text: '如果导入 .md / .txt / .pdf 等外部文件，系统会尝试提取文字，但无法还原图片。' })
+      ]),
+
+      el('div', {
+        id: 'drop-zone',
+        style: { border: '2px dashed var(--primary)', borderRadius: '12px', padding: '40px 20px', background: 'rgba(142,202,230,0.05)', cursor: 'pointer', transition: 'all 0.2s', marginBottom: '20px' },
+        onDragover: (e) => { e.preventDefault(); e.target.style.background = 'rgba(142,202,230,0.15)'; },
+        onDragleave: (e) => { e.preventDefault(); e.target.style.background = 'rgba(142,202,230,0.05)'; },
+        onDrop: (e) => {
+          e.preventDefault();
+          e.target.style.background = 'rgba(142,202,230,0.05)';
+          const file = e.dataTransfer.files[0];
+          if (file) doImportFile(file, mask);
+        },
+        onClick: () => {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = '.zip,.json,.md,.txt,.html,.pdf';
+          input.onchange = (e) => { if (e.target.files[0]) doImportFile(e.target.files[0], mask); };
+          input.click();
+        }
+      }, [
+        el('div', { style: { fontSize: '32px', marginBottom: '8px' }, text: '📁' }),
+        el('div', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '点击选择或拖拽文件到此处' }),
+      ]),
+      el('div', { class: 'confirm-actions', style: { justifyContent: 'center' } }, [
+        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
+      ])
+    ])
+  ]);
+  document.body.appendChild(mask);
+}
+
+async function doImportParse(file, mask) {
+  if (!window.JSZip) { toastError('JSZip 未加载'); return; }
+  toastSuccess('正在解析备份文件…');
+
+  try {
+    const zip = await JSZip.loadAsync(file);
+    const metaFile = zip.file('meta.json');
+    if (!metaFile) throw new Error('缺少 meta.json 数据');
+    const meta = JSON.parse(await metaFile.async('string'));
+    mask.remove();
+
+    // 识别可用模块
+    const availableModules = MODULES.filter(m => {
+      if (m.key === 'images') return Object.keys(meta.imagesMap || {}).length > 0;
+      if (m.key === 'pdfs') return Object.keys(meta.pdfsMap || {}).length > 0;
+      return meta.localData && meta.localData[m.key];
+    });
+
+    const selected = new Set(availableModules.map(m => m.key));
+
+    const confirmMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } }, [
+      el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+        el('h3', { text: '恢复哪些数据？' }),
+        el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选你要恢复的模块：' }),
+        el('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' } },
+          availableModules.map(m => el('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px' } }, [
+            el('input', { type: 'checkbox', checked: true, onChange: (e) => { if (e.target.checked) selected.add(m.key); else selected.delete(m.key); } }),
+            el('span', { text: m.label })
+          ]))
+        ),
+        el('div', { style: { fontSize: '12px', color: 'var(--primary-dark)', background: 'rgba(142,202,230,.1)', padding: '8px', borderRadius: '6px', marginBottom: '16px' } }, '✨ 安全合并模式：不会覆盖旧数据，同名内容会自动加上序号。'),
+        el('div', { class: 'confirm-actions' }, [
+          el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => confirmMask.remove() }),
+          el('button', {
+            class: 'btn btn-primary', text: '确定恢复',
+            onClick: async () => {
+              if (selected.size === 0) { toastError('至少选一项'); return; }
+              confirmMask.remove();
+              await doImportApply(zip, meta, Array.from(selected));
+            }
+          })
+        ])
+      ])
+    ]);
+    document.body.appendChild(confirmMask);
+
+  } catch (err) {
+    console.error(err);
+    toastError('解析失败：' + err.message);
+  }
+}
+
+async function doImportApply(zip, meta, selectedModules) {
+  window.__importing = true;
+  try {
+    // 1. 取出当前所有的本地数据
+    const currentTasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
+    const currentChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]');
+    const currentPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
+
+    // 2. 提取备份数据
+    const importTasks = meta.localData?.kg_tasks || [];
+    const importChapters = meta.localData?.kg_chapters || [];
+    const importPoints = meta.localData?.kg_points || [];
+
+    const taskIdMap = {};
+    const chapterIdMap = {};
+
+    // ============ 工具函数 ============
+    function getUniqueName(baseName, existingNames, suffix = '') {
+      let cleanBase = String(baseName || '未命名').replace(/\s*\((?:导入|副本)?\d*\)$/g, '').replace(/\s*\(副本\)$/g, '').trim();
+      if (!cleanBase) cleanBase = baseName || '未命名';
+      if (!existingNames.includes(cleanBase)) return cleanBase;
+      let counter = 1;
+      let newName = `${cleanBase} (${counter})`;
+      while (existingNames.includes(newName)) { counter++; newName = `${cleanBase} (${counter})`; }
+      return newName;
+    }
+
+    const getPureText = (html) => {
+      if (!html) return '';
+      const div = document.createElement('div');
+      div.innerHTML = html;
+      return (div.textContent || div.innerText || '').replace(/\s+/g, '').trim();
+    };
+
+    // ============ 1.5 重名预检（强制分步版） ============
+    let decisions = { tasks: new Map(), chapters: new Map(), points: new Map() };
+    let customNames = new Map();
+    let step = 1; // 1 = 文件夹，2 = 卡片
+
+    while (step <= 2) {
+      if (step === 1) {
+        // --- 第一步：检测文件夹 ---
+        const taskConflicts = [];
+        const taskNameMap = new Map();
+        currentTasks.filter(t => !t.deletedAt).forEach(t => taskNameMap.set(`${t.parentId || '__root__'}::${t.name}`, t));
+        importTasks.forEach(t => {
+          const key = `${t.parentId || '__root__'}::${t.name}`;
+          if (taskNameMap.has(key)) {
+            taskConflicts.push({ incoming: t, existing: taskNameMap.get(key), type: 'task' });
+          }
+        });
+
+        if (taskConflicts.length > 0) {
+          const result = await showConflictResolver(
+            { tasks: taskConflicts, chapters: [], points: [] },
+            [
+              { text: '取消导入', action: 'cancel', class: 'btn-ghost' },
+              { text: '下一步 ➡', action: 'next', class: 'btn-primary' }
+            ]
+          );
+          if (!result || result.action === 'cancel') { window.__importing = false; return; }
+          // 合并决策
+          if (result.decisions?.tasks) result.decisions.tasks.forEach((v, k) => decisions.tasks.set(k, v));
+          if (result.customNames) result.customNames.forEach((v, k) => customNames.set(k, v));
+        }
+        step = 2;
+
+      } else if (step === 2) {
+        // --- 第二步：强制检测所有卡片（不管附名还是覆盖） ---
+        // 我们先算出目标文件夹映射（用于查重）
+        const previewTaskIdMap = {};
+        importTasks.forEach(t => {
+          const decision = decisions?.tasks?.get(t.id) || 'rename';
+          if (decision === 'skip') {
+            previewTaskIdMap[t.id] = null;
+          } else if (decision === 'overwrite') {
+            const existing = currentTasks.find(x => !x.deletedAt && (x.parentId || null) === (t.parentId || null) && x.name === t.name);
+            previewTaskIdMap[t.id] = existing ? existing.id : t.id;
+          } else {
+            previewTaskIdMap[t.id] = 'NEW_FOLDER_PLACEHOLDER'; // 新文件夹
+          }
+        });
+
+        const pointConflicts = [];
+        const pointTextMap = new Map();
+        currentPoints.filter(p => !p.deletedAt).forEach(p => {
+          const owner = p.taskId || p.chapterId || '__none__';
+          pointTextMap.set(`${owner}::${getPureText(p.content)}`, p);
+        });
+
+        importPoints.forEach(p => {
+          const targetTaskId = previewTaskIdMap[p.taskId];
+          if (!targetTaskId) return; // 父文件夹被忽略
+
+          // 如果要去的是全新的文件夹（NEW_FOLDER_PLACEHOLDER），我们依然把它列为“待确认冲突”。
+          // 这样你就可以在第二步里，强制给它改名，或者选择覆盖/忽略！
+          if (targetTaskId === 'NEW_FOLDER_PLACEHOLDER') {
+            // 因为是新文件夹，不存在老数据，existing 给个空壳占位即可
+            pointConflicts.push({ incoming: p, existing: { content: '（全新文件夹，无重名）' }, type: 'point' });
+          } else {
+            // 去老文件夹，正常对比
+            const key = `${targetTaskId}::${getPureText(p.content)}`;
+            if (pointTextMap.has(key)) {
+              pointConflicts.push({ incoming: p, existing: pointTextMap.get(key), type: 'point' });
+            }
+          }
+        });
+
+        if (pointConflicts.length > 0) {
+          const result = await showConflictResolver(
+            { tasks: [], chapters: [], points: pointConflicts },
+            [
+              { text: '取消导入', action: 'cancel', class: 'btn-ghost' },
+              { text: '⬅ 上一步', action: 'back', class: 'btn-ghost' },
+              { text: '完成导入', action: 'finish', class: 'btn-primary' }
+            ]
+          );
+          if (!result || result.action === 'cancel') { window.__importing = false; return; }
+
+          if (result.action === 'back') {
+            step = 1; // 回到第一步
+            continue;
+          }
+
+          if (result.decisions?.points) result.decisions.points.forEach((v, k) => decisions.points.set(k, v));
+          if (result.customNames) result.customNames.forEach((v, k) => customNames.set(k, v));
+        }
+        break; // 完成预检
+      }
+    }
+
+    window.__finalDecisions = decisions;
+    window.__customImportNames = customNames;
+
+    // ============ 2. 处理任务 ============
+    for (const t of importTasks) {
+      const decision = window.__finalDecisions?.tasks?.get(t.id) || 'rename';
+      if (decision === 'skip') { taskIdMap[t.id] = null; continue; }
+
+      const existing = currentTasks.find(x => !x.deletedAt && (x.parentId || null) === (t.parentId || null) && x.name === t.name);
+
+      if (decision === 'overwrite' && existing) {
+        Object.assign(existing, t, { id: existing.id, parentId: t.parentId || null, updatedAt: new Date().toISOString() });
+        taskIdMap[t.id] = existing.id;
+        continue;
+      }
+
+      const newId = crypto.randomUUID();
+      taskIdMap[t.id] = newId;
+      const siblingNames = currentTasks.filter(x => !x.deletedAt && (x.parentId || null) === (t.parentId || null)).map(x => x.name);
+      const uniqueName = window.__customImportNames?.get(t.id) || getUniqueName(t.name, siblingNames);
+
+      currentTasks.push({ ...t, id: newId, name: uniqueName, parentId: t.parentId || null });
+    }
+
+    // ============ 3. 处理章节 ============
+    for (const c of importChapters) {
+      if (taskIdMap[c.taskId] === null) { chapterIdMap[c.id] = null; continue; }
+      const finalTaskId = taskIdMap[c.taskId];
+
+      // 如果没有匹配到任务，直接跳过该章节
+      if (!finalTaskId) { chapterIdMap[c.id] = null; continue; }
+
+      const decision = window.__finalDecisions?.chapters?.get(c.id) || 'rename';
+      if (decision === 'skip') { chapterIdMap[c.id] = null; continue; }
+
+      const existing = currentChapters.find(x => !x.deletedAt && x.taskId === finalTaskId && x.name === c.name);
+
+      if (decision === 'overwrite' && existing) {
+        Object.assign(existing, c, { id: existing.id, taskId: finalTaskId, updatedAt: new Date().toISOString() });
+        chapterIdMap[c.id] = existing.id;
+        continue;
+      }
+
+      const newId = crypto.randomUUID();
+      chapterIdMap[c.id] = newId;
+      const siblingNames = currentChapters.filter(x => !x.deletedAt && x.taskId === finalTaskId).map(x => x.name);
+      const uniqueName = window.__customImportNames?.get(c.id) || getUniqueName(c.name, siblingNames);
+
+      currentChapters.push({ ...c, id: newId, taskId: finalTaskId, name: uniqueName });
+    }
+
+    // ============ 4. 处理知识点 ============
+    for (const p of importPoints) {
+      if (chapterIdMap[p.chapterId] === null || taskIdMap[p.taskId] === null) continue;
+      const finalTaskId = taskIdMap[p.taskId];
+      if (!finalTaskId) continue;
+
+      const decision = window.__finalDecisions?.points?.get(p.id) || 'rename';
+      if (decision === 'skip') continue;
+
+      let rawText = getPureText(p.content);
+
+      // 如果用户自定义了名字，优先使用
+      let finalContent = window.__customImportNames?.get(p.id) || p.content;
+
+      // 如果用户选了覆盖
+      if (decision === 'overwrite') {
+        const existing = currentPoints.find(x => {
+          if (x.deletedAt) return false;
+          const ownerMatch = (x.taskId === finalTaskId) || (x.chapterId === finalTaskId);
+          return ownerMatch && getPureText(x.content) === rawText;
+        });
+
+        if (existing) {
+          // 覆盖旧卡片
+          Object.assign(existing, p, {
+            id: existing.id,
+            taskId: finalTaskId,
+            chapterId: finalTaskId,
+            contentFormat: p.contentFormat || 'html',
+            explanationFormat: p.explanationFormat || (String(p.explanation || '').trim().startsWith('<') ? 'html' : (p.explanation ? 'text' : 'html')),
+            updatedAt: new Date().toISOString()
+          });
+          continue;
+        }
+      }
+
+      // 附名 / 新文件夹 / 忽略之外的正常新建
+      currentPoints.push({
+        ...p,
+        id: crypto.randomUUID(),
+        taskId: finalTaskId,
+        chapterId: finalTaskId,
+        content: finalContent,
+        contentFormat: p.contentFormat || 'html',
+        explanationFormat: p.explanationFormat || (String(p.explanation || '').trim().startsWith('<') ? 'html' : (p.explanation ? 'text' : 'html'))
+      });
+    }
+
+    // ============ 5a. 先导 PDF ============
+    const pdfIdMap = {};
+    if (selectedModules.includes('pdfs') || selectedModules.includes('images')) {
+      const pdfFolder = zip.folder('pdfs');
+      if (pdfFolder) {
+        const pdfFiles = [];
+        pdfFolder.forEach((path, f) => { if (!f.dir) pdfFiles.push(f); });
+        const { dbAll } = await import('../db.js');
+        const existingPdfs = await dbAll('pdfs');
+        const existingNames = existingPdfs.map(p => p.name);
+
+        for (const file of pdfFiles) {
+          const match = file.name.match(/_([a-zA-Z0-9]{4})\.pdf$/);
+          if (!match) continue;
+          const oldPdfId = match[1];
+          const newPdfId = crypto.randomUUID();
+          pdfIdMap[oldPdfId] = newPdfId;
+
+          const pdfBlob = await file.async('blob');
+          const pdfMeta = meta.pdfsMap[oldPdfId] || {};
+
+          let finalName = pdfMeta.name || '导入的文档.pdf';
+          if (existingNames.includes(finalName)) {
+            const extIdx = finalName.lastIndexOf('.');
+            const base = extIdx > -1 ? finalName.slice(0, extIdx) : finalName;
+            const ext = extIdx > -1 ? finalName.slice(extIdx) : '.pdf';
+            let counter = 1;
+            while (existingNames.includes(`${base}(${counter})${ext}`)) { counter++; }
+            finalName = `${base}(${counter})${ext}`;
+          }
+          existingNames.push(finalName);
+
+          await dbPut('pdfs', { id: newPdfId, blob: pdfBlob, name: finalName, createdAt: pdfMeta.createdAt || new Date().toISOString() });
+        }
+      }
+    }
+
+    // ============ 5a-2. 导入 DOC/ZIP/其他附件 ============
+    const otherFileIdMap = {};
+    if (selectedModules.includes('files')) {
+      const filesFolder = zip.folder('files');
+      if (filesFolder) {
+        const files = [];
+        filesFolder.forEach((path, f) => { if (!f.dir) files.push(f); });
+        const { dbAll } = await import('../db.js');
+        const existingFiles = await dbAll('attachments');
+        const existingNames = new Set(existingFiles.map(f => f.name || ''));
+
+        for (const file of files) {
+          const match = file.name.match(/_([a-zA-Z0-9]{4})(\.[^.]+)?$/);
+          if (!match) continue;
+          const oldFileId = match[1];
+          const newFileId = crypto.randomUUID();
+          otherFileIdMap[oldFileId] = newFileId;
+
+          const blob = await file.async('blob');
+          const fileMeta = meta.filesMap?.[oldFileId] || {};
+          let finalName = fileMeta.name || `导入附件${match[2] || ''}`;
+          if (existingNames.has(finalName)) {
+            const extIdx = finalName.lastIndexOf('.');
+            const base = extIdx > -1 ? finalName.slice(0, extIdx) : finalName;
+            const ext = extIdx > -1 ? finalName.slice(extIdx) : '';
+            let counter = 1;
+            while (existingNames.has(`${base}(${counter})${ext}`)) { counter++; }
+            finalName = `${base}(${counter})${ext}`;
+          }
+          existingNames.add(finalName);
+
+          await dbPut('attachments', {
+            id: newFileId, blob, name: finalName,
+            kind: fileMeta.kind || 'file', ext: fileMeta.ext || match[2] || '',
+            createdAt: fileMeta.createdAt || new Date().toISOString(),
+          });
+        }
+      }
+    }
+
+    // ============ 5b. 再导图片 ============
+    if (selectedModules.includes('images')) {
+      const imgFolder = zip.folder('images');
+      if (imgFolder) {
+        const imgFiles = [];
+        imgFolder.forEach((path, f) => { if (!f.dir) imgFiles.push(f); });
+        const groupedImages = {};
+        imgFiles.forEach(f => {
+          const match = f.name.match(/(.+)_([a-zA-Z0-9]{4})_(original|annotated|stroke|paperstroke)\.png$/);
+          if (match) {
+            const id = match[2];
+            if (!groupedImages[id]) groupedImages[id] = {};
+            groupedImages[id][match[3]] = f;
+          }
+        });
+
+        for (const id of Object.keys(groupedImages)) {
+          const group = groupedImages[id];
+          const imgMeta = meta.imagesMap[id] || {};
+          let originalBlob = null, annotatedBlob = null, strokeBlob = null, paperStrokeBlob = null;
+          if (group.original) originalBlob = await group.original.async('blob');
+          if (group.annotated) annotatedBlob = await group.annotated.async('blob');
+          if (group.stroke) strokeBlob = await group.stroke.async('blob');
+          if (group.paperstroke) paperStrokeBlob = await group.paperstroke.async('blob');
+
+          const mappedPdfId = imgMeta.pdfId ? (pdfIdMap[imgMeta.pdfId] || imgMeta.pdfId) : null;
+
+          await dbPut('images', {
+            id: id, name: imgMeta.name || `导入图片_${id.slice(0, 4)}`,
+            originalBlob: originalBlob || annotatedBlob, annotatedBlob: annotatedBlob || originalBlob,
+            strokeBlob: strokeBlob || undefined, paperStrokeBlob: paperStrokeBlob || undefined,
+            width: imgMeta.width || 800, height: imgMeta.height || 600, dpr: imgMeta.dpr || 1,
+            source: imgMeta.source || 'imported', group: imgMeta.group || '',
+            type: imgMeta.type || 'image', pdfId: mappedPdfId, pdfName: imgMeta.pdfName || '',
+            createdAt: imgMeta.createdAt || new Date().toISOString()
+          });
+        }
+      }
+    }
+
+    // ============ 5c. 重建 PDF 引用 ============
+    if (Object.keys(pdfIdMap).length > 0) {
+      currentPoints.forEach(p => {
+        if (Array.isArray(p.pdfFiles)) p.pdfFiles = p.pdfFiles.map(pf => ({ ...pf, id: pdfIdMap[pf.id] || pf.id }));
+      });
+    }
+
+    // 重建 attachments[].storedFileId
+    if (Object.keys(otherFileIdMap).length > 0) {
+      currentPoints.forEach(p => {
+        if (Array.isArray(p.attachments)) {
+          p.attachments = p.attachments.map(a => ({ ...a, storedFileId: otherFileIdMap[a.storedFileId] || a.storedFileId }));
+        }
+      });
+    }
+
+    // ============ 6. 还原大纲 / 书签 / 胶带 / 纸张 / 文字 ============
+    const { saveOutline, saveBookmarks } = await import('../utils/outlineStore.js');
+    const fileIdMap = {};
+    Object.assign(fileIdMap, pdfIdMap || {});
+    if (typeof otherFileIdMap === 'object' && otherFileIdMap) Object.assign(fileIdMap, otherFileIdMap);
+
+    const importOutlines = meta.localData?.kg_outlines || meta.localData?.kg_pdf_outlines || {};
+    Object.entries(importOutlines).forEach(([oldFileId, val]) => {
+      saveOutline(fileIdMap[oldFileId] || oldFileId, val);
+    });
+
+    const importBookmarks = meta.localData?.kg_outline_bookmarks || {};
+    Object.entries(importBookmarks).forEach(([oldFileId, val]) => {
+      saveBookmarks(fileIdMap[oldFileId] || oldFileId, val);
+    });
+
+    const restorePrefixed = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      Object.entries(obj).forEach(([k, v]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { } });
+    };
+    restorePrefixed(meta.localData?.kg_tape);
+    restorePrefixed(meta.localData?.kg_paper);
+    restorePrefixed(meta.localData?.kg_text);
+
+    // ============ 7. 兜底 ============
+    currentPoints.forEach(p => {
+      if (p.contentFormat === undefined) p.contentFormat = String(p.content || '').includes('<') ? 'html' : 'text';
+      if (p.explanationFormat === undefined) {
+        const s = String(p.explanation || '').trim();
+        p.explanationFormat = (s.startsWith('<') || s.includes('class="')) ? 'html' : (s ? 'text' : 'html');
+      }
+      if (p.outline === undefined) p.outline = null;
+    });
+
+    // ============ 8. 保存 ============
+    localStorage.setItem('kg_tasks', JSON.stringify(currentTasks));
+    localStorage.setItem('kg_chapters', JSON.stringify(currentChapters));
+    localStorage.setItem('kg_points', JSON.stringify(currentPoints));
+
+    window.__importing = false;
+    toastSuccess('安全合并成功！1秒后刷新…');
+    setTimeout(() => window.location.reload(), 1000);
+
+  } catch (err) {
+    console.error(err);
+    toastError('恢复失败：' + err.message);
+    window.__importing = false;
+  }
+}
+
+async function doImportFile(file, mask) {
+  const ext = file.name.split('.').pop().toLowerCase();
+  mask.remove();
+
+  if (ext === 'zip') {
+    // 走原有 ZIP 恢复逻辑
+    doImportParse(file, el('div'));
+  }
+  else if (ext === 'json') {
+    toastSuccess('正在解析 JSON 数据...');
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      // 兼容两种结构：纯数据对象，或者备份包里的 localData
+      const tasks = data.tasks || data.localData?.kg_tasks || [];
+      const chapters = data.chapters || data.localData?.kg_chapters || [];
+      const points = data.points || data.localData?.kg_points || [];
+
+      if (tasks.length === 0 && chapters.length === 0 && points.length === 0) {
+        toastError('JSON 内未找到有效知识点数据'); return;
+      }
+
+      // 导入逻辑（按 ID 合并）
+      mergeImportedData(tasks, chapters, points);
+    } catch (e) { toastError('JSON 解析失败：' + e.message); }
+  }
+  else if (ext === 'md' || ext === 'txt') {
+    toastSuccess('正在解析文本...');
+    try {
+      const text = await file.text();
+      parseMarkdownOrText(text, file.name.replace(/\.[^/.]+$/, ""));
+    } catch (e) { toastError('读取失败：' + e.message); }
+  }
+  else if (ext === 'html') {
+    toastSuccess('正在解析 HTML...');
+    try {
+      const text = await file.text();
+      parseHtml(text, file.name.replace(/\.[^/.]+$/, ""));
+    } catch (e) { toastError('读取失败：' + e.message); }
+  }
+  else if (ext === 'pdf') {
+    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
+      el('div', { class: 'confirm-box', style: { maxWidth: '340px', textAlign: 'center' } }, [
+        el('h3', { text: '📄 正在解析 PDF' }),
+        el('div', { id: 'pdf-import-status', style: { fontSize: '13px', color: 'var(--text-2)', margin: '16px 0' }, text: '准备中...' }),
+        el('div', { style: { width: '100%', height: '8px', background: '#eee', borderRadius: '4px', overflow: 'hidden' } }, [
+          el('div', { id: 'pdf-import-bar', style: { width: '0%', height: '100%', background: 'var(--primary)', transition: 'width 0.2s' } })
+        ])
+      ])
+    ]);
+    document.body.appendChild(mask);
+
+    const statusEl = document.getElementById('pdf-import-status');
+    const barEl = document.getElementById('pdf-import-bar');
+
+    try {
+      const buf = await file.arrayBuffer();
+      const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const total = pdf.numPages;
+
+      let fullText = '';
+      const pageImages = []; //存储每一页的截图
+
+      for (let i = 1; i <= total; i++) {
+        statusEl.textContent = `正在读取第 ${i} / ${total} 页...`;
+        barEl.style.width = `${Math.round((i / total) * 100)}%`;
+
+        const page = await pdf.getPage(i);
+
+        // 1. 渲染整页为高清图片并存库
+        const vp = page.getViewport({ scale: 2 });
+        const c = document.createElement('canvas');
+        c.width = vp.width; c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+
+        const imgBlob = await new Promise(r => c.toBlob(r, 'image/png'));
+        const imgId = crypto.randomUUID();
+        await dbPut('images', {
+          id: imgId, originalBlob: imgBlob, annotatedBlob: imgBlob,
+          width: c.width, height: c.height, dpr: 2, createdAt: new Date().toISOString()
+        });
+        pageImages.push(imgId); // 存下图片 ID 供后面绑定
+
+        // 2. 尝试提取文字
+        const content = await page.getTextContent();
+        let pageText = content.items.map(item => item.str).join(' ').trim();
+
+        // 3. 如果没文字，用 OCR 提取
+        if (pageText.length < 10) {
+          statusEl.textContent = `第 ${i} / ${total} 页无原生文字，正在进行 OCR 识别...`;
+          const result = await window.Tesseract.recognize(imgBlob, 'chi_sim+eng', {
+            logger: m => {
+              if (m.status === 'recognizing text') {
+                statusEl.textContent = `第 ${i} / ${total} 页 OCR 识别中... ${Math.round(m.progress * 100)}%`;
+              }
+            }
+          });
+          pageText = result.data.text.trim();
+        }
+
+        fullText += pageText + '\n\n';
+      }
+
+      mask.remove();
+
+      if (!fullText.trim()) {
+        toastError('未识别到任何有效文字');
+        return;
+      }
+
+      //将识别出的文字和生成的整页截图一起传给解析器
+      await parseMarkdownOrText(fullText, file.name.replace(/\.[^/.]+$/, ""), pageImages);
+
+    } catch (e) {
+      mask.remove();
+      console.error(e);
+      toastError('PDF 解析失败：' + e.message);
+    }
+  }
+  else {
+    toastError('不支持的文件格式');
+  }
+}
+
+//智能解析纯文本 / Markdown（支持提取图片）
+async function parseMarkdownOrText(text, filename, images = []) {
+  const lines = text.split('\n');
+  const pointsToAdd = [];
+  let currentContent = '';
+
+  lines.forEach(line => {
+    line = line.trim();
+    if (line.startsWith('#') || line.startsWith('===') || line.startsWith('---')) {
+      if (currentContent) { pointsToAdd.push(currentContent); currentContent = ''; }
+      return;
+    }
+    if (line === '') {
+      if (currentContent) { pointsToAdd.push(currentContent); currentContent = ''; }
+    } else {
+      const cleanLine = line.replace(/^(\d+\.|\-|\*)\s*/, '');
+      currentContent += (currentContent ? '\n' : '') + cleanLine;
+    }
+  });
+  if (currentContent) pointsToAdd.push(currentContent);
+
+  if (pointsToAdd.length === 0) { toastError('未找到有效文本'); return; }
+
+  const task = store.createTask({ name: `导入_${filename}` });
+  const chapter = store.createChapter({ taskId: task.id, name: '导入内容' });
+
+  //遍历生成知识点，并分配图片
+  for (let i = 0; i < pointsToAdd.length; i++) {
+    const content = pointsToAdd[i].slice(0, 1000);
+    const imageIds = [];
+
+    // 如果传入了图片（针对 PDF 的整页截图，或者 HTML 里的图）
+    // 这里我们做简单映射：如果图片数量等于段落数量，就一一对应；
+    // 否则，如果只有一张图，就全给第一个知识点。
+    if (images.length > 0) {
+      if (images.length === pointsToAdd.length) {
+        imageIds.push(images[i]);
+      } else if (images.length === 1) {
+        imageIds.push(images[0]);
+      } else {
+        // 多图多段落随机分配，或者按比例分配
+        imageIds.push(images[Math.floor(i * images.length / pointsToAdd.length)]);
+      }
+    }
+
+    store.createPoint({
+      chapterId: chapter.id,
+      content: content,
+      imageIds: imageIds //存入图文附件
+    });
+  }
+
+  toastSuccess(`成功导入 ${pointsToAdd.length} 个知识点！${images.length > 0 ? `(包含 ${images.length} 张截图)` : ''}`);
+  setTimeout(() => window.location.reload(), 1000);
+}
+
+//智能解析 HTML
+function parseHtml(html, filename) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, "text/html");
+  // 获取所有文本内容
+  const text = doc.body.innerText || doc.body.textContent || '';
+  parseMarkdownOrText(text, filename);
+}
+
+// JSON 合并逻辑（带重名弹窗 + 决策执行）
+async function mergeImportedData(tasks, chapters, points) {
+  const existingTasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
+  const existingChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]');
+  const existingPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
+
+  const taskIdMap = {};
+  const chapterIdMap = {};
+
+  // ============ 工具函数 ============
+  const getUniqueName = (baseName, usedSet, suffix = '') => {
+    let cleanBase = String(baseName || '未命名').replace(/\s*\((?:导入|副本)?\d*\)$/g, '').replace(/\s*\(副本\)$/g, '').trim();
+    if (!cleanBase) cleanBase = baseName || '未命名';
+    if (!usedSet.has(cleanBase)) return cleanBase;
+    let counter = 1;
+    let name = `${cleanBase} (${counter})`;
+    while (usedSet.has(name)) { counter++; name = `${cleanBase} (${counter})`; }
+    return name;
+  };
+
+  const getPureText = (html) => {
+    if (!html) return '';
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    return (div.textContent || div.innerText || '').replace(/\s+/g, '').trim();
+  };
+
+  // ============ 1. 重名预检 ============
+  const conflicts = { tasks: [], chapters: [], points: [] };
+
+  const taskNameMap = new Map();
+  existingTasks.filter(t => !t.deletedAt).forEach(t => {
+    taskNameMap.set(`${t.parentId || '__root__'}::${t.name}`, t);
+  });
+  tasks.forEach(t => {
+    const key = `${t.parentId || '__root__'}::${t.name || '未命名文件夹'}`;
+    if (taskNameMap.has(key)) conflicts.tasks.push({ incoming: t, existing: taskNameMap.get(key), type: 'task' });
+  });
+
+  const chapterNameMap = new Map();
+  existingChapters.filter(c => !c.deletedAt).forEach(c => {
+    chapterNameMap.set(`${c.taskId}::${c.name}`, c);
+  });
+  chapters.forEach(c => {
+    const key = `${c.taskId}::${c.name || '未命名章节'}`;
+    if (chapterNameMap.has(key)) conflicts.chapters.push({ incoming: c, existing: chapterNameMap.get(key), type: 'chapter' });
+  });
+
+  const pointTextMap = new Map();
+  existingPoints.filter(p => !p.deletedAt).forEach(p => {
+    const owner = p.taskId || p.chapterId || '__none__';
+    pointTextMap.set(`${owner}::${getPureText(p.content)}`, p);
+  });
+  points.forEach(p => {
+    // 只有当目标文件夹是确定的（说明它没有冲突，或者本来就是全新文件夹），才去比对里面有没有同名卡片
+    const owner = targetTaskId || targetChapterId || '__none__';
+    const key = `${owner}::${getPureText(p.content)}`;
+    if (pointTextMap.has(key)) {
+      conflicts.points.push({ incoming: p, existing: pointTextMap.get(key), type: 'point' });
+    }
+  });
+
+  const totalConflicts = conflicts.tasks.length + conflicts.chapters.length + conflicts.points.length;
+  let decisions = null;
+  let customNames = null;
+
+  if (totalConflicts > 0) {
+    const result = await showConflictResolver(conflicts);
+    if (!result) return; // 取消导入
+    decisions = result.decisions;
+    customNames = result.customNames;
+  }
+
+  // ============ 2. 处理任务 ============
+  const existingTaskIds = new Set(existingTasks.map(t => t.id));
+  const existingTaskNames = new Set(existingTasks.map(t => t.name || ''));
+  const newTasks = [];
+
+  tasks.forEach(t => {
+    if (!t || !t.id) return;
+    const decision = decisions?.tasks?.get(t.id) || 'rename';
+
+    const existing = existingTasks.find(x =>
+      !x.deletedAt &&
+      (x.parentId || null) === (t.parentId || null) &&
+      x.name === t.name
+    );
+
+    if (decision === 'skip') {
+      taskIdMap[t.id] = null;
+      return;
+    }
+
+    // 覆盖模式：保留原 ID 和名字
+    if (decision === 'overwrite' && existing) {
+      Object.assign(existing, t, { id: existing.id, updatedAt: new Date().toISOString() });
+      taskIdMap[t.id] = existing.id;
+      return;
+    }
+
+    // 附名模式
+    const customName = customNames?.get(t.id);
+    const finalName = customName || getUniqueName(t.name || '未命名文件夹', existingTaskNames);
+    existingTaskNames.add(finalName);
+
+    const newId = existingTaskIds.has(t.id) ? crypto.randomUUID() : t.id;
+    taskIdMap[t.id] = newId;
+    newTasks.push({ ...t, id: newId, name: finalName, createdAt: t.createdAt || new Date().toISOString() });
+  });
+
+  // ============ 3. 处理章节 ============
+  const existingChapterIds = new Set(existingChapters.map(c => c.id));
+  const newChapters = [];
+  const chapterNamesByTask = {};
+  existingChapters.forEach(c => {
+    const tid = c.taskId || '__none__';
+    (chapterNamesByTask[tid] = chapterNamesByTask[tid] || new Set()).add(c.name || '');
+  });
+
+  chapters.forEach(c => {
+    if (!c || !c.id) return;
+    if (taskIdMap[c.taskId] === null) { chapterIdMap[c.id] = null; return; }
+
+    const decision = decisions?.chapters?.get(c.id) || 'rename';
+
+    // 强制使用映射后的任务 ID
+    const mappedTaskId = taskIdMap[c.taskId];
+    if (!mappedTaskId) { chapterIdMap[c.id] = null; return; }
+
+    const nameSet = (chapterNamesByTask[mappedTaskId] = chapterNamesByTask[mappedTaskId] || new Set());
+    const existing = existingChapters.find(x => !x.deletedAt && x.taskId === mappedTaskId && x.name === c.name);
+
+    if (decision === 'skip') { chapterIdMap[c.id] = null; return; }
+
+    // 覆盖模式
+    if (decision === 'overwrite' && existing) {
+      Object.assign(existing, c, { id: existing.id, taskId: mappedTaskId, updatedAt: new Date().toISOString() });
+      chapterIdMap[c.id] = existing.id;
+      return;
+    }
+
+    // 附名模式
+    const customName = customNames?.get(c.id);
+    const finalName = customName || getUniqueName(c.name || '未命名章节', nameSet);
+    nameSet.add(finalName);
+
+    const newId = existingChapterIds.has(c.id) ? crypto.randomUUID() : c.id;
+    chapterIdMap[c.id] = newId;
+    newChapters.push({ ...c, id: newId, taskId: mappedTaskId, name: finalName, createdAt: c.createdAt || new Date().toISOString() });
+  });
+
+  // ============ 4. 处理知识点 ============
+  const existingPointIds = new Set(existingPoints.map(p => p.id));
+  const newPoints = [];
+
+  // 仅基于 mappedTaskId 来归类
+  const contentByTask = {};
+  existingPoints.forEach(p => {
+    if (p.deletedAt) return;
+    const k = p.taskId || p.chapterId || '__none__';
+    (contentByTask[k] = contentByTask[k] || new Set()).add(getPureText(p.content));
+  });
+
+  points.forEach(p => {
+    if (!p || !p.id) return;
+    if (chapterIdMap[p.chapterId] === null || taskIdMap[p.taskId] === null) return;
+
+    const decision = decisions?.points?.get(p.id) || 'rename';
+
+    // 强制使用映射后的归属，丢弃所有原 p.taskId
+    const finalTaskId = taskIdMap[p.taskId];
+    if (!finalTaskId) return;
+
+    const set = (contentByTask[finalTaskId] = contentByTask[finalTaskId] || new Set());
+    const pure = getPureText(p.content);
+
+    // 严格在当前目标 task 下找重名
+    const existing = existingPoints.find(x => {
+      if (x.deletedAt) return false;
+      // 强制双向匹配一致性
+      const ownerMatch = (x.taskId === finalTaskId) || (x.chapterId === finalTaskId);
+      return ownerMatch && getPureText(x.content) === pure;
+    });
+
+    if (decision === 'skip') return;
+
+    // 覆盖模式：保留原名，覆盖内容
+    // 如果选了覆盖，且找到了同名卡片
+    if (decision === 'overwrite' && existing) {
+      Object.assign(existing, p, {
+        id: existing.id,
+        taskId: finalTaskId,
+        chapterId: finalTaskId,
+        updatedAt: new Date().toISOString()
+      });
+      return; // 注意：在 forEach 里，return 就等同于 continue，直接进入下一张卡片
+    }
+
+    // 附名模式
+    let finalContent = customNames?.get(p.id) || p.content || '';
+    if (!customNames?.has(p.id) && pure) {
+      let counter = 1;
+      let candidate = `${finalContent} (${counter})`;
+      while (currentPoints.some(x =>
+        !x.deletedAt &&
+        ((x.taskId === finalTaskId) || (x.chapterId === finalTaskId)) &&
+        getPureText(x.content) === getPureText(candidate)
+      ) || set.has(getPureText(candidate))) {
+        counter++;
+        candidate = `${finalContent} (${counter})`;
+        if (counter > 500) break;
+      }
+      finalContent = candidate;
+    }
+
+    set.add(getPureText(finalContent));
+
+    // format 兜底
+    let contentFormat = p.contentFormat;
+    if (contentFormat === undefined) contentFormat = String(p.content || '').includes('<') ? 'html' : 'text';
+    let explanationFormat = p.explanationFormat;
+    if (explanationFormat === undefined) {
+      const s = String(p.explanation || '').trim();
+      explanationFormat = (s.startsWith('<') || s.includes('class="')) ? 'html' : (s ? 'text' : 'html');
+    }
+
+    const newId = existingPointIds.has(p.id) ? crypto.randomUUID() : p.id;
+    newPoints.push({
+      ...p,
+      id: newId,
+      taskId: finalTaskId,
+      chapterId: finalTaskId, // 强制保持一致
+      content: finalContent,
+      contentFormat,
+      explanationFormat,
+      outline: p.outline === undefined ? null : p.outline,
+    });
+  });
+
+  // ============ 5. 保存 ============
+  localStorage.setItem('kg_tasks', JSON.stringify([...existingTasks, ...newTasks]));
+  localStorage.setItem('kg_chapters', JSON.stringify([...existingChapters, ...newChapters]));
+  localStorage.setItem('kg_points', JSON.stringify([...existingPoints, ...newPoints]));
+
+  toastSuccess(`成功导入 ${newTasks.length} 任务, ${newChapters.length} 章节, ${newPoints.length} 知识点！`);
+  setTimeout(() => window.location.reload(), 1000);
+}
+
+// ============ 导入重名冲突处理弹窗 ============
+function showConflictResolver(conflicts, footerButtons = []) {
+  return new Promise((resolve) => {
+    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
+    const box = el('div', {
+      class: 'confirm-box',
+      style: { maxWidth: '680px', width: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: '16px' }
+    });
+
+    const decisions = { tasks: new Map(), chapters: new Map(), points: new Map() };
+    const customNames = new Map();
+
+    const initDecision = (type, items) => {
+      items.forEach(it => decisions[type].set(it.incoming.id, 'rename'));
+    };
+    initDecision('tasks', conflicts.tasks);
+    initDecision('chapters', conflicts.chapters);
+    initDecision('points', conflicts.points);
+
+    const total = conflicts.tasks.length + conflicts.chapters.length + conflicts.points.length;
+
+    // 区分步骤标题
+    const isFirstStep = conflicts.tasks.length > 0;
+    const titleText = isFirstStep ? `第 1 步：处理文件夹重名 (${total}处)` : `第 2 步：处理卡片内容 (${total}处)`;
+
+    box.appendChild(el('h3', {
+      text: `⚠️ ${titleText}`,
+      style: { margin: '0 0 6px 0', fontSize: '16px' }
+    }));
+
+    // 说明文字
+    box.appendChild(el('div', {
+      text: isFirstStep ? '选好文件夹的处理方式后，请点“下一步”检查卡片。' : '可以在这里对卡片改名、忽略，或覆盖原有卡片。',
+      style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '10px' }
+    }));
+
+    // 全局工具栏
+    const toolbar = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px', borderBottom: '1px dashed rgba(0,0,0,.1)', paddingBottom: '10px' } });
+    const makeBatchBtn = (label, value, color) => el('button', {
+      class: 'btn btn-sm btn-ghost', text: label, style: { fontSize: '12px', padding: '4px 10px', background: color || 'var(--bg)' },
+      onClick: () => {
+        ['tasks', 'chapters', 'points'].forEach(type => conflicts[type].forEach(it => decisions[type].set(it.incoming.id, value)));
+        renderList();
+      }
+    });
+    toolbar.appendChild(makeBatchBtn('✅ 全部新建(附名)', 'rename', 'rgba(142,202,230,.15)'));
+    toolbar.appendChild(makeBatchBtn('🔄 全部覆盖旧项', 'overwrite', 'rgba(255,209,102,.15)'));
+    toolbar.appendChild(makeBatchBtn('⏭ 全部忽略', 'skip', 'rgba(239,71,111,.1)'));
+    box.appendChild(toolbar);
+
+    const listWrap = el('div', { style: { flex: '1', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' } });
+
+    const renderGroup = (title, type, items) => {
+      if (items.length === 0) return null;
+      const group = el('div', { style: { border: '1px solid rgba(0,0,0,.08)', borderRadius: '6px', padding: '6px 8px', background: 'var(--card)' } });
+      const headRow = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' } });
+
+      const groupCb = el('input', {
+        type: 'checkbox', checked: true, style: { width: '16px', height: '16px', cursor: 'pointer', margin: 0 },
+        onChange: (e) => { items.forEach(it => decisions[type].set(it.incoming.id, e.target.checked ? 'rename' : 'skip')); renderList(); }
+      });
+      headRow.appendChild(groupCb);
+      headRow.appendChild(el('span', { text: `${title} (${items.length})`, style: { fontWeight: '600', fontSize: '13px', flex: '1' } }));
+
+      const makeMiniBtn = (label, val) => el('button', { class: 'btn btn-sm btn-ghost', text: label, style: { fontSize: '11px', padding: '2px 6px', minHeight: 'auto', height: '22px' }, onClick: () => { items.forEach(it => decisions[type].set(it.incoming.id, val)); renderList(); } });
+      headRow.appendChild(makeMiniBtn('附名', 'rename'));
+      headRow.appendChild(makeMiniBtn('覆盖', 'overwrite'));
+      group.appendChild(headRow);
+
+      items.forEach(it => {
+        const current = decisions[type].get(it.incoming.id) || 'rename';
+        const isChecked = current !== 'skip';
+        const customName = customNames.get(it.incoming.id);
+        const nameOf = (obj) => type === 'points' ? ((obj.content || '').replace(/<[^>]+>/g, '').trim().slice(0, 40) || '未命名') : (obj.name || obj.content || '未命名');
+
+        // 判断是否真的是“已存在同名”
+        const isRealConflict = it.existing && it.existing.id !== 'PLACEHOLDER';
+
+        const row = el('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 4px 4px 12px', borderTop: '1px dashed rgba(0,0,0,.04)', fontSize: '12px', cursor: 'pointer', opacity: isChecked ? '1' : '0.5' } });
+
+        row.appendChild(el('input', { type: 'checkbox', checked: isChecked, style: { width: '14px', height: '14px', cursor: 'pointer', margin: 0 }, onChange: (e) => { decisions[type].set(it.incoming.id, e.target.checked ? 'rename' : 'skip'); renderList(); } }));
+
+        const titleBox = el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', overflow: 'hidden' } });
+        titleBox.innerHTML = `<div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; ${customName ? 'color:var(--primary-dark);' : ''}">
+          📥 ${customName || nameOf(it.incoming)} ${customName ? '<span style="font-size:10px; background:rgba(142,202,230,.2); padding:1px 4px; border-radius:4px; margin-left:4px;">已自定义</span>' : ''}
+        </div>
+        <div style="font-size:11px; color:${isRealConflict ? 'var(--danger)' : 'var(--text-2)'}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+          ${isRealConflict ? '⚠️ 已存在同名' : '✨ 全新内容'}
+        </div>`;
+        row.appendChild(titleBox);
+
+        if (isChecked) {
+          // 根据类型，定制绝对无歧义的文案
+          let optRename = '作为新项目并自动加(1)';
+          let optOverwrite = '覆盖同名旧项目';
+
+          if (type === 'tasks') {
+            optRename = '新建文件夹 (自动附名)';
+            optOverwrite = '覆盖旧文件夹';
+          } else if (type === 'points') {
+            optRename = '作为新卡片 (保留原名)';
+            optOverwrite = '覆盖旧卡片';
+          }
+
+          const select = el('select', {
+            style: { fontSize: '12px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #ccc', background: 'var(--bg)', color: 'var(--text-1)' },
+            onChange: (e) => {
+              decisions[type].set(it.incoming.id, e.target.value);
+              if (e.target.value === 'skip') renderList();
+            }
+          }, [
+            el('option', { value: 'rename', text: optRename, selected: current === 'rename' }),
+            el('option', { value: 'overwrite', text: optOverwrite, selected: current === 'overwrite' }),
+            el('option', { value: 'skip', text: '忽略此项目', selected: current === 'skip' }),
+          ]);
+
+          select.addEventListener('click', (e) => e.stopPropagation());
+          row.appendChild(select);
+
+          // 编辑按钮
+          const editBtn = el('button', {
+            class: 'btn btn-sm btn-ghost',
+            text: '✏️',
+            style: { padding: '0 6px', height: '22px', minHeight: '22px', fontSize: '12px', color: 'var(--primary-dark)', background: 'rgba(142,202,230,.1)' },
+            onClick: (e) => {
+              e.preventDefault(); e.stopPropagation();
+              const oldName = customName || nameOf(it.incoming);
+              const promptResult = prompt('请输入新的名称（当前：' + oldName + '）：', oldName);
+              if (promptResult !== null) {
+                const trimmed = promptResult.trim();
+                if (trimmed && trimmed !== oldName) {
+                  customNames.set(it.incoming.id, trimmed);
+                  decisions[type].set(it.incoming.id, 'rename');
+                } else if (!trimmed) {
+                  customNames.delete(it.incoming.id);
+                }
+                renderList();
+              }
+            }
+          });
+          row.appendChild(editBtn);
+        } else {
+          row.appendChild(el('span', { text: '⏭ 已跳过', style: { fontSize: '12px', color: 'var(--text-2)' } }));
+        }
+        group.appendChild(row);
+      });
+      return group;
+    };
+
+    function renderList() {
+      listWrap.innerHTML = '';
+      const gt = renderGroup('📁 文件夹', 'tasks', conflicts.tasks);
+      if (gt) listWrap.appendChild(gt);
+      const gc = renderGroup('📖 章节', 'chapters', conflicts.chapters);
+      if (gc) listWrap.appendChild(gc);
+      const gp = renderGroup('💡 知识点', 'points', conflicts.points);
+      if (gp) listWrap.appendChild(gp);
+    }
+    renderList();
+    box.appendChild(listWrap);
+
+    // ================= 底部按钮区域 =================
+    const footer = el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px', borderTop: '1px solid #eee', paddingTop: '12px' } });
+
+    footerButtons.forEach(btnConf => {
+      // 我们可以根据步骤动态改名，让按钮更直观
+      let btnText = btnConf.text;
+      if (btnConf.action === 'next') btnText = '下一步 ➡';
+      if (btnConf.action === 'finish') btnText = '完成导入';
+
+      footer.appendChild(el('button', {
+        class: `btn ${btnConf.class || 'btn-ghost'}`,
+        text: btnText,
+        style: btnConf.style || {},
+        onClick: () => {
+          mask.remove();
+          resolve({ action: btnConf.action, decisions, customNames });
+        }
+      }));
+    });
+
+    // 兜底取消按钮
+    if (!footerButtons.some(b => b.text === '取消导入')) {
+      footer.appendChild(el('button', { class: 'btn btn-ghost', text: '取消导入', onClick: () => { mask.remove(); resolve(null); } }));
+    }
+
+    box.appendChild(footer);
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+  });
+}
+

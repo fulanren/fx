@@ -5,22 +5,32 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { uuid } from '../utils/id.js';
 import { drawSmoothCurve, drawPressurePath, drawRect, drawLine, drawArrow, eraseCircle } from '../utils/canvas.js';
 import { ensurePdfJs, missingLibMsg, ocrRecognize, checkLib } from '../utils/deps.js';
+import { openLinkSelector, downloadFileWithPath } from './pdfViewerActions.js';
+import { openOcrResultPanel, openScreenshotPreview } from './pdfViewerTools.js';
+
 window.dbPut = dbPut;
 window.uuid = uuid;
 
-// 原生 IndexedDB 简易查询，绕开 dbAll 未定义的问题
+let pdfScrollAbort = null;
+
+// 基于原生 IndexedDB 的轻量查询封装
 async function getPlaceholderQuality(pdfId) {
     return new Promise((resolve) => {
         const req = indexedDB.open('kaogong_db');
         req.onsuccess = (e) => {
-            const db = e.target.result;
-            const tx = db.transaction('images', 'readonly');
-            const store = tx.objectStore('images');
-            const getAll = store.getAll();
-            getAll.onsuccess = () => {
-                const match = getAll.result.find(i => i.type === 'pdf_placeholder' && i.pdfId === pdfId);
-                resolve(match ? Number(match.pdfQuality) : 1.5);
-            };
+            try {
+                const db = e.target.result;
+                const tx = db.transaction('images', 'readonly');
+                const store = tx.objectStore('images');
+                const getAll = store.getAll();
+                getAll.onsuccess = () => {
+                    const match = getAll.result.find(i => i.type === 'pdf_placeholder' && i.pdfId === pdfId);
+                    resolve(match ? Number(match.pdfQuality) : 1.5);
+                };
+                getAll.onerror = () => resolve(1.5);
+            } catch {
+                resolve(1.5);
+            }
         };
         req.onerror = () => resolve(1.5);
     });
@@ -73,7 +83,7 @@ export async function renderPdfViewer({ params, query }) {
     // 核心状态
     let pdfRecord = null, pdfDoc = null, total = 0, currentPage = 1;
     let mode = 'scroll'; // 'scroll' | 'paged'
-    let layout = 'single'; // 补上没声明的 layout 变量
+    let layout = 'single'; 
     let eyeMode = false;
     // 从 localStorage 读取持久化状态
     let bigTextMode = localStorage.getItem('kg_pdf_bigtext') === '1';
@@ -86,6 +96,15 @@ export async function renderPdfViewer({ params, query }) {
     let isFullscreen = false;
     let isOcrMode = false;
     let isScreenshotMode = false; // 截图模式                                        
+
+    // 每次进入重新绑定滚动监听，旧的自动解绑，避免残留
+    if (pdfScrollAbort) pdfScrollAbort.abort();
+    pdfScrollAbort = new AbortController();
+    // 页码悬浮球更新：指向顶栏真实存在的页码输入框
+    window.__updatePdfPageFloat = () => {
+        const inp = document.getElementById('pdf-page-input');
+        if (inp) inp.value = String(currentPage);
+    };
 
     const container = el('div', {
         id: 'pdf-main-container',
@@ -114,23 +133,9 @@ export async function renderPdfViewer({ params, query }) {
             }
 
             try {
-                const allImages = await new Promise((resolve) => {
-                    const req = indexedDB.open('kaogong_db');
-                    req.onsuccess = (e) => {
-                        const db = e.target.result;
-                        const tx = db.transaction('images', 'readonly');
-                        const store = tx.objectStore('images');
-                        const getAll = store.getAll();
-                        getAll.onsuccess = () => resolve(getAll.result);
-                    };
-                });
-                const placeholder = allImages.find(img => img.type === 'pdf_placeholder' && img.pdfId === id);
-                if (placeholder && placeholder.pdfQuality) {
-                    window.currentPdfQuality = Number(placeholder.pdfQuality);
-                } else {
-                    window.currentPdfQuality = 1.5;
-                    console.log("⚠️ 未找到占位图，使用默认清晰度 1.5");
-                }
+                const quality = await getPlaceholderQuality(id);
+                window.currentPdfQuality = quality;
+                if (quality === 1.5) console.log("⚠️ 未找到占位图或读取失败，使用默认清晰度 1.5");
             } catch (e) {
                 window.currentPdfQuality = 1.5;
                 console.warn("读取清晰度失败，使用默认 1.5", e);
@@ -651,7 +656,7 @@ export async function renderPdfViewer({ params, query }) {
                 { icon: '📑', label: '加入大纲', fn: () => { addOutlineFromPage(pageNum); } },
 
                 //这里替换成了调用刚刚写的面板函数
-                { icon: '🔗', label: '创建连接', fn: () => { openLinkSelector(pageNum, pdfId); } },
+                { icon: '🔗', label: '创建连接', fn: () => { openLinkSelector(pageNum, pdfId, total); } },
 
                 {
                     icon: '🖼', label: '导出为图片', fn: async () => {
@@ -664,7 +669,7 @@ export async function renderPdfViewer({ params, query }) {
                             await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
                             const blob = await new Promise(r => c.toBlob(r, 'image/png'));
 
-                            //改用最底层不会报错的 downloadFileWithPath
+                            // 使用底层下载接口 downloadFileWithPath
                             await downloadFileWithPath(blob, `第${pageNum}页.png`, 'image/png', ['.png']);
                         } catch (err) {
                             console.error(err);
@@ -684,7 +689,7 @@ export async function renderPdfViewer({ params, query }) {
                             const bytes = await newDoc.save();
                             const blob = new Blob([bytes], { type: 'application/pdf' });
 
-                            //改用最底层不会报错的 downloadFileWithPath
+                            // 使用底层下载接口 downloadFileWithPath
                             await downloadFileWithPath(blob, `第${pageNum}页.pdf`, 'application/pdf', ['.pdf']);
                         } catch (err) {
                             console.error(err);
@@ -757,7 +762,7 @@ export async function renderPdfViewer({ params, query }) {
         document.querySelectorAll('#pdf-side-backdrop').forEach(el => el.remove());
 
         // 2. 全局滚动监听
-        window.onscroll = () => {
+        window.addEventListener('scroll', () => {
             let closestPage = currentPage;
             let minDiff = Infinity;
             document.querySelectorAll('.pdf-page-wrap').forEach(wrap => {
@@ -779,7 +784,7 @@ export async function renderPdfViewer({ params, query }) {
             if (scrollContainer) {
                 sessionStorage.setItem(`kg_pdf_scroll_${pdfId}`, scrollContainer.scrollTop);
             }
-        };
+        }, { signal: pdfScrollAbort.signal });
 
         container.innerHTML = '';
         container.style.height = 'calc(100vh - 42px)';
@@ -891,7 +896,7 @@ export async function renderPdfViewer({ params, query }) {
 
                     // 页码输入框
                     group.appendChild(el('input', {
-                        type: 'number', value: String(currentPage),
+                        id: 'pdf-page-input', type: 'number', value: String(currentPage),
                         style: { width: '36px', height: '24px', padding: '0', textAlign: 'center', fontSize: '12px', fontWeight: 'bold', border: '1px solid rgba(0,0,0,0.1)', background: 'var(--card)', borderRadius: '4px', outline: 'none' },
                         onkeydown: (e) => {
                             if (e.key === 'Enter') {
@@ -1350,7 +1355,7 @@ export async function renderPdfViewer({ params, query }) {
                 currentPrefs = { ...currentPrefs, ...saved };
             } catch { }
 
-            //在设置面板里补上 toolsMap，否则这里会报错导致勾选框出不来
+            // 在设置面板中提供 toolsMap，供勾选项渲染使用
             const toolsMap = {
                 mode: { render: () => [] }, // 占位
                 layout: { render: () => [] },
@@ -1448,39 +1453,6 @@ export async function renderPdfViewer({ params, query }) {
         try { return JSON.parse(localStorage.getItem(`kg_pdf_outline_${pdfId}`) || '[]'); }
         catch { return []; }
     }
-    function saveOutline(outline) {
-        localStorage.setItem(`kg_pdf_outline_${pdfId}`, JSON.stringify(outline));
-    }
-
-    async function autoDetectOutline() {
-        try {
-            const outline = await pdfDoc.getOutline();
-            if (!outline || outline.length === 0) return null;
-            const result = [];
-            async function walk(items) {
-                for (const it of items) {
-                    let pageNum = 0;
-                    if (typeof it.dest === 'string') {
-                        try {
-                            const dest = await pdfDoc.getDestination(it.dest);
-                            const ref = dest?.[0];
-                            if (ref && typeof ref === 'object') { const idx = await pdfDoc.getPageIndex(ref); pageNum = idx + 1; }
-                        } catch { }
-                    } else if (Array.isArray(it.dest)) {
-                        try {
-                            const ref = it.dest[0];
-                            if (ref && typeof ref === 'object') { const idx = await pdfDoc.getPageIndex(ref); pageNum = idx + 1; }
-                        } catch { }
-                    }
-                    result.push({ title: it.title || '未命名', page: pageNum || 1 });
-                    if (it.items) await walk(it.items);
-                }
-            }
-            await walk(outline);
-            return result;
-        } catch { return null; }
-    }
-
     function renderOutlineInto(content) {
         let outline = loadOutline();
         if (!Array.isArray(outline)) outline = [];
@@ -2851,7 +2823,7 @@ export async function renderPdfViewer({ params, query }) {
                 class: 'btn btn-primary', text: '确认插入',
                 onClick: () => {
                     mask.remove();
-                    //确保参数传给 doInsert，防止未定义报错
+                    // 将参数完整传递给 doInsert
                     if (typeof doInsert === 'function') {
                         doInsert(selectedStyle, currentParams || {});
                     } else {
@@ -3175,500 +3147,3 @@ export async function renderPdfViewer({ params, query }) {
     initPdf(pdfId);
 }
 
-// ============ 智能连接选择器 ============
-async function openLinkSelector(pageNum, pdfId) {
-    // 1. 获取系统里所有的知识点和当前 PDF 的信息
-    let currentPdfPages = 0;
-
-    // 获取当前 PDF 总页数 (从 DOM 中的悬浮球尝试获取，或者给个默认值)
-    const pageFloat = document.getElementById('pdf-page-float');
-    if (pageFloat) currentPdfPages = parseInt(pageFloat.textContent.split('/')[1]) || 100;
-
-    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' } });
-    mask.appendChild(box);
-
-    box.appendChild(el('h3', { text: '🔗 创建双向连接' }));
-    box.appendChild(el('p', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '12px' }, text: `为第 ${pageNum} 页关联到：` }));
-
-    const tabRow = el('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px' } });
-    const listWrap = el('div', { style: { flex: '1', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' } });
-
-    box.appendChild(tabRow);
-    box.appendChild(listWrap);
-
-    let currentTab = 'pdf'; // 'pdf' | 'point'
-
-    function renderTabs() {
-        tabRow.innerHTML = '';
-        tabRow.appendChild(el('button', {
-            class: 'btn btn-sm ' + (currentTab === 'pdf' ? 'btn-primary' : 'btn-ghost'),
-            text: '📄 本 PDF 页',
-            onClick: () => { currentTab = 'pdf'; renderTabs(); renderList(); }
-        }));
-        tabRow.appendChild(el('button', {
-            class: 'btn btn-sm ' + (currentTab === 'otherPdf' ? 'btn-primary' : 'btn-ghost'),
-            text: '📂 其他文档',
-            onClick: () => { currentTab = 'otherPdf'; renderTabs(); renderList(); }
-        }));
-        tabRow.appendChild(el('button', {
-            class: 'btn btn-sm ' + (currentTab === 'point' ? 'btn-primary' : 'btn-ghost'),
-            text: '💡 知识点',
-            onClick: () => { currentTab = 'point'; renderTabs(); renderList(); }
-        }));
-    }
-
-    async function renderList() {
-        listWrap.innerHTML = '';
-
-        if (currentTab === 'pdf') {
-            // 1. 关联本 PDF 其他页
-            for (let i = 1; i <= Math.min(50, currentPdfPages); i++) {
-                if (i === pageNum) continue;
-                listWrap.appendChild(el('button', {
-                    class: 'btn btn-ghost',
-                    style: { justifyContent: 'flex-start', padding: '8px 12px', fontSize: '13px', border: '1px solid rgba(0,0,0,.05)' },
-                    text: `跳转到第 ${i} 页`,
-                    onClick: () => {
-                        let links = JSON.parse(localStorage.getItem(`kg_pdf_links_${pdfId}`) || '[]');
-                        links.push({ sourcePage: pageNum, targetPage: i, targetTitle: `第 ${i} 页` });
-                        localStorage.setItem(`kg_pdf_links_${pdfId}`, JSON.stringify(links));
-                        toastSuccess(`已生成连接：当前页 ➡️ 第 ${i} 页`);
-                        mask.remove();
-                    }
-                }));
-            }
-        }
-        else if (currentTab === 'otherPdf') {
-            //暴力读取 IndexedDB 的所有 PDF 数据
-            const allPdfs = await new Promise((resolve) => {
-                try {
-                    const req = indexedDB.open('kaogong_db');
-                    req.onsuccess = (e) => {
-                        const db = e.target.result;
-                        if (!db.objectStoreNames.contains('pdfs')) { resolve([]); return; }
-                        const t = db.transaction('pdfs', 'readonly');
-                        const storeReq = t.objectStore('pdfs').getAll();
-                        storeReq.onsuccess = () => resolve(storeReq.result || []);
-                        storeReq.onerror = () => resolve([]);
-                    };
-                    req.onerror = () => resolve([]);
-                } catch { resolve([]); }
-            });
-
-            const otherPdfs = allPdfs.filter(p => p.id !== pdfId);
-
-            // 1. 外部导入按钮
-            listWrap.appendChild(el('button', {
-                class: 'btn btn-sm btn-primary',
-                text: '📁 从本地导入并关联外部 PDF',
-                style: { margin: '8px 0', justifyContent: 'center' },
-                onClick: () => {
-                    const input = document.createElement('input');
-                    input.type = 'file';
-                    input.accept = 'application/pdf';
-                    input.onchange = async () => {
-                        const file = input.files[0];
-                        if (!file) return;
-                        toastSuccess('正在读取文件...');
-
-                        const newPdfId = uuid();
-                        //强制使用底层的 dbPut
-                        await new Promise((resolve, reject) => {
-                            const req = indexedDB.open('kaogong_db');
-                            req.onsuccess = (e) => {
-                                const db = e.target.result;
-                                const t = db.transaction('pdfs', 'readwrite');
-                                const s = t.objectStore('pdfs');
-                                s.put({ id: newPdfId, blob: file, name: file.name, createdAt: new Date().toISOString() });
-                                t.oncomplete = resolve;
-                                t.onerror = reject;
-                            };
-                        });
-
-                        // 生成占位图记录，以便全局可见
-                        const fakeImgId = uuid();
-                        await new Promise((resolve) => {
-                            const req = indexedDB.open('kaogong_db');
-                            req.onsuccess = (e) => {
-                                const db = e.target.result;
-                                const t = db.transaction('images', 'readwrite');
-                                t.objectStore('images').put({
-                                    id: fakeImgId, type: 'pdf_placeholder',
-                                    originalBlob: new Blob([], { type: 'text/plain' }),
-                                    annotatedBlob: new Blob([], { type: 'text/plain' }),
-                                    width: 0, height: 0, dpr: 1,
-                                    pdfId: newPdfId, pdfName: file.name, pdfPages: '?',
-                                    createdAt: new Date().toISOString()
-                                });
-                                t.oncomplete = resolve;
-                            };
-                        });
-
-                        if (window.store && window.store.addImageToPoint) {
-                            window.store.addImageToPoint(pointId, fakeImgId);
-                        }
-
-                        const targetP = prompt(`已成功导入「${file.name}」\n你想关联到该文档的第几页？`, '1');
-                        if (!targetP) return;
-
-                        let links = JSON.parse(localStorage.getItem(`kg_pdf_links_${pdfId}`) || '[]');
-                        links.push({
-                            sourcePage: pageNum,
-                            targetPdfId: newPdfId,
-                            targetPdfName: file.name,
-                            targetPage: parseInt(targetP),
-                            targetTitle: `${file.name} (第${targetP}页)`
-                        });
-                        localStorage.setItem(`kg_pdf_links_${pdfId}`, JSON.stringify(links));
-
-                        toastSuccess(`已生成外部连接！`);
-                        mask.remove();
-                    };
-                    input.click();
-                }
-            }));
-
-            // 2. 渲染现有 PDF 列表
-            if (otherPdfs.length === 0) {
-                listWrap.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '10px' }, text: '暂无其他已存文档' }));
-            } else {
-                otherPdfs.forEach(p => {
-                    listWrap.appendChild(el('button', {
-                        class: 'btn btn-ghost',
-                        style: { justifyContent: 'flex-start', padding: '8px 12px', fontSize: '13px', border: '1px solid rgba(0,0,0,.05)' },
-                        text: `📄 ${p.name || '未命名文档'}`,
-                        onClick: () => {
-                            const targetP = prompt(`要跳转到「${p.name}」的第几页？`, '1');
-                            if (!targetP) return;
-
-                            let links = JSON.parse(localStorage.getItem(`kg_pdf_links_${pdfId}`) || '[]');
-                            links.push({
-                                sourcePage: pageNum,
-                                targetPdfId: p.id,
-                                targetPdfName: p.name,
-                                targetPage: parseInt(targetP),
-                                targetTitle: `${p.name} (第${targetP}页)`
-                            });
-                            localStorage.setItem(`kg_pdf_links_${pdfId}`, JSON.stringify(links));
-
-                            toastSuccess(`已生成跨文档连接`);
-                            mask.remove();
-                        }
-                    }));
-                });
-            }
-        }
-        else if (currentTab === 'point') {
-            // 3. 关联知识点
-            if (allPoints.length === 0) {
-                listWrap.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '20px' }, text: '暂无知识点' }));
-            } else {
-                allPoints.slice(0, 30).forEach(p => {
-                    listWrap.appendChild(el('button', {
-                        class: 'btn btn-ghost',
-                        style: { justifyContent: 'flex-start', padding: '8px 12px', fontSize: '13px', border: '1px solid rgba(0,0,0,.05)' },
-                        text: p.content ? p.content.slice(0, 20) + '...' : '未命名知识点',
-                        onClick: () => {
-                            let links = JSON.parse(localStorage.getItem(`kg_pdf_links_${pdfId}`) || '[]');
-                            links.push({ sourcePage: pageNum, targetPointId: p.id, targetTitle: (p.content || '').slice(0, 10) + '...' });
-                            localStorage.setItem(`kg_pdf_links_${pdfId}`, JSON.stringify(links));
-
-                            let pt = store.getPoint(p.id);
-                            if (pt) {
-                                if (!pt.linkedPdfs) pt.linkedPdfs = [];
-                                pt.linkedPdfs.push({ pdfId: pdfId, pdfName: pdfRecord.name, page: pageNum });
-                                store.updatePoint(pt.id, { linkedPdfs: pt.linkedPdfs });
-                            }
-
-                            toastSuccess(`已建立双向连接`);
-                            mask.remove();
-                        }
-                    }));
-                });
-            }
-        }
-    }
-
-    // 底部增加一个自定义备注框（可选）
-    const customNoteInput = el('input', {
-        type: 'text', placeholder: '或者手动输入一个链接备注…',
-        style: { width: '100%', padding: '8px', marginTop: '12px', borderRadius: '6px', border: '1px solid rgba(0,0,0,.15)', fontSize: '13px' }
-    });
-
-    box.appendChild(customNoteInput);
-
-    box.appendChild(el('div', { class: 'confirm-actions', style: { marginTop: '12px', flexWrap: 'wrap' } }, [
-        el('button', {
-            class: 'btn btn-primary', text: '✅ 生成内部跳转',
-            onClick: () => {
-                // 这里是刚才写好的内部跳转（略过，保持不变）
-                if (customNoteInput.value.trim()) {
-                    let links = JSON.parse(localStorage.getItem(`kg_pdf_links_${pdfId}`) || '[]');
-                    links.push({ sourcePage: pageNum, targetTitle: customNoteInput.value.trim() });
-                    localStorage.setItem(`kg_pdf_links_${pdfId}`, JSON.stringify(links));
-                    toastSuccess(`已生成自定义连接：${customNoteInput.value}`);
-                } else {
-                    toastError('请选择一个目标或输入备注');
-                    return;
-                }
-                mask.remove();
-            }
-        }),
-        el('button', {
-            class: 'btn btn-ghost', text: '📋 复制文本链接',
-            onClick: async () => {
-                //生成可以到处粘贴的文本链接
-                let title = customNoteInput.value.trim() || '查看详情';
-                let target = '';
-
-                // 如果用户选中了某一页
-                if (currentTab === 'pdf') {
-                    const targetPageStr = prompt('你要关联到第几页？', '1');
-                    if (!targetPageStr) return;
-                    target = `【跳转到 PDF: ${pdfRecord.name} 第${targetPageStr}页】\n链接：#/pdf-viewer/${pdfId}?pointId=${pointId}&page=${targetPageStr}`;
-                } else {
-                    target = `【关联知识点: ${title}】\n链接：#/search?q=${encodeURIComponent(title)}`;
-                }
-
-                try {
-                    await navigator.clipboard.writeText(target);
-                    toastSuccess('文本链接已复制，可粘贴到任何地方');
-                    mask.remove();
-                } catch (e) {
-                    toastError('复制失败，请手动选中复制');
-                }
-            }
-        }),
-        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
-    ]));
-
-    renderTabs();
-    renderList();
-    document.body.appendChild(mask);
-}
-
-// ============ 统一下载封装 ============
-async function downloadFileWithPath(blob, filename, mimeType, extensions) {
-    if (window.showSaveFilePicker) {
-        try {
-            const handle = await window.showSaveFilePicker({
-                suggestedName: filename,
-                types: [{ description: '导出文件', accept: { [mimeType]: extensions } }],
-            });
-            const writable = await handle.createWritable();
-            await writable.write(blob);
-            await writable.close();
-            toastSuccess('导出成功');
-            return;
-        } catch (err) {
-            if (err.name === 'AbortError') return;
-        }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
-    toastSuccess('已开始下载');
-}
-
-// ============ 图片文字识别 (OCR) ============
-async function runOcrForPdf(imageBlob) {
-    const c = checkLib('Tesseract');
-    if (!c.ok) throw new Error(c.hint);
-
-    //把进度直接显示在弹窗里
-    const progressText = document.getElementById('ocr-text-result');
-
-    try {
-        const result = await ocrRecognize(
-            imageBlob,
-            'chi_sim+eng',
-            {
-                logger: m => {
-                    if (progressText && m.status === 'recognizing text') {
-                        const percent = Math.round(m.progress * 100);
-                        progressText.textContent = `🔍 正在识别文字... ${percent}%`;
-                    } else if (progressText && m.status) {
-                        // 显示下载语言包的进度
-                        progressText.textContent = `⏳ 正在加载: ${m.status} (${Math.round((m.progress || 0) * 100)}%)`;
-                    }
-                }
-            }
-        );
-        return result.data.text;
-    } catch (err) {
-        console.error('OCR识别崩溃:', err);
-        throw new Error('识别引擎报错: ' + err.message);
-    }
-}
-
-// ============ OCR 识别结果弹窗 ============
-async function openOcrResultPanel(imageBlob, pointId, store, dbPut, uuid, toastSuccess, toastError) {
-    // 1. 创建带加载动画的弹窗
-    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-    const resultBox = el('div', {
-        style: { fontSize: '14px', padding: '16px', background: 'var(--bg)', borderRadius: '8px', minHeight: '120px', whiteSpace: 'pre-wrap', margin: '12px 0', overflowY: 'auto', maxHeight: '40vh' },
-        text: '🔍 正在识别文字，首次识别可能需要下载语言包，请耐心等待…'
-    });
-
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', display: 'flex', flexDirection: 'column' } }, [
-        el('h3', { text: '🔤 文字提取结果' }),
-        resultBox,
-        el('div', { class: 'confirm-actions', style: { flexWrap: 'wrap' } }, [
-            el('button', {
-                class: 'btn btn-ghost', text: '📋 复制文字',
-                onClick: async () => {
-                    const text = resultBox.textContent;
-                    if (!text || text.includes('正在识别')) return;
-                    try {
-                        await navigator.clipboard.writeText(text);
-                        toastSuccess('已复制到剪贴板');
-                        mask.remove();
-                    } catch { toastError('复制失败'); }
-                }
-            }),
-            el('button', {
-                class: 'btn btn-primary', text: '📥 存为新知识点',
-                onClick: async () => {
-                    const text = resultBox.textContent;
-                    if (!text || text.includes('正在识别')) { toastError('请等待识别完成'); return; }
-
-                    const imgId = uuid();
-                    await dbPut('images', {
-                        id: imgId,
-                        originalBlob: imageBlob,
-                        annotatedBlob: imageBlob,
-                        width: 0, height: 0, dpr: 1,
-                        createdAt: new Date().toISOString()
-                    });
-
-                    const pt = store.getPoint(pointId);
-                    if (pt) {
-                        store.createPoint({
-                            chapterId: pt.chapterId,
-                            content: text,
-                            imageIds: [imgId]
-                        });
-                        toastSuccess('已保存为新知识点');
-                        mask.remove();
-                    } else {
-                        toastError('无法定位章节');
-                    }
-                }
-            }),
-            el('button', { class: 'btn btn-ghost', text: '关闭', onClick: () => mask.remove() }),
-        ])
-    ]);
-
-    mask.appendChild(box);
-    document.body.appendChild(mask);
-
-    // 2. 调用底层识别函数
-    try {
-        const text = await runOcrForPdf(imageBlob);
-        resultBox.textContent = text.trim() || '（未识别到文字，请重试）';
-    } catch (err) {
-        resultBox.textContent = '❌ 识别失败：' + err.message;
-        console.error(err);
-    }
-}
-
-// ============ 截图预览与操作弹窗 ============
-async function openScreenshotPreview(blob, pageNum) {
-    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-    const box = el('div', { style: { maxWidth: '90vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', background: 'var(--card)', borderRadius: '12px', overflow: 'hidden' } });
-    mask.appendChild(box);
-
-    const url = URL.createObjectURL(blob);
-
-    // 1. 顶部标题
-    box.appendChild(el('div', { style: { padding: '12px 16px', background: 'var(--bg)', fontWeight: 'bold', fontSize: '14px', borderBottom: '1px solid rgba(0,0,0,.05)' }, text: `✂️ 截图预览 (第 ${pageNum} 页)` }));
-
-    // 2. 图片预览区
-    const imgWrap = el('div', { style: { flex: '1', overflow: 'auto', padding: '16px', display: 'flex', justifyContent: 'center' } }, [
-        el('img', { src: url, style: { maxWidth: '100%', objectFit: 'contain', borderRadius: '4px', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' } })
-    ]);
-    box.appendChild(imgWrap);
-
-    // 3. 底部操作按钮
-    const actionRow = el('div', { style: { padding: '12px 16px', display: 'flex', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid rgba(0,0,0,.05)' } }, [
-        el('button', {
-            class: 'btn btn-ghost', text: '📋 复制图片',
-            onClick: async () => {
-                try {
-                    await navigator.clipboard.write([
-                        new ClipboardItem({ 'image/png': blob })
-                    ]);
-                    toastSuccess('图片已复制到剪贴板');
-                } catch (e) { toastError('复制失败，请长按图片或另存为'); }
-            }
-        }),
-        el('button', {
-            class: 'btn btn-ghost', text: '💾 另存为',
-            onClick: async () => {
-                await downloadWithPicker(blob, `截图_第${pageNum}页_${Date.now()}.png`, 'image/png', ['.png']);
-            }
-        }),
-        el('button', {
-            class: 'btn btn-primary', text: '📥 存为新知识点',
-            onClick: () => {
-                // 调用我们即将写的新函数，直接打开编辑页面
-                saveScreenshotToPoint(blob);
-                mask.remove();
-                URL.revokeObjectURL(url);
-            }
-        }),
-        el('button', { class: 'btn btn-primary', text: '关闭', onClick: () => { mask.remove(); URL.revokeObjectURL(url); } })
-    ]);
-    box.appendChild(actionRow);
-
-    mask.addEventListener('click', (e) => {
-        if (e.target === mask) { mask.remove(); URL.revokeObjectURL(url); }
-    });
-
-    document.body.appendChild(mask);
-}
-
-// ============ 将截图存为知识点 ============
-async function saveScreenshotToPoint(blob) {
-    try {
-        const { dbPut } = await import('../db.js');
-        const { uuid } = await import('../utils/id.js');
-        const store = await import('../store.js');
-
-        // 1. 先把图片存入 IndexedDB
-        const imgId = uuid();
-        // 读取图片真实尺寸
-        const imgObj = new Image();
-        imgObj.src = URL.createObjectURL(blob);
-        await new Promise(r => { imgObj.onload = r; });
-
-        await dbPut('images', {
-            id: imgId,
-            originalBlob: blob,
-            annotatedBlob: blob,
-            width: imgObj.width,
-            height: imgObj.height,
-            dpr: 1,
-            createdAt: new Date().toISOString()
-        });
-        URL.revokeObjectURL(imgObj.src);
-
-        // 2. 查找最近查看过的章节
-        const recentChapterId = localStorage.getItem('kg_last_chapter_id');
-
-        // 3. 跳转到新建知识点页面，并带上图片 ID
-        // 如果系统记住了最近的章节，就自动填入 chapterId，否则让用户自己选
-        const queryStr = recentChapterId ? `?chapterId=${recentChapterId}&imageId=${imgId}` : `?imageId=${imgId}`;
-        window.location.hash = `#/edit-point/new${queryStr}`;
-
-        toastSuccess('截图已准备好，请填写知识点内容');
-    } catch (err) {
-        console.error(err);
-        toastError('创建知识点失败');
-    }
-}

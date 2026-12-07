@@ -899,11 +899,12 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: calc(100vw - 20px);
-  max-width: 520px;
+  /* 按内容自适应宽度，避免内容少时右侧留白；上限仍保留以防小屏溢出 */
+  width: fit-content;
+  max-width: calc(100vw - 20px);
   max-height: 45vh;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: auto;
   border: 1px solid rgba(0, 0, 0, 0.06);
 }
 

@@ -1,4 +1,3 @@
-
 import { el, clear, debounce } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
@@ -15,140 +14,9 @@ import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
+import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
 
-// ==================== 自动将纯文本 [[...]] 转为蓝色外壳 ====================
-function formatTextLinks(html) {
-  if (!html) return '';
-
-  // 如果已经包含 editor-link，说明已经格式化过了，直接返回，防止重复包裹导致嵌套！
-  if (html.includes('class="editor-link"')) {
-    return html;
-  }
-
-  // 匹配纯文本的 [[folder:xxx:名字]] 或 [[point:xxx:名字]]
-  const regex = /\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]/g;
-
-  return html.replace(regex, (match, type, id, name) => {
-    return `<span class="editor-link" data-link="${match}" style="color: #5C6BC0; font-size: inherit; line-height: inherit; font-weight: inherit; cursor: pointer;">${name}</span>`;
-  });
-}
-
-// 1. 处理 URL 传参触发（从其他页面跳转过来时）
-const hashStr = window.location.hash;
-const qIndex = hashStr.indexOf('?');
-if (qIndex !== -1) {
-  const searchParams = new URLSearchParams(hashStr.substring(qIndex));
-  const keyword = searchParams.get('highlight');
-  const source = searchParams.get('source');
-  if (keyword) {
-    window.history.replaceState(null, '', hashStr.substring(0, qIndex));
-    setTimeout(() => doHighlightText(source === 'content' ? contentInput : explainInput, keyword), 300);
-  }
-}
-
-// 2. 处理同页面内的事件触发（目标是文件夹不跳转时）
-window.addEventListener('trigger-edit-highlight', (e) => {
-  const { text, source } = e.detail;
-  doHighlightText(source === 'content' ? contentInput : explainInput, text);
-});
-
-// ==================== 处理 URL 带来的高亮指令 ====================
-function applyHighlightFromUrl() {
-  const hashStr = window.location.hash;
-  const qIndex = hashStr.indexOf('?');
-  if (qIndex === -1) return;
-
-  const searchParams = new URLSearchParams(hashStr.substring(qIndex));
-  const keyword = searchParams.get('highlight');
-  const source = searchParams.get('source');
-  if (!keyword) return;
-
-  // 清除 URL 里的高亮参数，防止刷新重复高亮
-  const cleanUrl = hashStr.substring(0, qIndex);
-  window.history.replaceState(null, '', cleanUrl);
-
-  // 定义执行高亮的函数
-  const doHighlight = () => {
-    let targetEl = null;
-    if (source === 'content' && contentInput) targetEl = contentInput;
-    if (source === 'explain' && explainInput) targetEl = explainInput;
-
-    if (!targetEl) return;
-
-    // 去掉 HTML 标签比对纯文本
-    const plainText = targetEl.innerHTML.replace(/<[^>]+>/g, '');
-    if (!plainText.includes(keyword)) {
-      // 如果 URL 里没带具体的文字（比如跳转自其他页面），就先不处理
-      return;
-    }
-
-    // 用正则把包含目标关键词的纯文本替换成带了背景色标记的 span
-    // 注意：为了不破坏现有的 HTML 结构，我们采用 TreeWalker 遍历文本节点
-    const treeWalker = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT, null, false);
-    let textNode;
-    const nodesToReplace = [];
-
-    while (textNode = treeWalker.nextNode()) {
-      if (textNode.nodeValue.includes(keyword)) {
-        nodesToReplace.push(textNode);
-      }
-    }
-
-    let firstHighlightedElement = null;
-
-    nodesToReplace.forEach(node => {
-      const parts = node.nodeValue.split(keyword);
-      const frag = document.createDocumentFragment();
-
-      parts.forEach((part, i) => {
-        if (i > 0) {
-          const mark = document.createElement('span');
-          mark.className = 'search-highlight-temp';
-          mark.style.cssText = 'background: rgba(255, 235, 59, 0.7); border-radius: 2px; color: inherit;';
-          mark.textContent = keyword;
-          frag.appendChild(mark);
-          if (!firstHighlightedElement) firstHighlightedElement = mark;
-        }
-        if (part) frag.appendChild(document.createTextNode(part));
-      });
-      node.parentNode.replaceChild(frag, node);
-    });
-
-    // 滚动到第一处匹配的地方并闪烁
-    if (firstHighlightedElement) {
-      setTimeout(() => {
-        firstHighlightedElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        firstHighlightedElement.style.transition = 'background 0.5s';
-        firstHighlightedElement.style.background = '#ffc107';
-        setTimeout(() => {
-          firstHighlightedElement.style.background = 'rgba(255, 235, 59, 0.7)';
-        }, 800);
-      }, 100);
-    }
-
-    // 同步更新 form 的数据，以免后续保存时覆盖高亮（或者决定不保存高亮直接移除）
-    // 这里我们做一个超时自动消除高亮的机制，免得污染数据
-    setTimeout(() => {
-      targetEl.querySelectorAll('.search-highlight-temp').forEach(el => {
-        el.style.background = 'transparent';
-      });
-    }, 3000);
-  };
-
-  // 延迟一点等编辑器就绪
-  setTimeout(doHighlight, 300);
-}
-
-// 1. 页面初次加载触发
-applyHighlightFromUrl();
-
-// 2. 监听同一个页面内的再次高亮请求
-window.addEventListener('do-highlight-link', (e) => {
-  const { text, source } = e.detail;
-  const fakeUrl = `#?highlight=${encodeURIComponent(text)}&source=${source}`;
-  window.history.replaceState(null, '', fakeUrl);
-  applyHighlightFromUrl();
-});
+// 高亮逻辑置于 renderEditPoint 闭包内，以便访问渲染期状态
 
 export function renderEditPoint({ params, query }) {
   let savedRange = null;
@@ -160,7 +28,7 @@ export function renderEditPoint({ params, query }) {
   const docSignal = window.__editPointAbort.signal;
   //清理上一次编辑页挂到 body 的面板，防止叠面板
   document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
-  // 每次进入编辑页都要复位：这是全局标志位，原来只置 true 从不复位，导致第二次进页面不再滚动/选中
+  // 每次进入编辑页复位全局标志位，确保定位与选中逻辑可重复执行
   window.__hasScrolledToSearch = false;
   // 进入编辑页：把画板残留的组件“隐藏”而非删除（节点由 index.html 静态提供，删了不可恢复）
   ['btn-done', 'pdf-nav-prev', 'pdf-nav-next', 'pdf-nav-label'].forEach(id => {
@@ -168,7 +36,7 @@ export function renderEditPoint({ params, query }) {
     if (n) { n.dataset.hiddenByEditPoint = '1'; n.style.display = 'none'; }
   });
 
-  const isNew = params.id === 'new';
+  let isNew = params.id === 'new';  // 保存后同步为编辑态，避免重复新建卡片
   const incomingImageId = query.imageId;
 
   const original = isNew
@@ -199,7 +67,7 @@ export function renderEditPoint({ params, query }) {
   document.getElementById('page-title').textContent = isNew ? '新建卡片' : '编辑卡片';
   document.getElementById('btn-back').classList.remove('hidden');
 
-  const entityId = isNew ? 'new' : params.id;
+  let entityId = isNew ? 'new' : params.id;  // 保存后同步为真实实体 ID
   let form = {
     content: original.content || '',
     explanation: original.explanation || '',
@@ -711,10 +579,10 @@ export function renderEditPoint({ params, query }) {
       }
 
       if (foundInOther) {
-        if (typeof toastWarning === 'function') toastWarning(`已跳转至${otherEl === contentInput ? '内容区' : '解释区'}定位`);
+        toastError(`已跳转至${otherEl === contentInput ? '内容区' : '解释区'}定位`);  // 提示定位结果
         doHighlightText(otherEl, targetId, safeIndex);
       } else {
-        if (typeof toastWarning === 'function') toastWarning('当前卡片未找到该段文字');
+        toastError('当前卡片未找到该段文字');  // 提示定位结果
       }
     }
   };
@@ -743,6 +611,107 @@ export function renderEditPoint({ params, query }) {
       }, 300);
     }
   }
+
+
+  // ========== 高亮指令（置于闭包内执行）==========
+  function applyHighlightFromUrl() {
+    const hashStr = window.location.hash;
+    const qIndex = hashStr.indexOf('?');
+    if (qIndex === -1) return;
+
+    const searchParams = new URLSearchParams(hashStr.substring(qIndex));
+    const keyword = searchParams.get('highlight');
+    const source = searchParams.get('source');
+    if (!keyword) return;
+
+    // 清除 URL 里的高亮参数，防止刷新重复高亮
+    const cleanUrl = hashStr.substring(0, qIndex);
+    window.history.replaceState(null, '', cleanUrl);
+
+    // 定义执行高亮的函数
+    const doHighlight = () => {
+      let targetEl = null;
+      if (source === 'content' && contentInput) targetEl = contentInput;
+      if (source === 'explain' && explainInput) targetEl = explainInput;
+
+      if (!targetEl) return;
+
+      // 去掉 HTML 标签比对纯文本
+      const plainText = targetEl.innerHTML.replace(/<[^>]+>/g, '');
+      if (!plainText.includes(keyword)) {
+        // 如果 URL 里没带具体的文字（比如跳转自其他页面），就先不处理
+        return;
+      }
+
+      // 用正则把包含目标关键词的纯文本替换成带了背景色标记的 span
+      // 注意：为了不破坏现有的 HTML 结构，我们采用 TreeWalker 遍历文本节点
+      const treeWalker = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT, null, false);
+      let textNode;
+      const nodesToReplace = [];
+
+      while (textNode = treeWalker.nextNode()) {
+        if (textNode.nodeValue.includes(keyword)) {
+          nodesToReplace.push(textNode);
+        }
+      }
+
+      let firstHighlightedElement = null;
+
+      nodesToReplace.forEach(node => {
+        const parts = node.nodeValue.split(keyword);
+        const frag = document.createDocumentFragment();
+
+        parts.forEach((part, i) => {
+          if (i > 0) {
+            const mark = document.createElement('span');
+            mark.className = 'search-highlight-temp';
+            mark.style.cssText = 'background: rgba(255, 235, 59, 0.7); border-radius: 2px; color: inherit;';
+            mark.textContent = keyword;
+            frag.appendChild(mark);
+            if (!firstHighlightedElement) firstHighlightedElement = mark;
+          }
+          if (part) frag.appendChild(document.createTextNode(part));
+        });
+        node.parentNode.replaceChild(frag, node);
+      });
+
+      // 滚动到第一处匹配的地方并闪烁
+      if (firstHighlightedElement) {
+        setTimeout(() => {
+          firstHighlightedElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          firstHighlightedElement.style.transition = 'background 0.5s';
+          firstHighlightedElement.style.background = '#ffc107';
+          setTimeout(() => {
+            firstHighlightedElement.style.background = 'rgba(255, 235, 59, 0.7)';
+          }, 800);
+        }, 100);
+      }
+
+      // 同步更新 form 的数据，以免后续保存时覆盖高亮（或者决定不保存高亮直接移除）
+      // 这里我们做一个超时自动消除高亮的机制，免得污染数据
+      setTimeout(() => {
+        targetEl.querySelectorAll('.search-highlight-temp').forEach(el => {
+          el.style.background = 'transparent';
+        });
+      }, 3000);
+    };
+
+    // 延迟一点等编辑器就绪
+    setTimeout(doHighlight, 300);
+  }
+  // 页面初次加载触发
+  applyHighlightFromUrl();
+  // 同页面内再次高亮请求（带 signal，避免重复进出累积监听）
+  window.addEventListener('do-highlight-link', (e) => {
+    const { text, source } = e.detail;
+    const fakeUrl = `#?highlight=${encodeURIComponent(text)}&source=${source}`;
+    window.history.replaceState(null, '', fakeUrl);
+    applyHighlightFromUrl();
+  }, { signal: docSignal });
+  window.addEventListener('trigger-edit-highlight', (e) => {
+    const { text, source } = e.detail;
+    doHighlightText(source === 'content' ? contentInput : explainInput, text);
+  }, { signal: docSignal });
 
   // ==================== 公式双击编辑拦截 ====================
   explainInput.addEventListener('dblclick', (e) => {
@@ -837,7 +806,7 @@ export function renderEditPoint({ params, query }) {
         btn.textContent = text;
         btn.style.cssText = `justify-content: flex-start; color: ${color}; font-size: 13px; padding: 8px 16px; cursor: pointer;`;
 
-        // 改用 onclick，避免滑动误触
+        // 使用 onclick 处理，避免滑动时误触
         btn.onclick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
@@ -990,9 +959,8 @@ export function renderEditPoint({ params, query }) {
 
                   // 尝试用你的全局缓存来生成真实的缩略图
                   let imgSrc = '';
-                  if (typeof window.__imgUrls !== 'undefined' && window.__imgUrls[imgId]) {
-                    imgSrc = window.__imgUrls[imgId];
-                  } else if (typeof getImageCached === 'function') {
+                  // 统一走图片缓存兜底
+                  if (typeof getImageCached === 'function') {
                     // 异步尝试获取（如果你的环境允许异步）
                     getImageCached(imgId).then(rec => {
                       const blob = rec && (rec.annotatedBlob || rec.originalBlob);
@@ -1233,11 +1201,11 @@ export function renderEditPoint({ params, query }) {
     get saveExplainRange() { return saveExplainRange; },
     get syncActiveForm() { return syncActiveForm; },
     get showImageSourceSheet() { return showImageSourceSheet; },
-    get addFavoriteColor() { return addFavoriteColor; },
-    get getFavoriteColors() { return getFavoriteColors; },
-    get toastSuccess() { return toastSuccess; },
-    get openFavoriteManager() { return openFavoriteManager; },
-    get execFormat() { return execFormat; },
+    get addFavoriteColor() { return typeof addFavoriteColor === 'function' ? addFavoriteColor : () => {}; },
+    get getFavoriteColors() { return typeof getFavoriteColors === 'function' ? getFavoriteColors : () => []; },
+    get toastSuccess() { return toastSuccess; },  // toastSuccess 来自顶层 import，有效
+    get openFavoriteManager() { return typeof openFavoriteManager === 'function' ? openFavoriteManager : () => {}; },
+    get execFormat() { return typeof execFormat === 'function' ? execFormat : () => {}; },
 
     // 把连接管理弹窗注入进去
     get openConnectionManager() { return typeof openConnectionManager !== 'undefined' ? openConnectionManager : null; },
@@ -1945,7 +1913,7 @@ export function renderEditPoint({ params, query }) {
         ]),
       ];
 
-      // 工具栏紧贴「文字解释」字段下方（只推入一次，修复了原代码重复推入的问题）
+      // 工具栏紧贴「文字解释」字段下方，且仅插入一次
       if (toolbarWrapper && !window.__explainCollapsed) bodyChildren.push(toolbarWrapper);
 
       basicSection.appendChild(el('div', { class: 'section-body', style: { padding: '8px 12px 4px', boxSizing: 'border-box' } }, bodyChildren));
@@ -3262,12 +3230,18 @@ export function renderEditPoint({ params, query }) {
       // 释放监听
       if (window.__editPointAbort) {
         window.__editPointAbort.abort();
-        window.__editPointAbort = null;
+        // 中止后重建控制器并重新绑定选区监听，保持保存后的选区可记录
+        window.__editPointAbort = new AbortController();
+        document.addEventListener('selectionchange', saveExplainRange, { signal: window.__editPointAbort.signal });
       }
       document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
 
       // 把 URL 里的 new 替换成真实的 ID（只改地址栏，不触发页面重绘）
       window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
+      // 同步为编辑态，避免再次保存时重复创建实体
+      isNew = false;
+      entityId = finalPointId;
+      params.id = finalPointId;
 
       // 刷新侧边栏，更新卡片数量
       if (typeof window.renderSidebarGlobal === 'function') {
@@ -3282,11 +3256,13 @@ export function renderEditPoint({ params, query }) {
       // 如果是编辑现有卡片，直接解锁
       if (window.__editPointAbort) {
         window.__editPointAbort.abort();
-        window.__editPointAbort = null;
+        // 中止后重建控制器并重新绑定选区监听，保持保存后的选区可记录
+        window.__editPointAbort = new AbortController();
+        document.addEventListener('selectionchange', saveExplainRange, { signal: window.__editPointAbort.signal });
       }
       document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
       if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
-      if (typeof closePanels === 'function') closePanels();
+      document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });  // 直接隐藏所有编辑面板
 
       setStatus('已保存', 'saved');
 
@@ -3304,7 +3280,7 @@ export function renderEditPoint({ params, query }) {
   async function goBack() {
     try {
       if (typeof cleanTempHighlights === 'function') cleanTempHighlights();
-      if (typeof closePanels === 'function') closePanels();
+      document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });  // 直接隐藏所有编辑面板
     } catch (e) { }
     document.querySelectorAll('.edit-point-panel, .confirm-mask').forEach(el => el.remove());
 
@@ -3599,112 +3575,3 @@ export function renderEditPoint({ params, query }) {
   }
 }
 
-// ============ 辅助函数（放在 generateShareImage 下方） ============
-function getWrapLines(ctx, text, maxWidth) {
-  const words = text.split('');
-  let lines = [];
-  let currentLine = '';
-  for (let n = 0; n < words.length; n++) {
-    const testLine = currentLine + words[n];
-    const metrics = ctx.measureText(testLine);
-    if (metrics.width > maxWidth && n > 0) {
-      lines.push(currentLine);
-      currentLine = words[n];
-    } else {
-      currentLine = testLine;
-    }
-  }
-  lines.push(currentLine);
-  return lines;
-}
-
-// ============ 辅助函数：圆角矩形 ============
-function roundRect(ctx, x, y, width, height, radius) {
-  ctx.beginPath();
-  if (typeof radius === 'number') {
-    radius = { tl: radius, tr: radius, br: radius, bl: radius };
-  } else {
-    radius = Object.assign({ tl: 0, tr: 0, br: 0, bl: 0 }, radius);
-  }
-  ctx.moveTo(x + radius.tl, y);
-  ctx.lineTo(x + width - radius.tr, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
-  ctx.lineTo(x + width, y + height - radius.br);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
-  ctx.lineTo(x + radius.bl, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
-  ctx.lineTo(x, y + radius.tl);
-  ctx.quadraticCurveTo(x, y, x + radius.tl, y);
-  ctx.closePath();
-}
-
-// ============ 选择已有文件夹弹窗 ============
-function openFolderSelectModal(onSelect) {
-  const tasks = store.getTasks();
-
-  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
-    el('h3', { text: '选择归属文件夹' }),
-    el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要归入的文件夹：' }),
-  ]);
-
-  const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '300px', overflowY: 'auto', marginBottom: '16px' } });
-
-  if (tasks.length === 0) {
-    list.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '12px' }, text: '暂无文件夹，请先新建' }));
-  } else {
-    // 递归渲染文件夹列表
-    const renderFolderList = (parentId, depth) => {
-      const currentLevel = tasks.filter(t => (t.parentId || null) === parentId);
-
-      currentLevel.forEach(t => {
-        list.appendChild(el('div', {
-          style: { padding: '10px 12px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', marginLeft: (depth * 16) + 'px' },
-          onClick: () => {
-            const chapters = store.getChapters(t.id);
-            if (chapters.length > 0) {
-              mask.remove();
-              onSelect(chapters[0].id);
-            } else {
-              const newChap = store.createChapter({ name: '默认', taskId: t.id });
-              mask.remove();
-              onSelect(newChap.id);
-            }
-          }
-        }, [
-          el('span', { text: '📁' }),
-          el('span', { text: t.name, style: { fontWeight: '600' } })
-        ]));
-
-        // 递归子文件夹
-        renderFolderList(t.id, depth + 1);
-      });
-    };
-
-    renderFolderList(null, 0);
-  }
-
-  box.appendChild(list);
-
-  box.appendChild(el('div', { class: 'confirm-actions', style: { justifyContent: 'flex-end' } }, [
-    el('button', {
-      class: 'btn btn-primary', text: '➕ 新建文件夹',
-      onClick: () => {
-        const newName = prompt('新建文件夹名称：', '未命名文件夹');
-        if (!newName || !newName.trim()) return;
-
-        // 直接建文件夹
-        const newTask = store.createTask({ name: newName.trim() });
-
-        mask.remove();
-        // 直接跳转到这个新文件夹，不需要强制关联子模块
-        onSelect(newTask.id);
-        toastSuccess(`已新建文件夹「${newName}」`);
-      }
-    }),
-    el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
-  ]));
-
-  mask.appendChild(box);
-  document.body.appendChild(mask);
-}
