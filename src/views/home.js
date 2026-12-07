@@ -772,11 +772,21 @@ export function renderSidebar() {
       try {
         const all = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
         const allIds = new Set(all.map(o => o.id));
-        // 过滤掉 parentId 存在但父级已经不存在的“孤儿大纲”
+        const pointsHere = new Set(pointsOfTask(task.id).map(p => p.id));
+        // 过滤掉父级已经不存在的“孤儿大纲”（兼容 parentOutlineId）
         return all.filter(o => {
-          if (o.taskId !== task.id) return false;
-          if (o.parentId && !allIds.has(o.parentId)) return false; // 孤儿剔除
-          return true;
+          const pid = o.parentId || o.parentOutlineId;
+          if (pid && !allIds.has(pid)) return false;
+          // 归属放宽：未绑定文件夹(taskId 为空)的大纲、当前文件夹的大纲、
+          // 以及链接卡片就在当前文件夹里的大纲，都要显示。
+          // 旧版严格 o.taskId === task.id，导致在未进入文件夹时创建的大纲(taskId=null)
+          // 在侧边栏整个消失；主界面不过滤 taskId 所以正常显示。
+          if (!o.taskId || o.taskId === task.id) return true;
+          return (o.links || []).some(l => {
+            if (l.cardIds && l.cardIds.some(id => pointsHere.has(id))) return true;
+            if (pointsHere.has(l.startId) || pointsHere.has(l.endId)) return true;
+            return false;
+          });
         });
       } catch (e) { return []; }
     })();
@@ -953,7 +963,10 @@ export function renderSidebar() {
 
       // 2. 找它有没有“父大纲”
       const parentOutline = myOutlines.find(o =>
-        (o.links || []).some(l => l.cardIds && l.cardIds.includes(p.id))
+        (o.links || []).some(l =>
+          (l.cardIds && l.cardIds.includes(p.id)) ||
+          (l.startId === p.id) || (l.endId === p.id)
+        )
       );
 
       // --- 情况 A：它是某个子大纲的起点 ---
@@ -1329,7 +1342,6 @@ window.renderHomeGlobal = renderHome;
 
 // 全局侧边栏刷新钩子：任意页面（含文件夹页）新建/移动文件夹后都能立即刷新侧栏
 window.renderSidebarGlobal = renderSidebar;
-// [FIX-6] chapter.js 的刷新调用写的是 window.renderSidebar，旧版只挂了 Global，导致那些调用被 typeof 静默跳过
 window.renderSidebar = renderSidebar;
 // 模块加载即渲染一次：保证当前不在首页时，侧边栏也读的是最新文件夹数据
 setTimeout(function () { try { renderSidebar(); } catch (e) { } }, 0);

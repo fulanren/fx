@@ -21,7 +21,6 @@ import { createContentOps } from './textToolbarContent.js';
 // 作用域中的可变状态(getter/setter)与函数, 保证闭包不丢失。
 // ===================================================================
 
-
 export function buildTextToolbar(ctx, extraButtons = []) {
   const { explainInput, contentInput, docSignal, entityId, queueSave, saveExplainRange, syncActiveForm, showImageSourceSheet } = ctx;
 
@@ -337,7 +336,14 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       let cleanMode = 'all';
 
       const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
-        el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '16px' } }),
+        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' } }, [
+          el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '0' } }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '取消',
+            style: { padding: '2px 12px', fontSize: '12px', color: 'var(--text-3)', minHeight: '24px' },
+            onClick: () => mask.remove()
+          })
+        ]),
 
         // 核心按钮区
         el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '4px' } }, [
@@ -402,16 +408,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           })
         ]),
 
-        // 把取消按钮移到纯文本粘贴的下面
-        el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' } }, [
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '取消',
-            style: { padding: '4px 12px', fontSize: '12px', color: 'var(--text-3)', minHeight: '24px' },
-            onClick: () => mask.remove()
-          })
-        ]),
-
-        el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginBottom: '12px' } }),
+        el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '4px', marginBottom: '12px' } }),
         el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅影响纯文本粘贴）：' }),
 
         // 净化选项区
@@ -578,6 +575,19 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     });
   };
 
+  // 点击工具栏、面板内部、其它弹窗以外的任意位置，关闭所有浮层面板
+  document.addEventListener('pointerdown', (e) => {
+    if (!ctx.isPanelOpen) return;
+    const t = e.target;
+    // 工具栏容器用 DOM 引用判断（它没有 class/id）；面板与其它弹窗用真实 class 判断
+    if (t.closest && t.closest('.edit-point-panel')) return;   // 点在字号/行距/对齐等面板内
+    if (t.closest && t.closest('.confirm-mask')) return;       // 点在其他确认弹窗内
+    if (typeof toolbarWrapper !== 'undefined' && toolbarWrapper.contains(t)) return; // 点在工具栏按钮上
+    closePanels();
+  }, { signal: docSignal });
+
+
+
   const fontSizePanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '200px', gap: '8px', border: '1px solid rgba(0,0,0,.1)' } });
   document.body.appendChild(fontSizePanel);
   const lineHeightPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '200px', gap: '8px', border: '1px solid rgba(0,0,0,.1)' } });
@@ -683,7 +693,6 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       borderLeft: '1px solid rgba(0,0,0,.1)', marginLeft: '4px', minHeight: '20px'
     }
   });
-  toolbarInner.appendChild(formatStatus);
 
   // 剪切板状态展示区
   const clipboardStatus = el('div', {
@@ -848,12 +857,13 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   const panels = createPanelBuilders(api);
   const content = createContentOps(api);
   const { btnFont, btnLine, btnAlign, btnTheme,
-          alignmentPanel, colorPanel, symbolPanel } = panels;
+    alignmentPanel, colorPanel, symbolPanel } = panels;
   const { quoteBtn, maskBtn, formulaBtn, selectAllBtn } = content;
 
   // ============ 组装按钮（保持原始 UI 顺序）============
 
-  // 把这 6 个按钮放进左侧滚动区
+  // 把这组按钮放进左侧滚动区（顺序：复制 → 粘贴 → 剪切 → 缩进 → 格式刷 → 引用 → 挖空 → 公式）
+  toolbarInner.appendChild(copyBtn);
   toolbarInner.appendChild(pasteBtn);
   toolbarInner.appendChild(cutBtn);
   toolbarInner.appendChild(indentBtn);
@@ -862,8 +872,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarInner.appendChild(quoteBtn);
   toolbarInner.appendChild(maskBtn);
   toolbarInner.appendChild(formulaBtn);
-  // 把复制按钮放在最前面
-  toolbarInner.insertBefore(copyBtn, toolbarInner.firstChild);
+
 
   // ================== 组装 Header ==================
   // 1. 把包含（复制、引用、挖空、公式、加粗...等）的 toolbarInner 塞进去
@@ -895,6 +904,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   // 5. 渲染工具栏按钮（按正确顺序组装）
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
+
+  // 字号 / 行距 / 对齐 / 主题 四个按钮集中到加粗按钮前面。
+  [btnFont, btnLine, btnAlign, btnTheme].forEach(b => toolbarInner.appendChild(b));
 
   toolbarInner.appendChild(createToolBtn(icons.bold, '加粗', () => execFormat('bold')));
   toolbarInner.appendChild(createToolBtn(icons.italic, '斜体', () => execFormat('italic')));
@@ -965,7 +977,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   updateClipboardStatus();
   toolbarInner.appendChild(clipboardStatus);
-
+  // 字号/行距/对齐状态显示在剪切板显示之后
+  toolbarInner.appendChild(formatStatus);
 
   // 选区变化 / 输入时刷新状态
   document.addEventListener('selectionchange', updateFormatStatus, { signal: docSignal });

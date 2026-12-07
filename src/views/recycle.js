@@ -11,11 +11,19 @@ const selected = new Set();
 let searchKeyword = '';
 let searchScope = 'all'; // 'all' | 'name' | 'type' | 'path'
 
-// 在文件顶部或 renderRecycle 外部定义全局折叠状态（如果你原来没有的话）
+// 回收站页面的全局折叠状态
 let isPointListCollapsed = false;
 let isTaskListCollapsed = false;
 let expandedButtons = new Set();
 let recycleSortType = 'deletedAt_desc'; // 记录当前排序方式，默认最新删除置顶
+const expandedFolders = new Set(); // 回收站里展开查看内容的文件夹条目 id
+
+const childSelected = new Map(); // 文件夹条目 id -> Set("kind:childId")
+function childKey(ch) { return `${ch.kind}:${ch.id}`; }
+function getChildSet(folderId) {
+  if (!childSelected.has(folderId)) childSelected.set(folderId, new Set());
+  return childSelected.get(folderId);
+}
 
 export function renderRecycle() {
   const view = document.getElementById('view');
@@ -241,6 +249,9 @@ export function renderRecycle() {
 
       items.forEach((item, index) => {
         const isExpanded = expandedButtons.has(item.id);
+        const isFolderType = !multiMode && (type === 'task' || type === 'chapter');
+        const folderExpanded = isFolderType && expandedFolders.has(item.id);
+        const childItems = isFolderType ? store.getRecycleChildren(item.id) : [];
         const p = item.payload || {};
         const isSelected = selected.has(item.id);
 
@@ -284,6 +295,18 @@ export function renderRecycle() {
           !multiMode ? el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '0', marginLeft: '10px' } }, [
             el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px' } }),
 
+            (type === 'task' || type === 'chapter') ? el('button', {
+              class: 'btn btn-sm btn-ghost',
+              text: `${folderExpanded ? '▾' : '▸'} 内容(${childItems.length})`,
+              style: { padding: '0 6px', height: '20px', minHeight: '20px', fontSize: '11px', color: 'var(--primary-dark)' },
+              onClick: (e) => {
+                e.stopPropagation();
+                if (folderExpanded) expandedFolders.delete(item.id);
+                else expandedFolders.add(item.id);
+                renderRecycle();
+              }
+            }) : null,
+
             isExpanded ? el('button', {
               class: 'btn btn-sm', text: '恢复',
               style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
@@ -313,6 +336,99 @@ export function renderRecycle() {
           ]) : null
         ]);
         view.appendChild(card);
+
+        // 展开后逐项恢复 / 彻底删除
+        if (folderExpanded) {
+          const childBox = el('div', { style: { padding: '4px 10px 8px 16px', background: 'var(--bg-1)', borderBottom: '1px solid rgba(239, 71, 111, 0.25)' } });
+          if (childItems.length === 0) {
+            childBox.appendChild(el('div', { text: '里面没有可恢复的内容', style: { fontSize: '12px', color: 'var(--text-2)', padding: '4px 0' } }));
+          } else {
+            const picked = getChildSet(item.id);
+            const miniBtn = (text, cls, color, bg, onClick) => el('button', {
+              class: 'btn btn-sm ' + cls, text,
+              style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', background: bg, color },
+              onClick: (e) => { e.stopPropagation(); onClick(); }
+            });
+
+            childBox.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', padding: '2px 0 6px' } }, [
+              miniBtn('全选', 'btn-ghost', 'var(--primary-dark)', 'rgba(142, 202, 230, 0.12)', () => {
+                childItems.forEach(ch => picked.add(childKey(ch)));
+                renderRecycle();
+              }),
+              miniBtn('非全选', 'btn-ghost', 'var(--text-2)', 'transparent', () => {
+                picked.clear();
+                renderRecycle();
+              }),
+              miniBtn('批量恢复', 'btn-primary', 'var(--primary-dark)', 'rgba(142, 202, 230, 0.2)', () => {
+                if (picked.size === 0) { alert('请先勾选内容'); return; }
+                let n = 0;
+                picked.forEach(k => {
+                  const sep = k.indexOf(':');
+                  if (store.restoreRecycleChild(item.id, k.slice(0, sep), k.slice(sep + 1))) n++;
+                });
+                toastSuccess(`已恢复 ${n} 项`);
+                picked.clear(); renderRecycle();
+              }),
+              miniBtn('批量删除', 'btn-danger', 'var(--danger)', 'rgba(239, 71, 111, 0.1)', async () => {
+                if (picked.size === 0) { alert('请先勾选内容'); return; }
+                if (!await confirmBox({ title: '彻底删除', message: `彻底删除选中的 ${picked.size} 项？无法恢复`, danger: true, confirmText: '删除' })) return;
+                let n = 0;
+                picked.forEach(k => {
+                  const sep = k.indexOf(':');
+                  if (store.purgeRecycleChild(item.id, k.slice(0, sep), k.slice(sep + 1))) n++;
+                });
+                toastSuccess(`已删除 ${n} 项`);
+                picked.clear(); renderRecycle();
+              }),
+              el('span', { text: `已选 ${picked.size}/${childItems.length}`, style: { fontSize: '11px', color: 'var(--text-2)' } })
+            ]));
+
+            childItems.forEach(ch => {
+              const key = childKey(ch);
+              const isPicked = picked.has(key);
+              const chIcon = ch.kind === 'point' ? '📄' : (ch.kind === 'chapter' ? '📂' : '📁');
+              const chKindLabel = ch.kind === 'point' ? '卡片' : (ch.kind === 'chapter' ? '章节' : '文件夹');
+              childBox.appendChild(el('div', {
+                style: {
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0',
+                  borderBottom: '1px solid rgba(0,0,0,0.05)', cursor: 'pointer',
+                  background: isPicked ? 'rgba(142, 202, 230, 0.15)' : 'transparent'
+                },
+                onClick: (e) => {
+                  if (e.target && e.target.tagName === 'BUTTON') return;
+                  if (isPicked) picked.delete(key); else picked.add(key);
+                  renderRecycle();
+                }
+              }, [
+                el('input', { type: 'checkbox', checked: isPicked, readOnly: true, style: { margin: 0, pointerEvents: 'none' } }),
+                el('span', { text: chIcon, style: { fontSize: '12px', flexShrink: '0' } }),
+                el('span', { title: `${chKindLabel} · ${ch.name}`, text: ch.name, style: { flex: '1', minWidth: '0', fontSize: '12px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
+                el('button', {
+                  class: 'btn btn-sm', text: '恢复',
+                  style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    if (store.restoreRecycleChild(item.id, ch.kind, ch.id)) { toastSuccess('已恢复'); renderRecycle(); }
+                    else alert('恢复失败，内容可能已变化');
+                  }
+                }),
+                el('button', {
+                  class: 'btn btn-sm', text: '彻底删除',
+                  style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+                  onClick: async (e) => {
+                    e.stopPropagation();
+                    if (await confirmBox({ title: '彻底删除', message: `「${ch.name}」将永久删除，无法恢复`, danger: true, confirmText: '删除' })) {
+                      store.purgeRecycleChild(item.id, ch.kind, ch.id);
+                      picked.delete(key);
+                      toastSuccess('已删除'); renderRecycle();
+                    }
+                  }
+                })
+              ]));
+            });
+          }
+          view.appendChild(childBox);
+        }
       });
     }
   }
@@ -325,7 +441,7 @@ export function renderRecycle() {
         if (await confirmBox({ title: '清空回收站', message: '所有内容将永久删除，无法恢复', danger: true, confirmText: '清空' })) {
           store.emptyRecycle();
           toastSuccess('已清空');
-          multiMode = false; selected.clear(); searchKeyword = ''; expandedButtons.clear();
+          multiMode = false; selected.clear(); searchKeyword = ''; expandedButtons.clear(); expandedFolders.clear(); childSelected.clear();
           renderRecycle();
         }
       },

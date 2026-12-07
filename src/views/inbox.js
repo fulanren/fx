@@ -71,7 +71,7 @@ export function renderInbox() {
             if (isSelected) selected.delete(item.id); else selected.add(item.id);
             renderList();
           } else {
-            // 原来的单个操作：去归类
+            // 单选模式下打开归类弹窗
             openClassifyModal(item, renderList);
           }
         }

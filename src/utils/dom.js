@@ -18,7 +18,7 @@
     else if (k === 'text' || k === 'textContent') {
       node.textContent = v;
     }
-    //补上对 innerHTML 的支持
+    // 支持 innerHTML 属性赋值
     else if (k === 'innerHTML') {
       node.innerHTML = v;
     }

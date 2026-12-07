@@ -1,7 +1,7 @@
 import { uuid } from './utils/id.js';
 import { now, addDays, todayStart, isDue } from './utils/date.js';
 
-// 在 store.js 的 init 函数里（或者文件顶部）调用
+// 回收站自动清理入口，由 main.js 在 boot 阶段调用
 export function autoCleanRecycleBin() {
   const bin = read(K.recycle);
   const now = Date.now();
@@ -12,7 +12,7 @@ export function autoCleanRecycleBin() {
 
   if (keep.length !== bin.length) {
     write(K.recycle, keep);
-    // 顺便调用之前的垃圾清理引擎
+    // 同步清理无引用的孤立图片
     cleanOrphanImages();
   }
 }
@@ -78,6 +78,24 @@ export function subscribe(fn) {
 }
 
 // ============ 回收站 ============
+// 递归收集任务及其所有子文件夹 id（兼容 parentId 嵌套，带防环保护）
+function collectTaskFamily(taskId) {
+  const tasks = read(K.tasks);
+  const ids = new Set();
+  if (!taskId) return ids;
+  const queue = [taskId];
+  let guard = 0;
+  while (queue.length && guard++ < 500) {
+    const id = queue.shift();
+    if (ids.has(id)) continue;
+    ids.add(id);
+    tasks.forEach(t => {
+      if (t.parentId === id && !ids.has(t.id)) queue.push(t.id);
+    });
+  }
+  return ids;
+}
+
 export function pushRecycle(type, obj) {
   const bin = read(K.recycle);
   bin.push({
@@ -128,24 +146,24 @@ export function restoreRecycle(id) {
 
   if (!data) return false;
 
-  // 1. 恢复任务
+  // 1. 恢复任务（连同子文件夹一起恢复）
   if (item.type === 'task') {
+    const familyIds = collectTaskFamily(data.id);
     const tasks = read(K.tasks);
     const filtered = tasks.filter(t => t.id !== data.id);
     data.deletedAt = null;
+    filtered.forEach(t => { if (familyIds.has(t.id)) t.deletedAt = null; });
     filtered.push(data);
     write(K.tasks, filtered);
 
-    // 复活该任务下的章节
     const chapters = read(K.chapters);
-    chapters.forEach(c => { if (c.taskId === data.id) c.deletedAt = null; });
+    chapters.forEach(c => { if (c.taskId && familyIds.has(c.taskId)) c.deletedAt = null; });
     write(K.chapters, chapters);
 
-    // 复活属于该任务的知识点：两层直挂 taskId + 旧数据经由章节归属
-    const chIds = new Set(chapters.filter(c => c.taskId === data.id).map(c => c.id));
+    const chIds = new Set(chapters.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
     const points = read(K.points);
     points.forEach(p => {
-      if (p.taskId === data.id || (p.chapterId && chIds.has(p.chapterId))) p.deletedAt = null;
+      if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) p.deletedAt = null;
     });
     write(K.points, points);
   }
@@ -167,10 +185,10 @@ export function restoreRecycle(id) {
     filtered.push(data);
     write(K.chapters, filtered);
 
-    // 把属于这个章节的所有知识点也复活
+    // 把属于这个章节的所有知识点也复活（兼容两层直挂 taskId）
     const points = read(K.points);
     points.forEach(p => {
-      if (p.chapterId === data.id) p.deletedAt = null;
+      if (p.chapterId === data.id || p.taskId === data.id) p.deletedAt = null;
     });
     write(K.points, points);
   }
@@ -271,6 +289,154 @@ export function emptyRecycle() {
   cleanOrphanImages(); //清空回收站时顺便清理垃圾
 }
 
+// ============ 回收站：展开文件夹，逐项恢复 / 彻底删除 ============
+function recycleChildName(obj) {
+  const raw = (obj && (obj.name || obj.content || obj.id)) || '未命名';
+  return String(raw).replace(/<[^>]+>/g, '').slice(0, 40);
+}
+
+// 读取某个已删除文件夹里的内容（只列已软删的子项）
+export function getRecycleChildren(recycleItemId) {
+  const bin = read(K.recycle);
+  const item = bin.find(x => x.id === recycleItemId);
+  if (!item || !item.payload) return [];
+  const data = item.payload;
+  const result = [];
+  const push = (kind, obj) => result.push({
+    kind,
+    id: obj.id,
+    name: recycleChildName(obj),
+    deletedAt: obj.deletedAt || ''
+  });
+
+  if (item.type === 'task') {
+    const familyIds = collectTaskFamily(data.id);
+    const tasks = read(K.tasks);
+    tasks.filter(t => t.deletedAt && familyIds.has(t.id) && t.id !== data.id)
+      .forEach(t => push('task', t));
+
+    const chapters = read(K.chapters);
+    const chIds = new Set(chapters.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
+    chapters.filter(c => c.deletedAt && c.taskId && familyIds.has(c.taskId))
+      .forEach(c => push('chapter', c));
+
+    const points = read(K.points);
+    points.filter(p => p.deletedAt &&
+      (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)))
+      .forEach(p => push('point', p));
+  } else if (item.type === 'chapter') {
+    const points = read(K.points);
+    points.filter(p => p.deletedAt && (p.chapterId === data.id || p.taskId === data.id))
+      .forEach(p => push('point', p));
+  }
+  return result;
+}
+
+// 恢复文件夹里的单个子项；父文件夹还在回收站时，自动兜底到“未分类恢复的任务”
+export function restoreRecycleChild(recycleItemId, kind, childId) {
+  const bin = read(K.recycle);
+  const item = bin.find(x => x.id === recycleItemId);
+  if (!item || !item.payload) return false;
+
+  const ensureLiveTask = (preferredId) => {
+    const tasks = read(K.tasks);
+    const task = tasks.find(t => t.id === preferredId && !t.deletedAt) ||
+      tasks.find(t => t.name === '未分类恢复的任务' && !t.deletedAt);
+    if (task) return task.id;
+    const fresh = { id: uuid(), name: '未分类恢复的任务', createdAt: now(), order: tasks.length };
+    tasks.push(fresh);
+    write(K.tasks, tasks);
+    return fresh.id;
+  };
+
+  if (kind === 'task') {
+    const tasks = read(K.tasks);
+    const t = tasks.find(x => x.id === childId && x.deletedAt);
+    if (!t) return false;
+    const familyIds = collectTaskFamily(childId);
+    tasks.forEach(x => { if (familyIds.has(x.id)) x.deletedAt = null; });
+    write(K.tasks, tasks);
+    const chapters = read(K.chapters);
+    chapters.forEach(c => { if (c.taskId && familyIds.has(c.taskId)) c.deletedAt = null; });
+    write(K.chapters, chapters);
+    const chIds = new Set(chapters.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
+    const points = read(K.points);
+    points.forEach(p => {
+      if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) p.deletedAt = null;
+    });
+    write(K.points, points);
+    return true;
+  }
+
+  if (kind === 'chapter') {
+    const chapters = read(K.chapters);
+    const c = chapters.find(x => x.id === childId && x.deletedAt);
+    if (!c) return false;
+    c.taskId = ensureLiveTask(c.taskId);
+    c.deletedAt = null;
+    write(K.chapters, chapters);
+    const points = read(K.points);
+    points.forEach(p => {
+      if (p.chapterId === childId || p.taskId === childId) {
+        p.deletedAt = null;
+        p.taskId = c.taskId;
+      }
+    });
+    write(K.points, points);
+    return true;
+  }
+
+  if (kind === 'point') {
+    const points = read(K.points);
+    const p = points.find(x => x.id === childId && x.deletedAt);
+    if (!p) return false;
+    const parentId = ensureLiveTask(p.taskId || p.chapterId);
+    p.taskId = parentId;
+    p.chapterId = parentId;
+    p.deletedAt = null;
+    write(K.points, points);
+    return true;
+  }
+  return false;
+}
+
+// 彻底删除文件夹里的单个子项；删文件夹时会连带删掉它内部的内容
+export function purgeRecycleChild(recycleItemId, kind, childId) {
+  const bin = read(K.recycle);
+  const item = bin.find(x => x.id === recycleItemId);
+  if (!item || !item.payload) return false;
+
+  let doomed = [];
+  if (kind === 'task') {
+    const tasks = read(K.tasks);
+    const familyIds = collectTaskFamily(childId);
+    write(K.tasks, tasks.filter(t => !familyIds.has(t.id)));
+    const chapters = read(K.chapters);
+    const chIds = new Set(chapters.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
+    write(K.chapters, chapters.filter(c => !(c.taskId && familyIds.has(c.taskId))));
+    const points = read(K.points);
+    doomed = points.filter(p =>
+      familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)
+    ).map(p => p.id);
+  } else if (kind === 'chapter') {
+    const chapters = read(K.chapters);
+    write(K.chapters, chapters.filter(c => c.id !== childId));
+    const points = read(K.points);
+    doomed = points.filter(p => p.chapterId === childId || p.taskId === childId).map(p => p.id);
+  } else if (kind === 'point') {
+    doomed = [childId];
+  } else {
+    return false;
+  }
+
+  const points = read(K.points);
+  const doomedSet = new Set(doomed);
+  write(K.points, points.filter(p => !doomedSet.has(p.id)));
+  cleanOutlinesForDeletedPoints(doomed);
+  cleanOrphanImages();
+  return true;
+}
+
 // ============ 任务 ============
 export function getTasks() {
   return read(K.tasks).filter(t => !t.deletedAt).sort((a, b) => a.order - b.order);
@@ -344,16 +510,26 @@ export function deleteTask(id) {
   const t = list.find(x => x.id === id);
   if (!t) return;
   pushRecycle('task', t);
-  t.deletedAt = now();
+
+  // 连同所有子文件夹一起软删，子项不再单独进回收站条目，而是挂在父条目下展开查看
+  const familyIds = collectTaskFamily(id);
+  const stamp = now();
+  list.forEach(x => { if (familyIds.has(x.id) && !x.deletedAt) x.deletedAt = stamp; });
   write(K.tasks, list);
+
   const chs = read(K.chapters);
-  chs.filter(c => c.taskId === id && !c.deletedAt).forEach(c => c.deletedAt = now());
+  chs.forEach(c => { if (c.taskId && familyIds.has(c.taskId) && !c.deletedAt) c.deletedAt = stamp; });
   write(K.chapters, chs);
-  // 两层：软删直挂在该任务下的知识点，避免变成永远删不掉的孤儿
+
+  const chIds = new Set(chs.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
   const pts = read(K.points);
-  pts.filter(p => p.taskId === id && !p.deletedAt).forEach(p => p.deletedAt = now());
+  pts.forEach(p => {
+    if (p.deletedAt) return;
+    if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) p.deletedAt = stamp;
+  });
   write(K.points, pts);
 }
+
 export function mergeTasks(sourceIds, targetId, dedupe = false, newName = null, sortMode = 'keep') {
   const tasks = read(K.tasks);
   const chapters = read(K.chapters);
@@ -446,10 +622,13 @@ export function deleteChapter(id) {
   const c = list.find(x => x.id === id);
   if (!c) return;
   pushRecycle('chapter', c);
-  c.deletedAt = now();
+  const stamp = now();
+  c.deletedAt = stamp;
   write(K.chapters, list);
   const pts = read(K.points);
-  pts.filter(p => p.chapterId === id && !p.deletedAt).forEach(p => p.deletedAt = now());
+  pts.forEach(p => {
+    if (!p.deletedAt && (p.chapterId === id || p.taskId === id)) p.deletedAt = stamp;
+  });
   write(K.points, pts);
 }
 
@@ -480,7 +659,7 @@ export function getPoint(id) {
 export function createPoint(patch) {
   const list = read(K.points);
 
-  // 这里必须先算出当前的 order，绝不能使用未定义的 p
+  // 先确定当前归属，再统计同级未删除卡片以确定排序
   const currentTaskId = patch.taskId || patch.chapterId || null;
   const orderCount = list.filter(x => (x.taskId === currentTaskId || x.chapterId === currentTaskId) && !x.deletedAt).length;
 

@@ -215,7 +215,7 @@ export async function renderAnnotator({ params, query }) {
     window.__CURRENT_TOP_CONFIG = topConfig;
     window.__CURRENT_MODE_CONFIG = modeConfig;
 
-    const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', margin: '12px 0', maxHeight: '300px', overflowY: 'auto' } });
+    const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', margin: '12px 0', paddingLeft: '16px', maxHeight: '300px', overflowY: 'auto' } });
 
     const allLabels = {
       'pdfNav': '📄 PDF 翻页条', 'zoomMenu': '📌 缩放控制',

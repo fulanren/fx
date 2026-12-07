@@ -706,7 +706,7 @@ export function renderImageList(point, onRefresh) {
       } else if (window.forceCollapseAll) {
         isCollapsed = true;
       } else {
-        // 未分组也用一个固定 key 参与折叠记忆（原来 groupName='' 从不写入，所以永远展不开也收不起来）
+        // 未分组使用固定 key 参与折叠记忆
         const collapseKey = groupName === '' ? '__ungrouped__' : groupName;
         isCollapsed = !!collapsed[collapseKey];
       }
@@ -1588,8 +1588,8 @@ async function importPdfRaw(files, point, onRefresh) {
       annotatedBlob: new Blob([], { type: 'text/plain' }),
       width: 0, height: 0, dpr: 1,
       pdfId: pdfId,
-      pdfPages: 0,          // ← 原来是 '?'，阅读器/缩略图拿它当数字用会崩
-      coverUrl: '',         // ← 原来根本没这个字段，缩略图取 coverUrl 就白屏
+      pdfPages: 0,          // 页数需为数字，供阅读器与缩略图使用
+      coverUrl: '',         // 封面地址，供缩略图读取
       createdAt: new Date().toISOString()
     });
 

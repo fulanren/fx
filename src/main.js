@@ -173,7 +173,7 @@ async function boot() {
 
     // 2. 如果焦点在富文本编辑器里，或者在任何 contenteditable 元素里，直接放行！
     if (document.activeElement.isContentEditable || document.activeElement.closest('.rich-text-editor')) {
-      return; // 不加 e.preventDefault()，让原来的粘贴逻辑正常工作
+      return; // 不拦截事件，沿用浏览器原生粘贴逻辑
     }
 
     const text = e.clipboardData.getData('text');
@@ -344,7 +344,7 @@ function openMoreMenu() {
     { icon: '📤', label: '导出数据', action: 'export' },
     { icon: '📥', label: '导入备份', action: 'import' },
     { icon: '📑', label: '资料模板', href: '#/template' },
-    { icon: '📄', label: '导入文件', action: 'importDoc' },
+    { icon: '📄', label: '批量/导入文件', action: 'importDoc' },
     { icon: '📋', label: '批量粘贴', action: 'batchImport' },
     { icon: '⏰', label: '考试倒计时', href: '#/countdown' },
     { icon: '🗑', label: '回收站', href: '#/trash' },
@@ -1685,18 +1685,14 @@ window.openOutlineManagerGlobal = function () {
     const allTasks = store.getTasks() || [];
     const parentOutline = outlineData.find(o => o.id === (node.parentId || node.parentOutlineId));
 
-    let currentFolderId = null;
-    const hash = window.location.hash;
-    if (hash.includes('#/folder/')) {
-      currentFolderId = hash.split('#/folder/')[1].split('?')[0];
-    }
-
+    // 起讫点选择器改为全局文件夹树：不再只取当前文件夹，
+    // 而是展示所有文件夹及其中的卡片，避免只看到两个空文件夹、选不到卡片。
     const allPointsData = JSON.parse(localStorage.getItem('kg_points') || '[]');
-    let availablePoints = allPointsData.filter(p =>
-      !p.deletedAt && (p.taskId === currentFolderId || p.chapterId === currentFolderId)
-    ).sort((a, b) => (a.order || 0) - (b.order || 0));
+    let availablePoints = allPointsData.filter(p => !p.deletedAt)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
 
-    let availableTasks = allTasks.filter(t => t.parentId === currentFolderId);
+    // 保留全局任务树，renderAll 里按 parentId 递归渲染
+    let availableTasks = allTasks.slice();
 
     // ================= 父大纲范围限制 =================
     if (parentOutline) {
@@ -1788,11 +1784,27 @@ window.openOutlineManagerGlobal = function () {
             if (!tempEnd) return toastError('请选择终点');
 
             // 1. 提取起止点之间的所有卡片
-            const sIdx = availablePoints.findIndex(p => p.id === tempStart.id);
-            const eIdx = availablePoints.findIndex(p => p.id === tempEnd.id);
-            const minIdx = Math.min(sIdx, eIdx);
-            const maxIdx = Math.max(sIdx, eIdx);
-            const rangePoints = availablePoints.slice(minIdx, maxIdx + 1);
+            // 只在"同一个文件夹内"取相邻卡片，避免全局 order 相邻时
+            // 把别的文件夹/之前清掉的卡片混进范围里。跨文件夹时只取起终点两张。
+            const folderIdOf = (p) => p && (p.taskId || p.chapterId) || null;
+            const startFolder = folderIdOf(availablePoints.find(p => p.id === tempStart.id));
+            const endFolder = folderIdOf(availablePoints.find(p => p.id === tempEnd.id));
+            let rangePoints;
+            if (startFolder && endFolder && startFolder === endFolder) {
+              // 同一文件夹：只在该文件夹的卡片里按 order 取相邻段
+              const sameFolder = availablePoints.filter(p => folderIdOf(p) === startFolder);
+              const sIdx = sameFolder.findIndex(p => p.id === tempStart.id);
+              const eIdx = sameFolder.findIndex(p => p.id === tempEnd.id);
+              const minIdx = Math.min(sIdx, eIdx), maxIdx = Math.max(sIdx, eIdx);
+              rangePoints = sameFolder.slice(minIdx, maxIdx + 1);
+            } else {
+              // 跨文件夹（或含文件夹作为起终点）：只取起终点本身，不混入中间卡片
+              const sp = availablePoints.find(p => p.id === tempStart.id);
+              const ep = availablePoints.find(p => p.id === tempEnd.id);
+              rangePoints = [];
+              if (sp && sp.type !== 'folder') rangePoints.push(sp);
+              if (ep && ep.type !== 'folder' && ep.id !== tempStart.id) rangePoints.push(ep);
+            }
 
             // 2. 创建范围选择弹窗
             const rangeMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999999 } });
@@ -1899,9 +1911,24 @@ window.openOutlineManagerGlobal = function () {
                   selectorMask.remove();
                   if (onComplete) onComplete();
 
+                  // 连接/范围变更后，必须清空渲染缓存并重画主区域，
+                  // 否则侧边栏与卡片区仍用旧缓存，看起来"没更新"。
+                  window.__renderedCardIds = null;
+                  if (window.__kgGroupedCardIds) window.__kgGroupedCardIds.clear();
+
                   // 通知侧边栏和底层页面实时刷新
                   if (typeof window.renderSidebar === 'function') window.renderSidebar();
                   window.dispatchEvent(new Event('kg-outline-changed'));
+
+                  setTimeout(() => {
+                    if (typeof window.__currentFolderRefresh === 'function') {
+                      window.__currentFolderRefresh();
+                    } else if (typeof window.renderFolderGlobal === 'function') {
+                      window.renderFolderGlobal();
+                    } else if (window.location.hash.includes('/folder/')) {
+                      window.dispatchEvent(new HashChangeEvent('hashchange'));
+                    }
+                  }, 100);
 
                   toastSuccess('范围已保存');
                 }
@@ -1915,58 +1942,94 @@ window.openOutlineManagerGlobal = function () {
       }
       selectorBox.appendChild(footer);
 
+
+      // 可展开的文件夹树 + 卡片：点文件夹箭头展开/收起，点卡片/文件夹选为起讫点。
+      // 展开状态记忆在全局 Set，选中起/终点后重渲染不丢失。
+      if (!window.__kgSelectorExpanded) window.__kgSelectorExpanded = new Set();
+      const expandedSet = window.__kgSelectorExpanded;
+
+      const makeSelectHandler = (selected) => {
+        if (step === 'start') { tempStart = selected; step = 'end'; renderSelector(); }
+        else { tempEnd = selected; renderSelector(); }
+      };
+
       const renderAll = (keyword = '') => {
         treeContainer.innerHTML = '';
-        availableTasks.forEach(t => {
-          if (keyword && !(t.name || '').toLowerCase().includes(keyword)) return;
-          treeContainer.appendChild(el('div', {
-            style: { display: 'flex', alignItems: 'center', padding: '6px 8px', cursor: 'pointer', borderRadius: '4px', fontSize: '13px' },
-            onMouseEnter: (e) => e.currentTarget.style.background = 'rgba(0,0,0,0.05)',
-            onMouseLeave: (e) => e.currentTarget.style.background = 'transparent',
-            onClick: () => {
-              const selected = { id: t.id, name: t.name, type: 'folder' };
-              if (step === 'start') { tempStart = selected; step = 'end'; renderSelector(); }
-              else { tempEnd = selected; renderSelector(); }
-            }
-          }, [el('span', { text: '📁', style: { marginRight: '6px' } }), el('span', { text: t.name })]));
-        });
+        const kw = (keyword || '').toLowerCase();
+        let visibleCount = 0;
 
-        availablePoints.forEach(p => {
-          const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
-          if (keyword && !pText.toLowerCase().includes(keyword)) return;
-          const pSelected = (step === 'start' && tempStart && tempStart.id === p.id) || (step === 'end' && tempEnd && tempEnd.id === p.id);
-          treeContainer.appendChild(el('div', {
-            style: {
-              display: 'flex', alignItems: 'center', padding: '6px 8px', cursor: 'pointer', borderRadius: '4px', fontSize: '13px',
-              background: pSelected ? 'rgba(226,90,120,0.18)' : 'transparent',
-              borderLeft: pSelected ? '3px solid var(--danger)' : '3px solid transparent'
-            },
-            onMouseEnter: (e) => { if (!pSelected) e.currentTarget.style.background = 'rgba(0,0,0,0.05)'; },
-            onMouseLeave: (e) => { if (!pSelected) e.currentTarget.style.background = 'transparent'; },
-            onClick: () => {
-              const selected = { id: p.id, name: pText.substring(0, 20), type: 'point' };
-              if (step === 'start') {
-                tempStart = selected;
-                step = 'end';
-                renderSelector();
-              } else {
-                tempEnd = selected;
-                renderSelector();
-              }
-              // 增加防御：如果点到了文件夹，直接提示并 return
-              if (p.isFolder) {
-                toastError('不能将文件夹作为大纲的起止点！');
-                return;
-              }
-            }
-          }, [
-            el('span', { text: '📄', style: { marginRight: '6px' } }),
-            el('span', { text: pText.substring(0, 30), style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
-          ]));
-        });
+        const isSel = (item, type) =>
+          (tempStart && tempStart.type === type && tempStart.id === item.id) ||
+          (tempEnd && tempEnd.type === type && tempEnd.id === item.id);
 
-        if (treeContainer.children.length === 0) {
-          treeContainer.appendChild(el('div', { text: '当前没有可用的卡片', style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', padding: '20px' } }));
+        // 渲染一个容器里的内容：parentId 匹配的子文件夹 + 归属该文件夹的卡片
+        const renderInto = (container, parentId, depth) => {
+          const folders = availableTasks.filter(t => (t.parentId || null) === parentId);
+          folders.forEach(f => {
+            const childCards = availablePoints.filter(p => (p.taskId === f.id || p.chapterId === f.id));
+            const hasSub = availableTasks.some(t => t.parentId === f.id) || childCards.length > 0;
+            const selfMatch = !kw || (f.name || '').toLowerCase().includes(kw);
+            const childrenMatch = !kw || childCards.some(p => (p.content || '').toLowerCase().includes(kw));
+            if (!selfMatch && !childrenMatch) return;
+            visibleCount++;
+
+            const expanded = !!kw || expandedSet.has(f.id);
+            const sel = isSel(f, 'folder');
+            const row = el('div', {
+              style: { display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
+                background: sel ? 'rgba(142,202,230,0.22)' : 'transparent', borderLeft: sel ? '3px solid var(--primary)' : '3px solid transparent' }
+            });
+            const arrow = el('span', { text: hasSub ? (expanded ? '▾' : '▸') : '·',
+              style: { display: 'inline-block', width: '14px', flexShrink: '0', fontSize: '11px', color: 'var(--text-3)', textAlign: 'center' } });
+            row.appendChild(arrow);
+            row.appendChild(el('span', { text: '📁', style: { marginRight: '6px' } }));
+            row.appendChild(el('span', { text: f.name || '未命名文件夹', style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }));
+            row.onclick = () => makeSelectHandler({ id: f.id, name: f.name, type: 'folder' });
+            arrow.onclick = (ev) => {
+              ev.stopPropagation();
+              if (!hasSub) return;
+              if (expandedSet.has(f.id)) expandedSet.delete(f.id); else expandedSet.add(f.id);
+              renderAll(keyword);
+            };
+            container.appendChild(row);
+
+            if (expanded && hasSub) {
+              const childWrap = el('div', { style: { marginLeft: '14px' } });
+              container.appendChild(childWrap);
+              renderInto(childWrap, f.id, depth + 1);
+            }
+          });
+
+          // 子大纲连接时父大纲范围限制会把 availableTasks 清空，
+          // 此时若仍按 taskId===parentId 过滤，卡片都有归属就一张都显示不出来。
+          // 这种场景直接平铺全部可用卡片（已按父大纲范围过滤过），保证看得到、选得到。
+          const cards = (availableTasks.length === 0 && parentId === null)
+            ? availablePoints.slice()
+            : availablePoints.filter(p => {
+                const tid = p.taskId || p.chapterId;
+                return (tid || null) === parentId;
+              });
+          cards.forEach(p => {
+            const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
+            if (kw && !pText.toLowerCase().includes(kw)) return;
+            visibleCount++;
+            const sel = isSel(p, 'point');
+            container.appendChild(el('div', {
+              style: { display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
+                background: sel ? 'rgba(226,90,120,0.18)' : 'transparent', borderLeft: sel ? '3px solid var(--danger)' : '3px solid transparent' },
+              onClick: () => makeSelectHandler({ id: p.id, name: pText.substring(0, 20), type: 'point' })
+            }, [
+              el('span', { text: '📄', style: { marginRight: '6px' } }),
+              el('span', { text: pText.substring(0, 30) || '未命名卡片', style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
+            ]));
+          });
+        };
+
+        // 从根开始；没有 taskId 的游离卡片归到根层
+        renderInto(treeContainer, null, 0);
+
+        if (visibleCount === 0) {
+          treeContainer.appendChild(el('div', { text: '没有匹配的文件夹或卡片', style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', padding: '20px' } }));
         }
       };
 

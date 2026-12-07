@@ -53,7 +53,10 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
       flexWrap: 'nowrap',
       overflowX: 'auto',
       alignItems: 'center',
-      paddingBottom: '4px',
+      // 左右留出选中外圈的空间，宽度按内容自适应，避免最后一个色圈被截断
+      padding: '4px 6px 6px',
+      width: 'max-content',
+      maxWidth: '100%',
     },
   });
 
@@ -160,7 +163,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     // 用户控制是否显示收藏色
     const showFavs = localStorage.getItem('kg_show_fav_colors') !== '0';
 
-    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '8px', flexWrap: 'nowrap', alignItems: 'center' } });
+    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '10px', flexWrap: 'nowrap', alignItems: 'center', padding: '2px' } });
 
     // 预设色
     presets.forEach(c => {

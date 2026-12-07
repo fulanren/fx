@@ -3,6 +3,239 @@ import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
 
+
+// ============ 富文本粘贴工具（Word/Excel 格式保留） ============
+// 说明：Word/Excel 复制出的 HTML 带大量私有标签(mso/o:p/xml 等)，
+// 这里做白名单清洗，只保留可见格式（字体/颜色/加粗/下划线/表格等）。
+const RICH_KEEP_TAGS = new Set(['B','STRONG','I','EM','U','S','STRIKE','SUB','SUP','FONT','SPAN','A','BR','P','DIV','UL','OL','LI','H1','H2','H3','H4','H5','H6','TABLE','THEAD','TBODY','TR','TD','TH']);
+const RICH_DROP_TAGS = new Set(['SCRIPT','STYLE','HEAD','META','LINK','TITLE','IFRAME','OBJECT','SVG','FORM','INPUT','BUTTON','TEXTAREA','SELECT']);
+const RICH_KEEP_STYLE = ['color', 'background', 'background-color', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'font-family'];
+// 宽松保留：除 Office 私有/不可见属性外，所有能影响外观的样式都保留
+// （字号/颜色/字体/加粗/下划线/对齐/行高/字距/边距/边框……都可能承载原文档格式）
+const RICH_DROP_STYLE_PREFIX = ['mso-', '-ms-', '-webkit-', '-moz-', '-o-'];
+const RICH_DROP_STYLE_EXACT = ['display', 'position', 'float', 'left', 'right', 'top', 'bottom', 'z-index', 'visibility', 'overflow', 'overflow-x', 'overflow-y', 'cursor', 'zoom', 'behavior', 'content', 'quotes'];
+// 核心：把 Word/Excel HTML 的 <style> class 样式内联化，做到"原样保真、脱离 style 块也能显示"
+function isVisibleStyle(prop) {
+  const p = String(prop || '').trim().toLowerCase();
+  if (!p) return false;
+  if (/^(mso-|-[a-z]+-)/.test(p)) return false;
+  const drop = ['display', 'position', 'float', 'left', 'right', 'top', 'bottom', 'z-index',
+    'visibility', 'overflow', 'overflow-x', 'overflow-y', 'cursor', 'zoom', 'behavior',
+    'content', 'quotes', 'tab-size', 'layout-grid', 'mso-number-format', '-ms-interpolation-mode'];
+  if (drop.includes(p)) return false;
+  return true;
+}
+
+function parseCssRules(cssText) {
+  const rules = [];
+  const clean = String(cssText || '').replace(/<!--|-->/g, '');
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(clean))) {
+    const selText = m[1].trim();
+    const decls = m[2].trim();
+    if (!selText || !decls || selText.startsWith('@')) continue;
+    const selectors = selText.split(',').map(s => s.trim()).filter(Boolean);
+    rules.push({ selectors, decls });
+  }
+  return rules;
+}
+
+function applyDeclString(el, declStr) {
+  String(declStr || '').split(';').forEach(d => {
+    const i = d.indexOf(':');
+    if (i < 0) return;
+    const prop = d.slice(0, i).trim().toLowerCase();
+    const val = d.slice(i + 1).trim();
+    if (!prop || !val || !isVisibleStyle(prop)) return;
+    try { el.style.setProperty(prop, val); } catch (e) {}
+  });
+}
+
+function inlineStylesheets(html) {
+  if (!html) return '';
+  let doc;
+  try { doc = new DOMParser().parseFromString(String(html), 'text/html'); }
+  catch (e) { return String(html); }
+  const styleTexts = Array.from(doc.querySelectorAll('style')).map(s => s.textContent || '').join('\n');
+  const rules = parseCssRules(styleTexts);
+  const allEls = Array.from(doc.body.querySelectorAll('*'));
+  allEls.forEach(el => {
+    const originalInline = el.getAttribute('style') || '';
+    // class 规则按出现顺序应用，后出现的覆盖先出现的
+    rules.forEach(r => {
+      r.selectors.forEach(sel => {
+        let matched = false;
+        try { matched = el.matches(sel); } catch (e) { return; }
+        if (matched) applyDeclString(el, r.decls);
+      });
+    });
+    // 元素原有内联样式优先级最高，最后覆盖
+    applyDeclString(el, originalInline);
+    // <font color/size/face> 转内联
+    if (el.tagName === 'FONT') {
+      const color = el.getAttribute('color');
+      const face = el.getAttribute('face');
+      const size = el.getAttribute('size');
+      if (color) el.style.setProperty('color', color);
+      if (face) el.style.setProperty('font-family', face);
+      if (size && /^[1-7]$/.test(size)) {
+        const map = { '1': '10px', '2': '13px', '3': '16px', '4': '18px', '5': '24px', '6': '32px', '7': '48px' };
+        el.style.setProperty('font-size', map[size]);
+      }
+    }
+  });
+  // 样式已内联，删除 style 块（避免污染卡片所在页面全局样式）
+  Array.from(doc.querySelectorAll('style')).forEach(s => s.remove());
+  // 解包 Office 私有标签（保留内容）
+  const privates = ['o:p', 'v:shape', 'v:rect', 'v:line', 'v:roundrect', 'w:pict', 'xml'];
+  privates.forEach(tag => {
+    Array.from(doc.body.querySelectorAll(tag)).forEach(el => {
+      if (!el.parentNode) return;
+      while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+      el.remove();
+    });
+  });
+  return doc.body.innerHTML;
+}
+
+function preserveRichHtml(html) {
+  if (!html) return '';
+  try { window.__kgRawPasteHtml = String(html); } catch (e) {}
+  let doc;
+  try { doc = new DOMParser().parseFromString(String(html), 'text/html'); }
+  catch (e) { return String(html); }
+  // 1) 样式内联化（核心）
+  const inlined = inlineStylesheets(doc.documentElement.outerHTML);
+  // 2) 安全清理：删除可执行/表单类标签与事件属性，但保留全部样式/class/表格
+  try { doc = new DOMParser().parseFromString('<body>' + inlined + '</body>', 'text/html'); }
+  catch (e) { return inlined; }
+  const DROP = ['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'META', 'LINK', 'TITLE', 'BASE', 'STYLE'];
+  Array.from(doc.body.querySelectorAll('*')).forEach(el => {
+    if (DROP.includes(el.tagName.toUpperCase())) { el.remove(); return; }
+    Array.from(el.attributes).forEach(a => {
+      const n = a.name.toLowerCase();
+      if (n.startsWith('on')) el.removeAttribute(a.name);
+      if ((n === 'href' || n === 'src') && /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+    });
+  });
+  const out = doc.body.innerHTML;
+  try { window.__kgCleanPasteHtml = out; } catch (e) {}
+  return out;
+}
+
+// 文本转义（原块内，保真核心未含，单独补回）
+function richEscapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// 兼容旧调用点：清洗入口 = 保真内联（不再丢样式）
+function sanitizeRichHtml(html) {
+  return preserveRichHtml(html);
+}
+
+
+// 依据净化模式清理 HTML 里文本节点的行内空白（保留 Tab 分隔 / 块级换行）
+function purifyRichHtml(html, cleanMode) {
+  if (cleanMode === 'none' || !html) return html;
+  let doc;
+  try { doc = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html'); }
+  catch (e) { return html; }
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(n => {
+    let v = n.nodeValue;
+    if (cleanMode === 'space') v = v.replace(/ {2,}/g, ' ');
+    else if (cleanMode === 'newline') v = v.replace(/[\r\n]+/g, '').replace(/ {2,}/g, ' ');
+    else if (cleanMode === 'all') v = v.replace(/[\r\n]+/g, '').replace(/[ ]+/g, '');
+    n.nodeValue = v;
+  });
+  return doc.body.innerHTML;
+}
+
+// 把富文本框 DOM 拆成「行」，每行保留 HTML 片段（Excel 表格按 <tr> 拆行、<td> 用 Tab 连接）
+function richEditorToLines(editor) {
+  const lines = [];
+  const pushLine = (rawHtml) => {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = rawHtml;
+    const txt = (tmp.textContent || '').replace(/\u00a0/g, ' ').trim();
+    if (txt) lines.push(rawHtml.trim());
+  };
+  let buf = '';
+  const flush = () => { if (buf) { pushLine(buf); buf = ''; } };
+  const walk = (node) => {
+    if (node.nodeType === 3) { buf += richEscapeHtml(node.nodeValue); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'br') { flush(); return; }
+    if (tag === 'table') {
+      flush();
+      Array.from(node.querySelectorAll('tr')).forEach(tr => {
+        const cells = Array.from(tr.children).filter(c => ['td', 'th'].includes(c.tagName.toLowerCase()));
+        if (!cells.length) return;
+        pushLine(cells.map(c => c.innerHTML.trim()).join('\t'));
+      });
+      return;
+    }
+    if (['div', 'p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag)) {
+      flush();
+      pushLine(node.innerHTML);
+      return;
+    }
+    if (tag === 'ul' || tag === 'ol') { node.childNodes.forEach(walk); return; }
+    buf += node.outerHTML;
+  };
+  Array.from(editor.childNodes).forEach(walk);
+  flush();
+  return lines;
+}
+
+// 把一行 HTML 按分隔符拆成 [词语HTML, 解释HTML]，HTML 标签不被切断
+function splitLineHtml(lineHtml) {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = lineHtml;
+  // 每行的分隔符优先级：Tab > 竖线 > 连续破折号/横线 > 3+空格。
+  // 用单个正则一次匹配完整分隔符串，避免 “--” 在 “---” 上只吃掉两个横线、残留一个。
+  const SEP_RE = /\t+|\|+|\u2014{1,2}|-{2,}| {3,}|\u00a0{3,}/;
+  let found = null;
+  const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    const m = SEP_RE.exec(n.nodeValue);
+    if (m) { found = { node: n, index: m.index, len: m[0].length }; break; }
+  }
+  if (!found) return [lineHtml.trim(), ''];
+  const leftRange = document.createRange();
+  leftRange.setStart(tmp, 0);
+  leftRange.setEnd(found.node, found.index);
+  const rightRange = document.createRange();
+  rightRange.setStart(found.node, found.index + found.len);
+  rightRange.setEnd(tmp, tmp.childNodes.length);
+  const l = document.createElement('div');
+  const r = document.createElement('div');
+  l.appendChild(leftRange.cloneContents());
+  r.appendChild(rightRange.cloneContents());
+  const tidy = (div) => {
+    while (div.firstChild && div.firstChild.nodeType === 3 && !div.firstChild.nodeValue.trim()) div.removeChild(div.firstChild);
+    while (div.lastChild && div.lastChild.nodeType === 3 && !div.lastChild.nodeValue.trim()) div.removeChild(div.lastChild);
+    return div.innerHTML.trim();
+  };
+  return [tidy(l), tidy(r)];
+}
+
+// 富文本框占位提示样式（幂等注入）
+function ensureRichPasteStyle() {
+  if (document.getElementById('kg-rich-paste-style')) return;
+  const s = document.createElement('style');
+  s.id = 'kg-rich-paste-style';
+  s.textContent = '[data-kg-placeholder]:empty::before{content:attr(data-kg-placeholder);color:var(--text-3,#aaa);pointer-events:none;}';
+  document.head.appendChild(s);
+}
+
 // 全局变量，防止重复解析
 let isImporting = false;
 
@@ -128,6 +361,17 @@ export function globalImportDocModal() {
           }
         }),
 
+        // 【新增】Excel/Word 直导入（保留颜色/字号等格式）
+        el('button', {
+          class: 'btn btn-primary', text: '📊 Excel/Word 直导入（保留颜色字号）',
+          style: { background: 'var(--primary-dark)', color: '#fff' },
+          onClick: () => {
+            mask.remove();
+            chooseTargetChapter(false, (chapterId) => importOfficeFile(chapterId));
+          }
+        }),
+
+        // 全部作为纯知识点（导入文件到现有章节）
         el('button', {
           class: 'btn btn-ghost', text: '📄 全部作为纯知识点（导入文件到现有章节）',
           onClick: () => {
@@ -224,6 +468,156 @@ async function parseOutlineToDB(text, onProgress) {
     }
   }
   return { countT, countC, countP };
+}
+
+
+// ============ 方案1：xlsx 文件直导入（用 JSZip 解析 Office Open XML，完整保留样式） ============
+// 项目已引入 JSZip（index.html 第 77 行），无需额外依赖。
+// 只读取当前激活工作表第一张，按行拆分；第1列=内容，第2列=解释，整行样式内联化。
+async function parseXlsxFile(file, onProgress) {
+  if (!window.JSZip) throw new Error('JSZip 未加载，请刷新页面重试');
+  const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+  const readTxt = async (name) => {
+    const f = zip.file(name);
+    return f ? await f.async('string') : '';
+  };
+
+  // 1) 共享字符串
+  const shared = [];
+  const ss = await readTxt('xl/sharedStrings.xml');
+  if (ss) {
+    const d = new DOMParser().parseFromString(ss, 'application/xml');
+    Array.from(d.getElementsByTagName('si')).forEach(si => {
+      shared.push(Array.from(si.getElementsByTagName('t')).map(t => t.textContent || '').join(''));
+    });
+  }
+
+  // 2) 样式：fonts / cellXfs -> 内联 style 串
+  const fonts = [], cellXfs = [];
+  const st = await readTxt('xl/styles.xml');
+  if (st) {
+    const d = new DOMParser().parseFromString(st, 'application/xml');
+    Array.from(d.getElementsByTagName('font')).forEach(f => {
+      let css = '';
+      const color = f.getElementsByTagName('color')[0];
+      if (color) {
+        const rgb = color.getAttribute('rgb');
+        if (rgb) css += 'color:#' + rgb.slice(-6) + ';';
+        else if (color.getAttribute('theme')) css += ''; // 主题色无法直接映射，跳过
+      }
+      const sz = f.getElementsByTagName('sz')[0];
+      if (sz) css += 'font-size:' + parseFloat(sz.getAttribute('val')) + 'pt;';
+      const name = f.getElementsByTagName('name')[0];
+      if (name) css += 'font-family:' + name.getAttribute('val') + ';';
+      if (f.getElementsByTagName('b').length) css += 'font-weight:700;';
+      if (f.getElementsByTagName('i').length) css += 'font-style:italic;';
+      if (f.getElementsByTagName('u').length) css += 'text-decoration:underline;';
+      fonts.push(css);
+    });
+    const xfs = d.getElementsByTagName('cellXfs')[0];
+    if (xfs) Array.from(xfs.getElementsByTagName('xf')).forEach(xf => {
+      const fi = parseInt(xf.getAttribute('fontId') || '0', 10);
+      cellXfs.push(fonts[fi] || '');
+    });
+  }
+
+  // 3) 工作表（取第一张 sheet1，或 workbook 指定的第一张）
+  let sheetPath = 'xl/worksheets/sheet1.xml';
+  if (!zip.file(sheetPath)) {
+    const names = Object.keys(zip.files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+    if (names.length) sheetPath = names.sort()[0];
+  }
+  const sheetXml = await readTxt(sheetPath);
+  if (!sheetXml) return [];
+  const sd = new DOMParser().parseFromString(sheetXml, 'application/xml');
+  const rows = [];
+  Array.from(sd.getElementsByTagName('row')).forEach(row => {
+    const cells = [];
+    Array.from(row.getElementsByTagName('c')).forEach(c => {
+      const t = c.getAttribute('t');
+      const sIdx = parseInt(c.getAttribute('s') || '0', 10);
+      let val = '';
+      if (t === 's') {
+        const v = c.getElementsByTagName('v')[0];
+        if (v) val = shared[parseInt(v.textContent, 10)] || '';
+      } else if (t === 'inlineStr') {
+        const isEl = c.getElementsByTagName('is')[0];
+        if (isEl) val = Array.from(isEl.getElementsByTagName('t')).map(x => x.textContent || '').join('');
+      } else {
+        const v = c.getElementsByTagName('v')[0];
+        if (v) val = v.textContent || '';
+      }
+      const style = cellXfs[sIdx] || '';
+      const span = style ? '<span style="' + style + '">' + richEscapeHtml(val) + '</span>' : richEscapeHtml(val);
+      cells.push({ text: val, html: span });
+    });
+    rows.push(cells);
+  });
+  return rows;
+}
+
+// 直接导入 docx/xlsx 文件到指定章节（格式保留）
+async function importOfficeFile(targetChapterId) {
+  if (isImporting) return toastError('正在导入中，请稍候...');
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.docx,.xlsx';
+  input.onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    isImporting = true;
+    const loading = createLoadingMask('正在读取文件...');
+    try {
+      let count = 0;
+      if (/\.xlsx$/i.test(file.name)) {
+        loading.update('正在解析 Excel 表格...');
+        const rows = await parseXlsxFile(file, (m) => loading.update(m));
+        rows.forEach((cells, idx) => {
+          if (idx % 20 === 0) loading.update(`已处理 ${idx} / ${rows.length} 行...`);
+          const content = cells[0] ? cells[0].html : '';
+          const explanation = cells[1] ? cells[1].html : '';
+          const plain = cells.map(c => c.text).join('').replace(/\u00a0/g, ' ').trim();
+          if (plain) {
+            store.createPoint({ chapterId: targetChapterId, content: content || richEscapeHtml(plain), explanation, contentFormat: 'html', explanationFormat: 'html' });
+            count++;
+          }
+        });
+      } else if (/\.docx$/i.test(file.name)) {
+        if (!window.mammoth) { loading.close(); toastError('Word 解析库未加载，请刷新页面'); return; }
+        loading.update('正在解析 Word 文档...');
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await window.mammoth.convertToHtml({ arrayBuffer });
+        // mammoth 输出的 HTML 保留加粗/斜体/标题/列表等；走保真内联化
+        const rich = preserveRichHtml(result.value);
+        const holder = document.createElement('div');
+        holder.innerHTML = rich;
+        const lines = [];
+        Array.from(holder.childNodes).forEach(n => {
+          if (n.nodeType === 3) { const t = (n.textContent || '').trim(); if (t) lines.push(richEscapeHtml(t)); }
+          else if (n.nodeType === 1) { const h = n.outerHTML; if ((n.textContent || '').trim()) lines.push(h); }
+        });
+        lines.forEach((h, idx) => {
+          if (idx % 20 === 0) loading.update(`已处理 ${idx} / ${lines.length} 段...`);
+          const [content, explanation] = splitLineHtml(h);
+          if (content) { store.createPoint({ chapterId: targetChapterId, content, explanation, contentFormat: 'html', explanationFormat: 'html' }); count++; }
+        });
+      } else {
+        loading.close();
+        toastError('仅支持 .docx / .xlsx 文件');
+        return;
+      }
+      loading.close();
+      toastSuccess(`导入完成！生成 ${count} 张卡片（格式已保留）`);
+      setTimeout(() => location.reload(), 1200);
+    } catch (err) {
+      loading.close();
+      console.error(err);
+      toastError('导入失败：' + err.message);
+    } finally {
+      isImporting = false;
+    }
+  };
+  input.click();
 }
 
 // 读取文件
@@ -369,31 +763,122 @@ function uploadFile(isOutline, targetChapterId = null) {
 }
 
 // 选章节弹窗
+// 选择导入目标文件夹（树形展示 + 就地新建文件夹），回调传该文件夹对应的章节 id
 function chooseTargetChapter(taskOnly, callback) {
-  const tasks = store.getTasks();
-  if (tasks.length === 0) { toastError('还没有任何任务，请先创建任务'); return; }
+  const ALL = store.getTasks() || [];
+  let pickedId = '';            // 选中的文件夹 id（空=散落卡片）
+  let pickedName = '';
+  const childrenOf = (pid) => ALL.filter(t => (t.parentId || null) === pid && !t.deletedAt);
 
-  const mask = el('div', { class: 'confirm-mask' }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '400px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
-      el('h3', { text: '选择导入到的章节' }),
-      el('div', { style: { maxHeight: '50vh', overflowY: 'auto', margin: '8px 0' } },
-        tasks.map(t => el('div', { style: { marginBottom: '10px' } }, [
-          el('div', { style: { fontWeight: '600', fontSize: '14px', color: 'var(--primary-dark)', marginBottom: '4px', padding: '4px 8px', background: 'rgba(142,202,230,.1)', borderRadius: '4px' }, text: t.name }),
-          (store.getChapters(t.id).length === 0
-            ? [el('div', { style: { fontSize: '12px', color: 'var(--text-2)', padding: '4px 12px' }, text: '（无章节）' })]
-            : store.getChapters(t.id).map(c => el('div', {
-              style: { padding: '8px 12px', background: 'var(--bg)', borderRadius: '6px', cursor: 'pointer', marginBottom: '4px', fontSize: '13px', marginLeft: '8px' },
-              text: `📄 ${c.name}`,
-              onClick: () => { mask.remove(); callback(c.id); }
-            }))
-          )
-        ]))
-      ),
-      el('div', { class: 'confirm-actions' }, [
-        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
-      ])
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
+
+  // —— 新建文件夹内联区（默认收起）——
+  let newName = '';
+  let parentForNew = null;
+  let parentForNewName = '根目录';
+  const parentLabel = el('span', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: '父级：🌍 根目录' });
+  const newArea = el('div', {
+    style: { display: 'none', flexDirection: 'column', gap: '8px', padding: '12px', background: 'rgba(142,202,230,.08)', border: '1px dashed rgba(142,202,230,.5)', borderRadius: '8px', margin: '8px 0' }
+  }, [
+    el('div', { style: { fontSize: '13px', fontWeight: '700', color: 'var(--primary-dark)' }, text: '➕ 新建文件夹' }),
+    el('input', {
+      type: 'text', placeholder: '输入新文件夹名称…',
+      style: { width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px', outline: 'none' },
+      onInput: (e) => { newName = e.target.value; }
+    }),
+    el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } }, [
+      parentLabel,
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '选择父级',
+        style: { height: '26px', minHeight: '26px', fontSize: '12px', padding: '0 10px' },
+        onClick: () => {
+          const pm = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
+          const pl = el('div', { style: { maxHeight: '260px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', margin: '8px 0' } });
+          const pickParent = (id, name) => {
+            parentForNew = id; parentForNewName = name;
+            parentLabel.textContent = `父级：${id ? '📁 ' + name : '🌍 根目录'}`;
+            pm.remove();
+          };
+          pl.appendChild(el('div', {
+            style: { padding: '8px 10px', background: 'rgba(142,202,230,.15)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: '600' },
+            text: '🌍 根目录', onClick: () => pickParent(null, '根目录')
+          }));
+          ALL.forEach(t => el && pl.appendChild(el('div', {
+            style: { padding: '6px 10px', background: 'var(--bg)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', marginTop: '2px' },
+            text: `📁 ${t.name}`, onClick: () => pickParent(t.id, t.name)
+          })));
+          const pb = el('div', { class: 'confirm-box', style: { maxWidth: '380px' } }, [
+            el('h3', { text: '选择父级文件夹', style: { fontSize: '15px' } }), pl,
+            el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: () => pm.remove() })])
+          ]);
+          pm.appendChild(pb); document.body.appendChild(pm);
+        }
+      })
+    ]),
+    el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '创建并选中',
+        style: { height: '28px', fontSize: '12px', padding: '0 14px' },
+        onClick: () => {
+          const nm = newName.trim();
+          if (!nm) return toastError('请输入新文件夹名称');
+          const t = store.createTask({ name: nm, parentId: parentForNew || null });
+          pickedId = t.id; pickedName = nm;
+          mask.remove();
+          callback(resolveTargetChapterId(t.id, nm));
+        }
+      })
     ])
   ]);
+
+  // —— 文件夹树 ——
+  const tree = el('div', { style: { maxHeight: '46vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', margin: '8px 0' } });
+  const rowBase = { padding: '8px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' };
+  const buildTree = (parentId, depth) => {
+    childrenOf(parentId).forEach(t => {
+      const kids = childrenOf(t.id);
+      const row = el('div', {
+        style: { ...rowBase, marginLeft: `${depth * 16}px`, background: 'var(--bg)' },
+        onClick: () => {
+          pickedId = t.id; pickedName = t.name;
+          mask.remove();
+          callback(resolveTargetChapterId(t.id, t.name));
+        }
+      }, [
+        el('span', { text: `${kids.length ? '📂' : '📁'} ${t.name}` }),
+        el('span', { style: { fontSize: '11px', color: 'var(--primary-dark)' }, text: '选它 →' })
+      ]);
+      tree.appendChild(row);
+      buildTree(t.id, depth + 1);
+    });
+  };
+  // 根目录选项
+  tree.appendChild(el('div', {
+    style: { ...rowBase, background: 'rgba(142,202,230,.15)', fontWeight: '600' },
+    onClick: () => { mask.remove(); callback(null); }
+  }, [
+    el('span', { text: '🌍 散落卡片（不选文件夹）' }),
+    el('span', { style: { fontSize: '11px', color: 'var(--primary-dark)' }, text: '选它 →' })
+  ]));
+  buildTree(null, 0);
+
+  const toggleNew = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '➕ 新建文件夹',
+    style: { height: '28px', fontSize: '12px', padding: '0 12px' },
+    onClick: () => { newArea.style.display = newArea.style.display === 'none' ? 'flex' : 'none'; }
+  });
+
+  const box = el('div', { class: 'confirm-box', style: { maxWidth: '440px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
+    el('h3', { text: '📁 选择导入到的文件夹', style: { marginBottom: '4px' } }),
+    el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '点「选它」即可导入到该文件夹；也可在下方新建。' }),
+    tree,
+    newArea,
+    el('div', { class: 'confirm-actions', style: { justifyContent: 'space-between' } }, [
+      el('button', { class: 'btn btn-ghost', text: '取消', style: { flex: '0 0 auto' }, onClick: () => mask.remove() }),
+      toggleNew
+    ])
+  ]);
+  mask.appendChild(box);
   document.body.appendChild(mask);
 }
 
@@ -612,6 +1097,87 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
   document.body.appendChild(mask);
 }
 
+// ============ 批量解析专用：选择粘贴格式弹窗 ============
+// 带格式粘贴：完整保留 Word/Excel 的可见格式（白名单清洗后 insertHTML）；
+// 纯文本粘贴：按净化模式清理行内空白，Tab/换行始终保留（卡片分隔）。
+function openBatchPasteFormatModal(onPaste) {
+  const pMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
+  let cleanMode = 'none'; // none | space | newline | all
+
+  const radioRow = (value, label, checked) => el('label', {
+    style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' }
+  }, [
+    el('input', { type: 'radio', name: 'batchCleanMode', value, checked, onChange: () => cleanMode = value }), label
+  ]);
+
+  const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
+    el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' } }, [
+      el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '0' } }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { padding: '2px 12px', fontSize: '12px', color: 'var(--text-3)', minHeight: '24px' },
+        onClick: () => pMask.remove()
+      })
+    ]),
+    el('div', { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '4px' } }, [
+      el('button', {
+        class: 'btn btn-sm btn-primary', text: '带格式粘贴',
+        style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
+        onClick: async () => {
+          pMask.remove();
+          try {
+            const items = await navigator.clipboard.read();
+            let html = '';
+            for (const item of items) {
+              if (item.types.includes('text/html')) {
+                const blob = await item.getType('text/html');
+                html = await blob.text();
+                break;
+              }
+            }
+            if (!html) return toastError('剪贴板中没有带格式的内容，已尝试纯文本粘贴');
+            let rich = sanitizeRichHtml(html);
+            rich = purifyRichHtml(rich, cleanMode);
+            onPaste(rich);
+            toastSuccess('已带格式粘贴（保留字体/颜色/表格等）');
+          } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+        }
+      }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '纯文本粘贴',
+        style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
+        onClick: async () => {
+          pMask.remove();
+          try {
+            const text = await navigator.clipboard.readText();
+            if (!text) return toastError('剪贴板为空');
+            // 纯文本：按行包成 <div>，净化只处理行内空格，Tab（Excel 分隔）与换行始终保留
+            const html = text.split('\n').map(line => {
+              let l = line.replace(/\u00a0/g, ' ');
+              if (cleanMode === 'space') l = l.replace(/ {2,}/g, ' ');
+              else if (cleanMode === 'newline') l = l.replace(/ {2,}/g, ' ');
+              else if (cleanMode === 'all') l = l.replace(/[ ]+/g, '');
+              return '<div>' + (richEscapeHtml(l) || '<br>') + '</div>';
+            }).join('');
+            onPaste(html);
+            toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）');
+          } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+        }
+      })
+    ]),
+    el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '4px', marginBottom: '12px' } }),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅清理行内空白，保留换行与 Tab 分隔）：' }),
+    el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' } }, [
+      radioRow('none', '保留空格、换行', true),
+      radioRow('space', '仅去多余空格', false),
+      radioRow('newline', '仅去行内空白', false),
+      radioRow('all', '彻底净化行内', false)
+    ])
+  ]);
+  pMask.appendChild(box);
+  document.body.appendChild(pMask);
+}
+
 // ============ 一键批量解析粘贴文本 ============
 function openDirectBatchParser() {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
@@ -702,30 +1268,62 @@ function openDirectBatchParser() {
     }
   };
 
-  // 粘贴框
-  const textarea = el('textarea', {
-    placeholder: '支持多行批量导入！\n格式 1：词语 --- 解释\n格式 2：词语 | 解释\n格式 3：词语 制表符(Tab) 解释（直接从 Excel 复制默认就是这个）\n\n如果没有分隔符，将自动按每行生成一张纯内容卡片。',
-    style: { width: '100%', minHeight: '200px', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '12px', outline: 'none', resize: 'vertical', fontFamily: 'inherit', lineHeight: '1.5', fontSize: '13px' }
+  // 粘贴框（富文本：所见即所得保留 Word/Excel 格式）
+  ensureRichPasteStyle();
+  const textarea = el('div', {
+    contenteditable: 'true',
+    'data-kg-placeholder': '支持多行批量导入！\n格式 1：词语 --- 解释\n格式 2：词语 | 解释\n格式 3：词语 制表符(Tab) 解释（直接从 Excel 复制默认就是这个）\n\n如果没有分隔符，将自动按每行生成一张卡片（带格式粘贴会完整保留字体/颜色/字号/加粗/表格样式）。',
+    style: { width: '100%', minHeight: '200px', maxHeight: '420px', overflowY: 'auto', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '12px', outline: 'none', fontFamily: 'inherit', lineHeight: '1.5', fontSize: '13px', background: 'var(--bg)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
+  });
+  // 直接 Ctrl+V 也走白名单清洗，避免 Word 私有标签混入
+  textarea.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const html = (e.clipboardData || window.clipboardData).getData('text/html');
+    const text = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+    const rich = html ? sanitizeRichHtml(html) : text.split('\n').map(l => '<div>' + (richEscapeHtml(l) || '<br>') + '</div>').join('');
+    document.execCommand('insertHTML', false, rich);
   });
 
   const box = el('div', { class: 'confirm-box', style: { maxWidth: '650px', width: '90vw' } }, [
-    el('h3', { text: '🍉 批量解析并生成卡片' }),
+    el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' } }, [
+      el('h3', { text: '🍉 批量解析并生成卡片', style: { marginBottom: '0' } }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '取消',
+        style: { padding: '2px 12px', fontSize: '12px', color: 'var(--text-3)', minHeight: '24px' },
+        onClick: () => mask.remove()
+      })
+    ]),
     el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '提示：你可以直接从 Excel 里复制“词语”和“解释”两列，粘贴进来。' }),
 
     el('div', { style: { fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }, text: '📁 选择导入到哪个文件夹：' }),
     taskSelect,
     newFolderArea, //  新建文件夹的 UI
 
-    el('div', { style: { fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }, text: '📝 粘贴解析内容：' }),
+    el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' } }, [
+      el('span', { style: { fontSize: '13px', fontWeight: 'bold' }, text: '📝 粘贴解析内容：' }),
+      el('button', {
+        class: 'btn btn-sm btn-ghost', text: '📥 粘贴',
+        style: { padding: '2px 10px', fontSize: '12px', minHeight: '24px' },
+        title: '选择粘贴格式（带格式 / 纯文本 + 净化）',
+        onClick: () => openBatchPasteFormatModal((html) => {
+          textarea.focus();
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(textarea);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          document.execCommand('insertHTML', false, html);
+        })
+      })
+    ]),
     textarea,
 
     el('div', { class: 'confirm-actions' }, [
-      el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
       el('button', {
         class: 'btn btn-primary', text: '🍉 立即解析并导入',
         onClick: () => {
-          const val = textarea.value.trim();
-          if (!val) return toastError('内容为空');
+          if (!textarea.textContent.trim()) return toastError('内容为空');
 
           let finalTaskId = targetTaskId;
           let chapterId = '';
@@ -748,17 +1346,17 @@ function openDirectBatchParser() {
             chapterId = resolveTargetChapterId(finalTaskId, taskObj ? taskObj.name : '批量导入');
           }
 
-          // 按行分割
-          const lines = val.split('\n').filter(l => l.trim() !== '');
+          // 按行拆分（行内保留 Word/Excel 的 HTML 格式）
+          const lines = richEditorToLines(textarea);
           let count = 0;
 
-          lines.forEach(line => {
-            // 支持：竖线、Tab、多空格、破折号 作为分隔符
-            const match = line.split(/\s*(?:\||\t| {3,}|--|——)\s*/);
-            const content = match[0] ? match[0].trim() : '';
-            const explanation = match[1] ? match[1].trim() : '';
-
-            if (content) {
+          lines.forEach(lineHtml => {
+            const [content, explanation] = splitLineHtml(lineHtml);
+            const plain = (() => {
+              const d = document.createElement('div'); d.innerHTML = content;
+              return (d.textContent || '').replace(/\u00a0/g, ' ').trim();
+            })();
+            if (plain) {
               store.createPoint({
                 chapterId: chapterId || null,
                 content: content,

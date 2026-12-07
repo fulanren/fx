@@ -2392,24 +2392,84 @@ export function renderEditPoint({ params, query }) {
     }, 10);
   }
 
-  //显示来自 PDF 的反向链接
+  //显示来自 PDF 的反向链接 —— 可展收列表管理（默认收起）
   if (!isNew && original.linkedPdfs && original.linkedPdfs.length > 0) {
-    const linksWrap = el('div', {
-      style: { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 16px', marginBottom: '12px' }
+    const linksBox = el('div', {
+      style: { border: '1px solid rgba(0,0,0,.06)', borderRadius: '6px', margin: '0 0 8px' }
     });
-    original.linkedPdfs.forEach(pdf => {
-      linksWrap.appendChild(el('button', {
-        class: 'btn btn-sm',
-        style: { background: 'rgba(142,202,230,0.15)', color: 'var(--primary-dark)', fontSize: '12px', border: '1px solid var(--primary)', borderRadius: '20px', padding: '4px 12px' },
-        text: `🔗 来自资料: ${pdf.pdfName} (第 ${pdf.page} 页)`,
-        onClick: () => {
-          // 点击直接跳转到 PDF 的指定页
-          window.location.hash = `#/pdf-viewer/${pdf.pdfId}?pointId=${params.id}&page=${pdf.page}`;
-        }
-      }));
-    });
-    view.appendChild(linksWrap);
+
+    // 标题行（点击展开 / 收起）
+    const arrow = el('span', { text: '▸', style: { fontSize: '11px', color: 'var(--text-3)' } });
+    const title = el('span', { text: '', style: { fontSize: '12px', color: 'var(--text-2)', fontWeight: '600' } });
+    const header = el('div', {
+      style: { display: 'flex', alignItems: 'center', gap: '5px', padding: '5px 8px', cursor: 'pointer', userSelect: 'none' },
+      onClick: () => toggle()
+    }, [arrow, title]);
+
+    // 展开区：操作条 + 列表（默认隐藏）
+    const body = el('div', { style: { display: 'none', padding: '0 8px 6px' } });
+    const actionBar = el('div', {
+      style: { display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '5px' }
+    }, [
+      el('button', { class: 'btn btn-sm', text: '全选', onClick: () => setAllCheck(true) }),
+      el('button', { class: 'btn btn-sm', text: '全不选', onClick: () => setAllCheck(false) }),
+      el('button', { class: 'btn btn-sm', text: '删除所选', style: { color: 'var(--danger)' }, onClick: () => removeSelected() }),
+    ]);
+    const listWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px' } });
+
+    let expanded = false;
+    let checkboxes = [];
+
+    const toggle = () => {
+      expanded = !expanded;
+      body.style.display = expanded ? '' : 'none';
+      arrow.textContent = expanded ? '▾' : '▸';
+    };
+
+    const setAllCheck = (checked) => checkboxes.forEach(cb => { cb.checked = checked; });
+
+    const removeSelected = async () => {
+      const picked = checkboxes.map((cb, i) => cb.checked ? i : -1).filter(i => i >= 0);
+      if (!picked.length) { toastError('请先勾选要删除的资料'); return; }
+      const ok = await confirmBox({
+        title: '删除资料来源',
+        message: `确定删除选中的 ${picked.length} 条资料来源吗？\n（只解除卡片与 PDF 的关联，不会删除 PDF 文件本身）`
+      });
+      if (!ok) return;
+      const next = original.linkedPdfs.filter((_, i) => !picked.includes(i));
+      original.linkedPdfs = next;
+      store.updatePoint(entityId, { linkedPdfs: next });
+      renderLinks();
+      toastSuccess(`已删除 ${picked.length} 条资料来源`);
+    };
+
+    const renderLinks = () => {
+      listWrap.innerHTML = '';
+      checkboxes = [];
+      const n = original.linkedPdfs ? original.linkedPdfs.length : 0;
+      title.textContent = `🔗 来自资料 (${n})`;
+      if (!n) { linksBox.remove(); return; }
+      original.linkedPdfs.forEach((pdf) => {
+        const cb = el('input', { type: 'checkbox', style: { width: '14px', height: '14px', flexShrink: '0', accentColor: 'var(--primary)' } });
+        checkboxes.push(cb);
+        const chip = el('button', {
+          class: 'btn btn-sm',
+          style: { background: 'rgba(142,202,230,0.15)', color: 'var(--primary-dark)', fontSize: '11px', border: '1px solid var(--primary)', borderRadius: '12px', padding: '2px 8px', textAlign: 'left', lineHeight: '1.4' },
+          text: `${pdf.pdfName} (第 ${pdf.page} 页)`,
+          onClick: () => { window.location.hash = `#/pdf-viewer/${pdf.pdfId}?pointId=${params.id}&page=${pdf.page}`; }
+        });
+        listWrap.appendChild(el('label', { style: { display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' } }, [cb, chip]));
+      });
+    };
+
+    body.appendChild(actionBar);
+    body.appendChild(listWrap);
+    linksBox.appendChild(header);
+    linksBox.appendChild(body);
+    renderLinks();
+    view.appendChild(linksBox);
   }
+
 
   // ============ 图文附件 ============
   let isImgRendered = false; //记录是否已经渲染过内容
@@ -2883,6 +2943,35 @@ export function renderEditPoint({ params, query }) {
         } catch (err) {
           console.error(err);
           toastError('生成失败：' + err.message);
+        }
+      }
+    }),
+    el('button', {
+      class: 'btn btn-ghost',
+      text: '删除该卡片',
+      style: { flex: '1', minHeight: '36px', fontSize: '13px', color: 'var(--danger)' },
+      onClick: async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isNew) { toastError('请先保存卡片'); return; }
+        const ok = await confirmBox({
+          title: '删除卡片',
+          message: '删除后卡片会进入回收站，可以在回收站恢复。确定删除？',
+          danger: true,
+          confirmText: '删除'
+        });
+        if (!ok) return;
+        try {
+          store.deletePoint(entityId);
+          clearDraft('point', entityId);
+          localStorage.removeItem(`kg_history_${entityId}`);
+          draftRejected = true;
+          isDraftResolved = true;
+          toastSuccess('已删除，进入回收站');
+          goBack();
+        } catch (err) {
+          console.error(err);
+          toastError('删除失败：' + err.message);
         }
       }
     }),

@@ -493,7 +493,7 @@ window.openCardSorter = function (folderId) {
               }];
               outlineChanged = true;
             } else {
-              // 如果原来的卡片全被删光了，直接清空大纲关联
+              // 卡片全部删除时清空大纲关联
               outline.links = [];
               outlineChanged = true;
             }
@@ -1447,31 +1447,27 @@ export function renderFolderDetail({ params, query }) {
         });
       });
 
-      // 自愈逻辑——防止编辑或移动后卡片飞出大纲
-      let fixedCount = 0;
-      const allPointsCache = store.getPoints() || []; // 全局所有活着的卡片
-
+      // 只读检测卡片归属，绝不在此改写 taskId。
+      // 原逻辑会把"全局大纲里、但不属于当前文件夹"的卡片强行改成当前文件夹，
+      // 导致跨文件夹浏览/点批量时卡片归属被反复改写、删文件夹时连带误删。
+      // 卡片归属只允许由用户显式的"移动卡片"操作改变，渲染过程严禁写盘。
+      // 这里仅统计孤儿卡片用于日志提示，不执行任何 updatePoint。
+      const allPointsCache = store.getPoints() || [];
+      let orphanCount = 0;
       validOutlines.forEach(n => {
         if (n.links) {
           n.links.forEach(link => {
             [link.startId, link.endId].forEach(pid => {
-              if (pid) {
-                const p = allPointsCache.find(x => x.id === pid);
-                // 如果卡片存在，但它的 taskId 没了或跑偏了，强行把它绑回当前文件夹
-                if (p && (!p.taskId || (p.taskId !== folderId && p.chapterId !== folderId))) {
-                  store.updatePoint(p.id, {
-                    taskId: folderId,
-                    chapterId: folderId
-                  });
-                  fixedCount++;
-                }
-              }
+              if (!pid) return;
+              const p = allPointsCache.find(x => x.id === pid);
+              // 只统计"卡片引用失效"（卡片不存在）的情况，不做任何归属改写
+              if (!p) orphanCount++;
             });
           });
         }
       });
-      if (fixedCount > 0) {
-        console.log(`✅ 已自愈并强制拉回 ${fixedCount} 张被误移出大纲的卡片到文件夹 ${folderId}`);
+      if (orphanCount > 0) {
+        console.log(`ℹ️ 检测到 ${orphanCount} 处失效的大纲卡片引用（仅提示，未改动任何卡片归属）`);
       }
 
       // 如果发现删除了卡片或孤儿大纲，立刻更新本地存储
@@ -1503,7 +1499,7 @@ export function renderFolderDetail({ params, query }) {
       console.error('清洗大纲数据失败', e);
     }
 
-    // 先声明，后使用，防止报错
+    // 预声明清洗过程需要的集合
     const groupedCardIds = new Set();
     const outlineMeta = {};
 
@@ -1549,9 +1545,19 @@ export function renderFolderDetail({ params, query }) {
       const matchedCards = [];
 
       // 如果有 cardIds，直接按 ID 精准抓取（完全不受终点被删的影响）
+      // 从全局未删卡片池抓取，而不是只从当前文件夹 points 抓。
+      // 之前的归属 bug 可能把本大纲的卡片 taskId 改到别的文件夹，
+      // 只按当前文件夹抓会漏画（表头按 cardIds 统计是 5，实际只画 1~3 张）。
       if (allCardIdsInLinks.size > 0) {
+        const globalPoints = store.getPoints() || []; // 全局所有未删卡片
+        globalPoints.forEach(p => {
+          if (allCardIdsInLinks.has(p.id) && !matchedCards.find(m => m.id === p.id)) {
+            matchedCards.push(p);
+          }
+        });
+        // 兜底：极端情况下全局也找不到（如卡片在回收站），再用当前文件夹补
         points.forEach(p => {
-          if (allCardIdsInLinks.has(p.id)) {
+          if (allCardIdsInLinks.has(p.id) && !matchedCards.find(m => m.id === p.id)) {
             matchedCards.push(p);
           }
         });
@@ -1839,7 +1845,8 @@ export function renderFolderDetail({ params, query }) {
     // 也就是：拥有 parentId，但父级不存在了（孤儿），或者根本没有任何 parentId 的大纲（顶级）
     const allOutlineIds = new Set(customOutlines.map(o => o.id));
 
-    customOutlines.forEach(o => {
+    // 批量选择模式：不渲染大纲收纳盒，全部卡片平铺，避免分组折叠吞掉卡片
+    if (!ptMulti) customOutlines.forEach(o => {
       const pId = o.parentId || o.parentOutlineId;
       // 如果它没有父级，或者它的父级是个幽灵（不存在了），那它就是我们要渲染的最外层大纲
       if (!pId || !allOutlineIds.has(pId)) {
@@ -1867,7 +1874,8 @@ export function renderFolderDetail({ params, query }) {
 
     // 3. 收集剩余没有进入任何大纲的普通卡片（游离卡片）
     points.forEach(p => {
-      if (groupedCardIds && groupedCardIds.has(p.id)) return; // 被大纲吃掉的跳过
+      // 批量模式下不跳过被大纲收编的卡片，保证每张都能勾选
+      if (!ptMulti && groupedCardIds && groupedCardIds.has(p.id)) return;
       topLevelItems.push({ type: 'card', order: p.order || 0, data: p });
     });
 

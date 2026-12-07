@@ -219,7 +219,7 @@ export function pointCard(p, folderId) {
     style: {
       display: 'flex',
       alignItems: 'center',
-      //放弃 justify-content 两端对齐，改用绝对占位，防止父级宽度塌陷
+      // 使用绝对定位占位，避免父级宽度塌陷
       marginTop: '4px',
       width: '100%',
       position: 'relative'
@@ -529,7 +529,7 @@ export function showCardTagManager(pointId) {
     presetColors.unshift(fc); // 强制色插入到最前面
   });
 
-  // 4. 兜底逻辑：如果本地存储是空的，或者为了兼容你原来的 defaultColors
+  // 4. 兜底：本地存储为空时补齐默认颜色
   // 把原本不在列表里的普通颜色（非强制色）补齐，以防数据为空时色盘太少
   defaultColors.forEach(dc => {
     if (!presetColors.some(p => p.c === dc.c)) {
