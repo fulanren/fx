@@ -326,6 +326,80 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     }
   });
 
+    // 通过 paste 事件读取剪贴板：不受 clipboard-read 权限 / 跟踪防护影响，外部复制的内容也能拿到
+  async function waitPasteAndInsert(withFormat, cleanMode) {
+    const escapeHtml = (s) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    const focusEditor = () => {
+      ctx.activeEditor.focus();
+      const sel = window.getSelection();
+      if (!sel.rangeCount || !ctx.activeEditor.contains(sel.anchorNode)) {
+        if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
+      }
+    };
+    const doInsert = (html, note) => {
+      focusEditor();
+      document.execCommand('insertHTML', false, html);
+      syncActiveForm(); saveExplainRange(); queueSave();
+      toastSuccess(note);
+    };
+
+    // ① 已授权剪贴板读取时静默读取（点按钮即粘贴，不弹拦截提示）
+    try {
+      const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
+      if (perm && perm.state === 'granted') {
+        if (withFormat) {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            if (item.types.includes('text/html')) {
+              const html = await (await item.getType('text/html')).text();
+              return doInsert(html, '已带格式粘贴');
+            }
+          }
+          const text = await navigator.clipboard.readText();
+          if (text) return doInsert(escapeHtml(text).replace(/\r?\n/g, '<br>'), '剪贴板无格式，已按纯文本粘贴');
+        } else {
+          const text = await navigator.clipboard.readText();
+          if (text) {
+            let final = text;
+            if (cleanMode === 'space') final = text.replace(/\s+/g, ' ').trim();
+            if (cleanMode === 'newline') final = text.replace(/[\r\n]+/g, '');
+            if (cleanMode === 'all') final = text.replace(/\s+/g, '').trim();
+            return doInsert(escapeHtml(final).replace(/\r?\n/g, '<br>'), cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）');
+          }
+        }
+      }
+    } catch (e) { /* 静默失败，走 Ctrl+V */ }
+
+    // ② 降级：提示按 Ctrl+V（不显示"被拦截"字样）
+    const tip = el('div', {
+      style: { position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', background: '#1D3557', color: '#fff', padding: '10px 18px', borderRadius: '10px', zIndex: 999999, fontSize: '14px', boxShadow: '0 4px 14px rgba(0,0,0,.3)' },
+      text: '📋 请按 Ctrl+V（或右键粘贴），5 秒内有效'
+    });
+    document.body.appendChild(tip);
+    const done = () => { tip.remove(); document.removeEventListener('paste', onPaste, true); };
+    const onPaste = (e) => {
+      e.preventDefault(); e.stopPropagation(); done();
+      const cd = e.clipboardData || window.clipboardData;
+      if (!cd) return toastError('无法读取剪贴板');
+      if (withFormat) {
+        const html = cd.getData('text/html');
+        const text = cd.getData('text/plain') || '';
+        if (html) doInsert(html, '已带格式粘贴');
+        else if (text) doInsert(escapeHtml(text).replace(/\r?\n/g, '<br>'), '剪贴板无格式，已按纯文本粘贴');
+        else toastError('剪贴板为空');
+      } else {
+        let text = cd.getData('text/plain') || '';
+        if (!text) return toastError('剪贴板为空');
+        if (cleanMode === 'space') text = text.replace(/\s+/g, ' ').trim();
+        if (cleanMode === 'newline') text = text.replace(/[\r\n]+/g, '');
+        if (cleanMode === 'all') text = text.replace(/\s+/g, '').trim();
+        doInsert(escapeHtml(text).replace(/\r?\n/g, '<br>'), cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）');
+      }
+    };
+    document.addEventListener('paste', onPaste, true);
+    setTimeout(() => { if (tip.isConnected) { done(); toastError('已取消粘贴'); } }, 5000);
+  }
+
   // ================== 2. 粘贴按钮 ==================
   const pasteBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '📥',
@@ -350,60 +424,17 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           el('button', {
             class: 'btn btn-sm btn-primary', text: '带格式粘贴',
             style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
-            onClick: async () => {
+            onClick: () => {
               mask.remove();
-              try {
-                const items = await navigator.clipboard.read();
-                for (const item of items) {
-                  if (item.types.includes('text/html')) {
-                    const blob = await item.getType('text/html');
-                    const html = await blob.text();
-                    ctx.activeEditor.focus();
-                    const sel = window.getSelection();
-                    if (!sel.rangeCount || !ctx.activeEditor.contains(sel.anchorNode)) {
-                      if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
-                    }
-                    document.execCommand('insertHTML', false, html);
-                    syncActiveForm(); saveExplainRange(); queueSave(); toastSuccess('已带格式粘贴');
-                    return;
-                  }
-                }
-                toastError('剪贴板中没有带格式的内容');
-              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+              waitPasteAndInsert(true, cleanMode);
             }
           }),
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '纯文本粘贴',
             style: { flex: '1', padding: '8px 0', fontSize: '13px', minHeight: '32px' },
-            onClick: async () => {
+            onClick: () => {
               mask.remove();
-              try {
-                const text = await navigator.clipboard.readText();
-                if (!text) return toastError('剪贴板为空');
-                ctx.activeEditor.focus();
-
-                let finalText = text;
-                if (cleanMode === 'space') finalText = text.replace(/\s+/g, ' ').trim();
-                if (cleanMode === 'newline') finalText = text.replace(/[\r\n]+/g, '');
-                if (cleanMode === 'all') finalText = text.replace(/\s+/g, '').trim();
-
-                const sel = window.getSelection();
-                if (sel.rangeCount > 0) {
-                  const range = sel.getRangeAt(0);
-                  range.deleteContents();
-                  const textNode = document.createTextNode(finalText);
-                  range.insertNode(textNode);
-                  range.setStartAfter(textNode);
-                  range.collapse(true);
-                  sel.removeAllRanges();
-                  sel.addRange(range);
-                } else {
-                  ctx.activeEditor.appendChild(document.createTextNode(finalText));
-                }
-
-                syncActiveForm(); saveExplainRange(); queueSave();
-                toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）');
-              } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+              waitPasteAndInsert(false, cleanMode);
             }
           })
         ]),
@@ -900,7 +931,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   // 先定义 btnSymbol
   const symbolIconSvg = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
-  let btnSymbol = createToolBtn(symbolIconSvg, '插入形状/符号', () => showPanelAtBtn(symbolPanel, btnSymbol, buildSymbolPanel));
+  let btnSymbol = createToolBtn(symbolIconSvg, '插入形状/符号', () => showPanelAtBtn(symbolPanel, btnSymbol, panels.buildSymbolPanel));
 
   // 5. 渲染工具栏按钮（按正确顺序组装）
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
@@ -915,9 +946,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarInner.appendChild(btnSymbol);
 
   // 【正确初始化：先定义，再塞入】
-  let btnDeco = createToolBtn(icons.underline, '文字修饰 (下划线/线条)', () => showPanelAtBtn(colorPanel, btnDeco, buildTextDecoPanel));
-  let btnColor = createToolBtn(icons.color, '文字颜色', () => showPanelAtBtn(colorPanel, btnColor, buildColorPanel('foreColor')));
-  let btnHighLight = createToolBtn(icons.highlight, '背景高亮', () => showPanelAtBtn(colorPanel, btnHighLight, buildColorPanel('hiliteColor')));
+  let btnDeco = createToolBtn(icons.underline, '文字修饰 (下划线/线条)', () => showPanelAtBtn(colorPanel, btnDeco, panels.buildTextDecoPanel));
+  let btnColor = createToolBtn(icons.color, '文字颜色', () => showPanelAtBtn(colorPanel, btnColor, panels.buildColorPanel('foreColor')));
+  let btnHighLight = createToolBtn(icons.highlight, '背景高亮', () => showPanelAtBtn(colorPanel, btnHighLight, panels.buildColorPanel('hiliteColor')));
 
   toolbarInner.appendChild(btnDeco);
   toolbarInner.appendChild(btnColor);

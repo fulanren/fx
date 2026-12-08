@@ -3,7 +3,7 @@ import { storageSelfCheck } from './db.js';
 import { register, startRouter, navigate } from './router.js';
 import { flushAll } from './store.js';
 import * as store from './store.js';
-import { initTheme } from './ui/theme.js';
+import { initTheme, toggleTheme } from './ui/theme.js';
 import { initShortcuts } from './ui/shortcuts.js';
 import { el } from './utils/dom.js';
 import { renderHome, renderSidebar } from './views/home.js';
@@ -80,12 +80,12 @@ async function boot() {
     const ALL_TOOLS = [
       {
         id: 'theme', icon: '🌙', title: '切换主题', action: () => {
-          const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-          if (isDark) { document.documentElement.removeAttribute('data-theme'); localStorage.setItem('kg_theme', 'light'); }
-          else { document.documentElement.setAttribute('data-theme', 'dark'); localStorage.setItem('kg_theme', 'dark'); }
-          location.reload();
+          const next = toggleTheme();
+          renderTopbarTools();
+          toastSuccess(next === 'dark' ? '已切换为暗黑模式' : '已切换为浅色模式');
         }
       },
+
       {
         id: 'quickNote', icon: '🌩️', title: '速记', action: () => {
           const text = prompt('🌩️ 速记：随手记下灵感或错题');
@@ -284,36 +284,7 @@ async function boot() {
     btnBack.style.zIndex = '9999';
   }
 
-  // ============ 全局快捷键监听 ============
-  window.addEventListener('keydown', (e) => {
-    // 如果正在输入框里打字，不触发快捷键
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-
-    // 1. 按 `N` 快捷新建卡片
-    if (e.key === 'n' || e.key === 'N') {
-      e.preventDefault();
-      // 根据当前页面上下文判断新建类型
-      if (location.hash.startsWith('#/chapter/')) {
-        const chapterId = location.hash.split('/')[2];
-        window.location.hash = `#/edit-point/new?chapterId=${chapterId}`;
-      } else {
-        window.location.hash = '#/edit-task/new';
-      }
-    }
-
-    // 2. 按 `Ctrl + K` 或 `/` 全局搜索
-    if ((e.ctrlKey && e.key === 'k') || e.key === '/') {
-      e.preventDefault();
-      window.location.hash = '#/search';
-    }
-
-    // 3. 按 `Esc` 关闭弹窗
-    if (e.key === 'Escape') {
-      const masks = document.querySelectorAll('.confirm-mask');
-      masks.forEach(m => m.remove());
-    }
-  });
-
+  // 全局快捷键统一在 ui/shortcuts.js 注册（含冲突检测），此处不再重复绑定，避免一次按键触发两次。
   initShortcuts();
   initSidebar();
 
@@ -806,27 +777,88 @@ window.addEventListener('hashchange', () => {
 // 启动全局 Emoji 替换魔法
 initEmojiReplacer();
 
+// ============ 联网状态可见（离线角标） ============
+(function initNetworkBadge() {
+  let badge = null;
+  let hideTimer = null;
+  const show = (online) => {
+    if (online) {
+      // 恢复在线：淡出并移除角标
+      if (badge) { badge.remove(); badge = null; }
+      return;
+    }
+    if (badge) return;
+    badge = document.createElement('div');
+    badge.id = 'kg-network-badge';
+    badge.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#6B4E16;color:#FFF6D8;padding:6px 12px;text-align:center;font-size:12px;z-index:999998;box-shadow:0 2px 8px rgba(0,0,0,.12);';
+    badge.textContent = '📴 当前离线：卡片、标注、导出、复习可用；OCR 拍照识别需联网预热后才能用。';
+    document.body.appendChild(badge);
+  };
+  window.addEventListener('offline', () => show(false));
+  window.addEventListener('online', () => show(true));
+  // 启动即检测一次（含 navigator.onLine 为 false 的场景）
+  setTimeout(() => show(navigator.onLine !== false), 1500);
+  window.__kgNetworkBadge = { show };
+})();
+
 // ============ 数据保命机制 ============
 function checkBackupSafety() {
   const lastBackup = localStorage.getItem('kg_last_backup_at');
+  const today = new Date().toISOString().slice(0, 10);
+  const dismissed = localStorage.getItem('kg_backup_dismissed_at') === today;
 
-  //如果是第一次打开（本地压根没有备份记录），直接不提示
-  if (!lastBackup) return;
+  // 统计已有卡片数（排除软删）
+  let pointCount = 0;
+  try { pointCount = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => !p.deletedAt).length; } catch (e) { }
 
-  const now = Date.now();
-  const daysSince = (now - new Date(lastBackup).getTime()) / (1000 * 60 * 60 * 24);
+  const lastTime = lastBackup ? new Date(lastBackup).getTime() : 0;
+  const daysSince = lastTime ? (Date.now() - lastTime) / 86400000 : null;
 
-  if (daysSince > 7) {
-    // 如果超过 7 天没备份，在页面顶部弹出一个警告条
-    const warningBar = document.createElement('div');
-    warningBar.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#FFF4D6;color:#8A6D1B;padding:8px;text-align:center;font-size:13px;z-index:999999;box-shadow:0 2px 8px rgba(0,0,0,.1);cursor:pointer;';
-    warningBar.innerHTML = `⚠️ 已经 ${Math.floor(daysSince)} 天没有备份了！点击这里去「设置 -> 导出数据」把数据存到电脑里，防止丢失。`;
-    warningBar.onclick = () => { window.location.hash = '#/settings'; warningBar.remove(); };
-    document.body.appendChild(warningBar);
+  // 首次使用且还没数据 -> 不打扰；今天已点过"今天不提醒" -> 不打扰
+  if (dismissed) return;
+  if (!lastBackup && pointCount === 0) return;
 
-    // 3秒后自动消失，不碍事
-    setTimeout(() => warningBar.remove(), 5000);
+  let msg, days;
+  if (!lastBackup) {
+    msg = `你已录入 ${pointCount} 张卡片，但还从未备份过。数据只存在本机浏览器，建议现在导出一份。`;
+    days = 0;
+  } else if (daysSince > 7) {
+    days = Math.floor(daysSince);
+    msg = `已经 ${days} 天没有备份了！数据只存在本机浏览器，建议现在导出一份存到电脑里。`;
+  } else {
+    return; // 7 天内备份过，不打扰
   }
+
+  // 已有则先移除，避免重复叠加
+  const old = document.getElementById('kg-backup-warning');
+  if (old) old.remove();
+
+  const warningBar = document.createElement('div');
+  warningBar.id = 'kg-backup-warning';
+  warningBar.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#FFF4D6;color:#8A6D1B;padding:9px 12px;text-align:center;font-size:13px;z-index:999999;box-shadow:0 2px 8px rgba(0,0,0,.1);display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;';
+  const label = document.createElement('span');
+  label.textContent = '⚠️ ' + msg;
+  const btnGo = document.createElement('button');
+  btnGo.className = 'btn btn-sm btn-primary';
+  btnGo.textContent = '立即备份';
+  btnGo.onclick = () => {
+    warningBar.remove();
+    location.hash = '#/settings';
+    // 到设置页后自动打开导出弹窗
+    setTimeout(() => { import('./views/settingsExport.js').then(m => m.openExportModal()).catch(() => { }); }, 350);
+  };
+  const btnLater = document.createElement('button');
+  btnLater.className = 'btn btn-sm btn-ghost';
+  btnLater.textContent = '今天不提醒';
+  btnLater.onclick = () => {
+    localStorage.setItem('kg_backup_dismissed_at', today);
+    warningBar.remove();
+  };
+  warningBar.appendChild(label);
+  warningBar.appendChild(btnGo);
+  warningBar.appendChild(btnLater);
+  document.body.appendChild(warningBar);
+  // 不再自动消失，直到用户处理
 }
 
 // 在启动时调用
@@ -1349,7 +1381,7 @@ function openBatchCreateModal(folderId) {
 
     // 双色区分风：左侧浅蓝，右侧浅绿
     box.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '16px', fontSize: '12px', flexWrap: 'nowrap' } }, [
-      
+
       // 左侧：新建类型（浅蓝色系）
       el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
         el('span', { text: '新建类型：', style: { color: 'var(--text-2)', whiteSpace: 'nowrap' } }),
@@ -1452,7 +1484,7 @@ function openBatchCreateModal(folderId) {
                   }
                 }
                 existingContents.add(finalName);
-                
+
                 // 创建卡片
                 store.createPoint({ taskId: folderId || null, content: finalName });
                 count++;
@@ -1976,11 +2008,15 @@ window.openOutlineManagerGlobal = function () {
             const expanded = !!kw || expandedSet.has(f.id);
             const sel = isSel(f, 'folder');
             const row = el('div', {
-              style: { display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
-                background: sel ? 'rgba(142,202,230,0.22)' : 'transparent', borderLeft: sel ? '3px solid var(--primary)' : '3px solid transparent' }
+              style: {
+                display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
+                background: sel ? 'rgba(142,202,230,0.22)' : 'transparent', borderLeft: sel ? '3px solid var(--primary)' : '3px solid transparent'
+              }
             });
-            const arrow = el('span', { text: hasSub ? (expanded ? '▾' : '▸') : '·',
-              style: { display: 'inline-block', width: '14px', flexShrink: '0', fontSize: '11px', color: 'var(--text-3)', textAlign: 'center' } });
+            const arrow = el('span', {
+              text: hasSub ? (expanded ? '▾' : '▸') : '·',
+              style: { display: 'inline-block', width: '14px', flexShrink: '0', fontSize: '11px', color: 'var(--text-3)', textAlign: 'center' }
+            });
             row.appendChild(arrow);
             row.appendChild(el('span', { text: '📁', style: { marginRight: '6px' } }));
             row.appendChild(el('span', { text: f.name || '未命名文件夹', style: { flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }));
@@ -2006,17 +2042,19 @@ window.openOutlineManagerGlobal = function () {
           const cards = (availableTasks.length === 0 && parentId === null)
             ? availablePoints.slice()
             : availablePoints.filter(p => {
-                const tid = p.taskId || p.chapterId;
-                return (tid || null) === parentId;
-              });
+              const tid = p.taskId || p.chapterId;
+              return (tid || null) === parentId;
+            });
           cards.forEach(p => {
             const pText = (p.content || '').replace(/<[^>]+>/g, '').trim();
             if (kw && !pText.toLowerCase().includes(kw)) return;
             visibleCount++;
             const sel = isSel(p, 'point');
             container.appendChild(el('div', {
-              style: { display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
-                background: sel ? 'rgba(226,90,120,0.18)' : 'transparent', borderLeft: sel ? '3px solid var(--danger)' : '3px solid transparent' },
+              style: {
+                display: 'flex', alignItems: 'center', padding: '5px 4px', borderRadius: '4px', fontSize: '13px', cursor: 'pointer',
+                background: sel ? 'rgba(226,90,120,0.18)' : 'transparent', borderLeft: sel ? '3px solid var(--danger)' : '3px solid transparent'
+              },
               onClick: () => makeSelectHandler({ id: p.id, name: pText.substring(0, 20), type: 'point' })
             }, [
               el('span', { text: '📄', style: { marginRight: '6px' } }),

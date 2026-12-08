@@ -388,6 +388,81 @@ export function globalImportDocModal() {
   document.body.appendChild(mask);
 }
 
+// 导入文件前的「预览 + 确认」：选完文件先弹窗，确认后才真正解析写库
+function confirmFileImport(file, modeLabel, targetName) {
+  return new Promise((resolve) => {
+    const size = file.size || 0;
+    const sizeText = size < 1024 ? size + ' B' : size < 1024 * 1024 ? (size / 1024).toFixed(1) + ' KB' : (size / 1024 / 1024).toFixed(2) + ' MB';
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+
+    const previewBox = el('div', {
+      style: { marginTop: '10px', padding: '10px', background: 'var(--bg)', borderRadius: '8px', fontSize: '12px', color: 'var(--text-2)', maxHeight: '180px', overflowY: 'auto', textAlign: 'left', whiteSpace: 'pre-wrap', wordBreak: 'break-all' },
+      text: '⏳ 正在生成内容预览…'
+    });
+    const info = (label, value) => el('div', { style: { display: 'flex', gap: '8px', marginBottom: '3px', fontSize: '12px' } }, [
+      el('span', { style: { color: 'var(--text-2)', minWidth: '64px', fontSize: '12px' }, text: label }),
+      el('b', { style: { color: 'var(--text)', fontWeight: '600', fontSize: '12px' }, text: String(value || '') })
+    ]);
+
+    const mask = el('div', { class: 'confirm-mask' });
+    const box = el('div', { class: 'confirm-box', style: { maxWidth: '460px', textAlign: 'left' } }, [
+      el('h3', { text: '👀 导入文件预览', style: { marginBottom: '12px' } }),
+      info('📄 文件名：', file.name),
+      info('📦 大小：', sizeText),
+      info('🎯 模式：', modeLabel),
+      info('📁 目标：', targetName || '（未指定）'),
+      previewBox,
+      el('div', { class: 'confirm-actions', style: { marginTop: '16px', justifyContent: 'flex-end', gap: '8px' } }, [
+        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => { mask.remove(); resolve(false); } }),
+        el('button', { class: 'btn btn-primary', text: '✅ 确认导入', onClick: () => { mask.remove(); resolve(true); } })
+      ])
+    ]);
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+
+    if (ext === 'txt' || ext === 'md') {
+      file.text().then(txt => {
+        if (!previewBox.isConnected) return;
+        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 8);
+        previewBox.textContent = lines.length ? '内容预览（前 8 行）：\n' + lines.map(l => '· ' + l).join('\n') : '（文件为空或无可预览文本）';
+      }).catch(() => { if (previewBox.isConnected) previewBox.textContent = '（内容预览读取失败，可直接确认导入）'; });
+    } else if (ext === 'xlsx') {
+      (async () => {
+        try {
+          if (!window.JSZip) throw new Error('JSZip 未加载');
+          const rows = await parseXlsxFile(file);
+          if (!previewBox.isConnected) return;
+          const lines = rows.slice(0, 6).map((cells, i) => {
+            const html = cells.map(c => c.html || richEscapeHtml(c.text || '')).join(' &nbsp;|&nbsp; ');
+            return `<div style="margin-bottom:3px;"><span style="color:var(--text-3);">${i + 1}.</span> ${html || '（空行）'}</div>`;
+          });
+          previewBox.innerHTML = `📊 内容预览（前 ${Math.min(6, rows.length)} / ${rows.length} 行，每行 = 1 张卡片）：<div style="margin-top:6px;">${lines.join('') || '（表格为空）'}</div>`;
+        } catch (err) {
+          if (previewBox.isConnected) previewBox.textContent = '📊 Excel 表格：将按行解析为卡片，保留单元格颜色、字号等格式。\n（内容预览失败：' + err.message + '，确认后仍可正常导入）';
+        }
+      })();
+    } else if (ext === 'docx') {
+      (async () => {
+        try {
+          if (!window.mammoth) throw new Error('Word 解析库未加载');
+          const arrayBuffer = await file.arrayBuffer();
+          const result = await window.mammoth.convertToHtml({ arrayBuffer });
+          const doc = new DOMParser().parseFromString(result.value, 'text/html');
+          const blocks = Array.from(doc.body.children)
+            .filter(n => (n.textContent || '').trim()).slice(0, 8);
+          if (!previewBox.isConnected) return;
+          previewBox.innerHTML = `📝 内容预览（前 ${blocks.length} 段，每段 = 1 张卡片）：<div style="margin-top:6px;">` +
+            blocks.map((b, i) => `<div style="margin-bottom:3px;"><span style="color:var(--text-3);">${i + 1}.</span> ${b.outerHTML}</div>`).join('') + '</div>';
+        } catch (err) {
+          if (previewBox.isConnected) previewBox.textContent = '📝 Word 文档：将按段落解析为卡片，保留加粗、颜色、字号与图片。\n（内容预览失败：' + err.message + '，确认后仍可正常导入）';
+        }
+      })();
+    } else {
+      previewBox.textContent = '（此类型暂无内容预览，确认后将直接解析导入）';
+    }
+  });
+}
+
 // 创建带进度的等待遮罩
 function createLoadingMask(title) {
   const textEl = el('div', { style: { marginTop: '12px', fontSize: '14px', fontWeight: '600', color: 'var(--primary-dark)' }, text: title });
@@ -565,6 +640,9 @@ async function importOfficeFile(targetChapterId) {
   input.onchange = async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    const ch = store.getChapter(targetChapterId);
+    const ok = await confirmFileImport(file, 'Excel/Word 直导入（保留格式）', ch ? ch.name : '（散落卡片）');
+    if (!ok) return;
     isImporting = true;
     const loading = createLoadingMask('正在读取文件...');
     try {
@@ -629,6 +707,9 @@ function uploadFile(isOutline, targetChapterId = null) {
   fileInput.onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const ch = targetChapterId ? store.getChapter(targetChapterId) : null;
+    const ok = await confirmFileImport(file, isOutline ? '智能解析大纲' : '全部作为纯知识点', ch ? ch.name : (isOutline ? '按文件标题自动新建文件夹' : '（散落卡片）'));
+    if (!ok) return;
     isImporting = true;
 
     const loading = createLoadingMask('正在读取文件...');
@@ -1104,6 +1185,56 @@ function openBatchPasteFormatModal(onPaste) {
   const pMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
   let cleanMode = 'none'; // none | space | newline | all
 
+  // 纯文本按行包成 <div>，净化只处理行内空白，Tab（Excel 分隔）与换行始终保留
+  const plainToHtml = (text) => text.split('\n').map(line => {
+    let l = line.replace(/\u00a0/g, ' ');
+    if (cleanMode === 'space') l = l.replace(/ {2,}/g, ' ');
+    else if (cleanMode === 'newline') l = l.replace(/ {2,}/g, ' ');
+    else if (cleanMode === 'all') l = l.replace(/[ ]+/g, '');
+    return '<div>' + (richEscapeHtml(l) || '<br>') + '</div>';
+  }).join('');
+
+  // 未授权剪贴板读取时，提示用户按 Ctrl+V，从 paste 事件读取外部复制的带格式/纯文本内容
+  const waitPasteInBatch = (withFormat) => {
+    const tip = el('div', {
+      style: { position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', background: '#1D3557', color: '#fff', padding: '10px 18px', borderRadius: '10px', zIndex: 9999999, fontSize: '14px', boxShadow: '0 4px 14px rgba(0,0,0,.3)' },
+      text: '📋 请按 Ctrl+V（或右键粘贴），5 秒内有效'
+    });
+    document.body.appendChild(tip);
+    const finish = () => { tip.remove(); document.removeEventListener('paste', onPasteHandler, true); };
+    const onPasteHandler = (e) => {
+      e.preventDefault(); e.stopImmediatePropagation(); finish();
+      const cd = e.clipboardData || window.clipboardData;
+      if (!cd) return toastError('无法读取剪贴板');
+      const html = cd.getData('text/html');
+      const text = cd.getData('text/plain') || '';
+      if (withFormat) {
+        if (html) {
+          let rich = sanitizeRichHtml(html);
+          rich = purifyRichHtml(rich, cleanMode);
+          onPaste(rich);
+          toastSuccess('已带格式粘贴（保留字体/颜色/表格等）');
+        } else if (text) {
+          onPaste(plainToHtml(text));
+          toastSuccess('剪贴板无格式，已按纯文本粘贴');
+        } else toastError('剪贴板为空');
+      } else {
+        if (!text) {
+          if (html) {
+            const tmp = document.createElement('div'); tmp.innerHTML = html;
+            const t = tmp.textContent || '';
+            if (t) { onPaste(plainToHtml(t)); return toastSuccess('已纯文本粘贴'); }
+          }
+          return toastError('剪贴板为空');
+        }
+        onPaste(plainToHtml(text));
+        toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）');
+      }
+    };
+    document.addEventListener('paste', onPasteHandler, true);
+    setTimeout(() => { if (tip.isConnected) { finish(); toastError('已取消粘贴'); } }, 5000);
+  };
+
   const radioRow = (value, label, checked) => el('label', {
     style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' }
   }, [
@@ -1126,21 +1257,23 @@ function openBatchPasteFormatModal(onPaste) {
         onClick: async () => {
           pMask.remove();
           try {
-            const items = await navigator.clipboard.read();
-            let html = '';
-            for (const item of items) {
-              if (item.types.includes('text/html')) {
-                const blob = await item.getType('text/html');
-                html = await blob.text();
-                break;
+            const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
+            if (perm && perm.state === 'granted') {
+              const items = await navigator.clipboard.read();
+              for (const item of items) {
+                if (item.types.includes('text/html')) {
+                  const html = await (await item.getType('text/html')).text();
+                  let rich = sanitizeRichHtml(html);
+                  rich = purifyRichHtml(rich, cleanMode);
+                  onPaste(rich);
+                  return toastSuccess('已带格式粘贴（保留字体/颜色/表格等）');
+                }
               }
+              const text = await navigator.clipboard.readText();
+              if (text) { onPaste(plainToHtml(text)); return toastSuccess('剪贴板无格式，已按纯文本粘贴'); }
             }
-            if (!html) return toastError('剪贴板中没有带格式的内容，已尝试纯文本粘贴');
-            let rich = sanitizeRichHtml(html);
-            rich = purifyRichHtml(rich, cleanMode);
-            onPaste(rich);
-            toastSuccess('已带格式粘贴（保留字体/颜色/表格等）');
-          } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+          } catch (e) { /* 静默失败，走 Ctrl+V */ }
+          waitPasteInBatch(true);
         }
       }),
       el('button', {
@@ -1149,19 +1282,13 @@ function openBatchPasteFormatModal(onPaste) {
         onClick: async () => {
           pMask.remove();
           try {
-            const text = await navigator.clipboard.readText();
-            if (!text) return toastError('剪贴板为空');
-            // 纯文本：按行包成 <div>，净化只处理行内空格，Tab（Excel 分隔）与换行始终保留
-            const html = text.split('\n').map(line => {
-              let l = line.replace(/\u00a0/g, ' ');
-              if (cleanMode === 'space') l = l.replace(/ {2,}/g, ' ');
-              else if (cleanMode === 'newline') l = l.replace(/ {2,}/g, ' ');
-              else if (cleanMode === 'all') l = l.replace(/[ ]+/g, '');
-              return '<div>' + (richEscapeHtml(l) || '<br>') + '</div>';
-            }).join('');
-            onPaste(html);
-            toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）');
-          } catch (err) { toastError('当前浏览器不支持读取剪贴板'); }
+            const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
+            if (perm && perm.state === 'granted') {
+              const text = await navigator.clipboard.readText();
+              if (text) { onPaste(plainToHtml(text)); return toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）'); }
+            }
+          } catch (e) { /* 静默失败，走 Ctrl+V */ }
+          waitPasteInBatch(false);
         }
       })
     ]),

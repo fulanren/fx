@@ -440,6 +440,12 @@ export function renderHelp() {
       <b>📄 全部作为纯知识点</b>：导入到现有章节，每行当一张独立卡片。
     </div>
 
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(46,196,182,.08); border-left:3px solid var(--primary); border-radius: 8px;">
+      <b>👀 导入文件前的「预览 + 确认」：</b>选「📑 智能解析大纲」「📊 Excel/Word 直导入」「📄 全部作为纯知识点」这三种模式时，选好文件后<b>不会立刻导入</b>，会先弹出预览窗，显示文件名、大小、导入模式和目标文件夹；.txt / .md 还会列出前 8 行内容，Word/Excel 会提示保留哪些格式。<br>
+      确认没问题点「✅ 确认导入」才真正解析写库；点「取消」则不产生任何卡片。这样能避免选错文件或导错文件夹。<br>
+      「⁂ 一键批量解析文本」是粘贴模式，走它自己的「选择粘贴格式」步骤，不受此影响。
+    </div>
+
     <div style="margin-bottom: 8px;"><b>👉 选择导入到的文件夹：</b><br>弹窗里是完整的文件夹树，逐级缩进显示，每行点「选它 →」即可定为导入目标。顶部有「🌍 散落卡片（不选文件夹）」。底部「➕ 新建文件夹」可以输入名称、指定父级（根目录或某个现有文件夹），<b>创建并选中一步完成</b>，不用退出重来。</div>
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">

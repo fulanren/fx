@@ -5,6 +5,8 @@ import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
+import { toggleTheme } from '../ui/theme.js';
+
 
 // 设置页同时作为共享层；导出/导入入口通过动态 import 断开循环依赖。
 // 共享导出：颜色管理 + MODULES 供 settingsExport.js / settingsImport.js 使用
@@ -203,25 +205,23 @@ export function renderSettings() {
     el('div', { class: 'section-head' }, [el('span', { text: '🎨 外观与侧边栏' })]),
     el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '16px' } }, [
 
-      // 暗黑模式
-      el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
-        el('span', { text: '🌙 暗黑模式', style: { fontSize: '14px', fontWeight: '500' } }),
-        el('button', {
-          class: 'btn btn-sm btn-ghost', text: '切换主题',
-          onClick: () => {
-            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-            if (isDark) {
-              document.documentElement.removeAttribute('data-theme');
-              localStorage.setItem('kg_theme', 'light');
-              toastSuccess('已切换为浅色模式');
-            } else {
-              document.documentElement.setAttribute('data-theme', 'dark');
-              localStorage.setItem('kg_theme', 'dark');
-              toastSuccess('已切换为暗黑模式');
+      // 暗黑模式（标签随当前主题变化）
+      (() => {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const label = el('span', { text: isDark ? '🌙 暗黑模式' : '☀️ 浅色模式', style: { fontSize: '14px', fontWeight: '500' } });
+        return el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+          label,
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '切换主题',
+            onClick: () => {
+              const next = toggleTheme();
+              label.textContent = next === 'dark' ? '🌙 暗黑模式' : '☀️ 浅色模式';
+              toastSuccess(next === 'dark' ? '已切换为暗黑模式' : '已切换为浅色模式');
             }
-          }
-        })
-      ]),
+          })
+        ]);
+      })(),
+
 
       // 分隔线
       el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)' } }),
@@ -301,7 +301,9 @@ export function renderSettings() {
       ]),
       el('div', { style: { display: 'flex', gap: '12px', flexWrap: 'wrap' } }, [
         el('button', { class: 'btn btn-primary', text: '📦 导出数据', onClick: () => import('./settingsExport.js').then(m => m.openExportModal()) }),
-        el('button', { class: 'btn btn-danger', text: '📥 导入备份', style: { background: 'rgba(239,71,111,.1)', color: 'var(--danger)' }, onClick: () => import('./settingsImport.js').then(m => m.openImportModal()) })
+        el('button', { class: 'btn btn-danger', text: '📥 导入备份', style: { background: 'rgba(239,71,111,.1)', color: 'var(--danger)' }, onClick: () => import('./settingsImport.js').then(m => m.openImportModal()) }),
+        el('button', { class: 'btn btn-ghost', text: '↩️ 恢复上次备份', onClick: () => import('./settingsImport.js').then(m => m.restoreLastBackup()) }),
+        el('button', { class: 'btn btn-ghost', text: '🩺 数据体检', onClick: () => import('./dataDoctor.js').then(m => m.openDataDoctor()) })
       ])
     ])
   ]));

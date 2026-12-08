@@ -1147,3 +1147,38 @@ function showConflictResolver(conflicts, footerButtons = []) {
   });
 }
 
+
+// ============ 一键恢复上次备份 ============
+export async function restoreLastBackup() {
+  let rec = null;
+  try {
+    const { dbGet } = await import('../db.js');
+    rec = await dbGet('backups', 'last_auto_backup');
+  } catch (e) { }
+  if (!rec || !rec.blob) {
+    toastError('本机还没有自动留存的备份。请先点一次「📦 导出数据」全量包，之后就能一键恢复了。');
+    return;
+  }
+  const ago = Math.floor((Date.now() - new Date(rec.savedAt).getTime()) / 86400000);
+  const when = new Date(rec.savedAt).toLocaleString();
+  const ok = await confirmBox({
+    title: '↩️ 恢复上次备份',
+    message: `备份时间：${when}${ago > 0 ? `（${ago} 天前）` : ''}\n卡片数：${rec.points || '未知'}\n大小：${(rec.size / 1024 / 1024).toFixed(1)} MB\n\n恢复采用安全合并模式，不会删除现有数据。覆盖前会先生成本地快照。确定继续吗？`,
+    confirmText: '确定恢复', danger: true
+  });
+  if (!ok) return;
+  // 恢复前先留一份当前数据快照
+  try {
+    const items = ['kg_tasks', 'kg_chapters', 'kg_points', 'kg_custom_outlines', 'kg_inbox', 'kg_settings'];
+    const data = {};
+    items.forEach(k => { try { data[k] = JSON.parse(localStorage.getItem(k) || '[]'); } catch { data[k] = []; } });
+    localStorage.setItem('kg_restore_snapshot', JSON.stringify({ at: new Date().toISOString(), data }));
+  } catch (e) { console.warn('恢复前快照失败', e); }
+
+  try {
+    const fakeFile = new File([rec.blob], rec.name || 'last_backup.zip', { type: 'application/zip' });
+    await doImportParse(fakeFile, el('div'));
+  } catch (e) {
+    toastError('恢复失败：' + e.message);
+  }
+}

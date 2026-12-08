@@ -1191,6 +1191,40 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
     updateStatus();
   };
 
+  // 未授权剪贴板读取时，提示用户在编辑器里按 Ctrl+V，从 paste 事件读取外部复制的带格式/纯文本内容
+  const waitPasteInEditor = (withFormat) => {
+    const tip = el('div', {
+      style: { position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', background: '#1D3557', color: '#fff', padding: '10px 18px', borderRadius: '10px', zIndex: 100002, fontSize: '14px', boxShadow: '0 4px 14px rgba(0,0,0,.3)' },
+      text: '📋 请点击编辑区后按 Ctrl+V（或右键粘贴），5 秒内有效'
+    });
+    document.body.appendChild(tip);
+    const d = iframe.contentWindow && iframe.contentWindow.document;
+    const finish = () => { tip.remove(); if (d) d.removeEventListener('paste', onPasteHandler, true); };
+    const onPasteHandler = (e) => {
+      e.preventDefault(); e.stopImmediatePropagation(); finish();
+      const cd = e.clipboardData || window.clipboardData;
+      if (!cd) return toastError('无法读取剪贴板');
+      const html = cd.getData('text/html');
+      const text = cd.getData('text/plain') || '';
+      if (withFormat) {
+        if (html) { execCmd('insertHTML', html); toastSuccess('已带格式粘贴（保留字体/颜色等）'); }
+        else if (text) { execCmd('insertText', text); toastSuccess('剪贴板无格式，已按纯文本粘贴'); }
+        else toastError('剪贴板为空');
+      } else {
+        if (text) { execCmd('insertText', text); toastSuccess('已纯文本粘贴'); }
+        else if (html) {
+          const tmp = document.createElement('div'); tmp.innerHTML = html;
+          const t = tmp.textContent || '';
+          if (t) { execCmd('insertText', t); return toastSuccess('已纯文本粘贴'); }
+          return toastError('剪贴板为空');
+        } else toastError('剪贴板为空');
+      }
+    };
+    if (d) { d.addEventListener('paste', onPasteHandler, true); if (d.body) d.body.focus(); }
+    else document.addEventListener('paste', onPasteHandler, true);
+    setTimeout(() => { if (tip.isConnected) { finish(); toastError('已取消粘贴'); } }, 5000);
+  };
+
   //  监听 iframe 里的 Ctrl+V，处理从 Word 粘贴的内容
   const handlePaste = (e) => {
     e.preventDefault();
@@ -1302,19 +1336,21 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
                 onClick: async () => {
                   maskPaste.remove();
                   try {
-                    const items = await navigator.clipboard.read();
-                    for (const item of items) {
-                      if (item.types.includes('text/html')) {
-                        const blob = await item.getType('text/html');
-                        const html = await blob.text();
-                        execCmd('insertHTML', html);
-                        return;
+                    const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
+                    if (perm && perm.state === 'granted') {
+                      const items = await navigator.clipboard.read();
+                      for (const item of items) {
+                        if (item.types.includes('text/html')) {
+                          const html = await (await item.getType('text/html')).text();
+                          execCmd('insertHTML', html);
+                          return toastSuccess('已带格式粘贴');
+                        }
                       }
+                      const text = await navigator.clipboard.readText();
+                      if (text) { execCmd('insertText', text); return toastSuccess('剪贴板无格式，已按纯文本粘贴'); }
                     }
-                    toastError('剪贴板中没有带格式的内容，已尝试纯文本粘贴');
-                    const text = await navigator.clipboard.readText();
-                    execCmd('insertText', text);
-                  } catch (e) { toastError('请使用快捷键 Ctrl+V 粘贴'); }
+                  } catch (e) { /* 静默失败，走 Ctrl+V */ }
+                  waitPasteInEditor(true);
                 }
               }),
               el('button', {
@@ -1322,9 +1358,13 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
                 onClick: async () => {
                   maskPaste.remove();
                   try {
-                    const text = await navigator.clipboard.readText();
-                    execCmd('insertText', text);
-                  } catch (e) { toastError('请使用快捷键 Ctrl+V 粘贴'); }
+                    const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
+                    if (perm && perm.state === 'granted') {
+                      const text = await navigator.clipboard.readText();
+                      if (text) { execCmd('insertText', text); return toastSuccess('已纯文本粘贴'); }
+                    }
+                  } catch (e) { /* 静默失败，走 Ctrl+V */ }
+                  waitPasteInEditor(false);
                 }
               }),
               el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => maskPaste.remove() })
@@ -2114,6 +2154,19 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
     downloadBlob(blob, `资料复习全量包_${new Date().toISOString().slice(0, 10)}.zip`);
+
+    // 同时留存一份到 IndexedDB，供"一键恢复上次备份"使用（不占 localStorage 配额）
+    try {
+      const { dbPut } = await import('../db.js');
+      await dbPut('backups', {
+        id: 'last_auto_backup',
+        blob,
+        name: `资料复习全量包_${new Date().toISOString().slice(0, 10)}.zip`,
+        size: blob.size,
+        savedAt: new Date().toISOString(),
+        points: exportPoints.length
+      });
+    } catch (e) { console.warn('自动留存备份失败（不影响导出）', e); }
 
   } catch (err) {
     console.error('导出详细错误:', err);
