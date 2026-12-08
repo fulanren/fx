@@ -11,10 +11,42 @@ export function renderHelp() {
   view.style.display = 'block';
   view.style.overflowY = 'auto';
 
-  const container = el('div', { style: { width: '100%', maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: '10px' } });
+  const container = el('div', { style: { width: '100%', maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: '4px' } });
   view.appendChild(container);
 
   container.appendChild(el('h2', { text: '📖 资料复习 - 终极操作手册', style: { textAlign: 'center', marginBottom: '4px', color: 'var(--primary-dark)', fontSize: '20px' } }));
+
+  // ================= 🔍 帮助内搜索 =================
+  const searchBox = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--card)', border: '1px solid rgba(0,0,0,.08)', borderRadius: '8px', padding: '8px 10px', marginBottom: '4px' } });
+  const searchInput = el('input', {
+    type: 'search',
+    placeholder: '🔍 搜索帮助内容（标题或正文）…',
+    style: { flex: '1', minWidth: '0', padding: '8px 10px', fontSize: '14px', border: '1px solid rgba(0,0,0,.12)', borderRadius: '6px', outline: 'none', background: 'var(--bg)', color: 'var(--text)' }
+  });
+  const searchCount = el('span', { text: '', style: { fontSize: '12px', color: 'var(--text-2)', flexShrink: '0', whiteSpace: 'nowrap' } });
+  const searchClear = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '清除',
+    style: { flexShrink: '0', padding: '0 8px', height: '32px', fontSize: '12px', display: 'none' },
+    onClick: () => { searchInput.value = ''; applyHelpSearch(''); }
+  });
+  searchBox.appendChild(searchInput);
+  searchBox.appendChild(searchCount);
+  searchBox.appendChild(searchClear);
+  container.appendChild(searchBox);
+
+  function applyHelpSearch(raw) {
+    const q = (raw || '').trim().toLowerCase();
+    let hit = 0;
+    container.querySelectorAll('.help-section').forEach(sec => {
+      const matched = !q || (sec.textContent || '').toLowerCase().includes(q);
+      sec.style.display = matched ? '' : 'none';
+      if (typeof sec.__setOpen === 'function') sec.__setOpen(!!q && matched);
+      if (matched && q) hit++;
+    });
+    searchCount.textContent = q ? `${hit} 节命中` : '';
+    searchClear.style.display = q ? '' : 'none';
+  }
+  searchInput.addEventListener('input', (e) => applyHelpSearch(e.target.value));
 
   // ================= 🚨 全局红字警告 =================
   container.appendChild(el('div', {
@@ -34,9 +66,10 @@ export function renderHelp() {
     let isOpen = false;
 
     const contentDiv = document.createElement('div');
+    contentDiv.className = 'help-section-body';
     contentDiv.innerHTML = htmlContent;
     contentDiv.style.display = 'none';
-    contentDiv.style.padding = '12px 16px';
+    contentDiv.style.padding = '8px 14px';
     contentDiv.style.fontSize = '14px';
     contentDiv.style.lineHeight = '1.8';
     contentDiv.style.color = 'var(--text-2)';
@@ -45,21 +78,28 @@ export function renderHelp() {
 
     const arrow = el('span', { text: '▸', style: { color: 'var(--text-2)', fontSize: '12px', transition: 'transform 0.2s' } });
 
-    const header = el('div', {
-      style: { padding: '12px 16px', fontSize: '15px', fontWeight: '600', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-      onClick: () => {
-        isOpen = !isOpen;
-        contentDiv.style.display = isOpen ? 'block' : 'none';
-        arrow.style.transform = isOpen ? 'rotate(90deg)' : 'rotate(0deg)';
-      }
+    const sectionEl = el('div', {
+      class: 'help-section',
+      style: { background: 'var(--card)', borderRadius: '8px', boxShadow: 'var(--shadow)', overflow: 'hidden' }
     }, [
-      el('span', { text: title }),
-      arrow
+      el('div', {
+        class: 'help-section-head',
+        style: { padding: '9px 14px', fontSize: '15px', fontWeight: '600', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+        onClick: () => sectionEl.__setOpen(!isOpen)
+      }, [
+        el('span', { text: title }),
+        arrow
+      ]),
+      contentDiv
     ]);
 
-    return el('div', {
-      style: { background: 'var(--card)', borderRadius: '8px', boxShadow: 'var(--shadow)', overflow: 'hidden', marginBottom: '8px' }
-    }, [header, contentDiv]);
+    // 供帮助内搜索统一展开/收起，保持 isOpen 与视觉同步
+    sectionEl.__setOpen = (open) => {
+      isOpen = open;
+      contentDiv.style.display = open ? 'block' : 'none';
+      arrow.style.transform = open ? 'rotate(90deg)' : 'rotate(0deg)';
+    };
+    return sectionEl;
   }
 
   // ================= 插入内容 =================
@@ -358,6 +398,7 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 3. 按字数选择：</b><br>从光标位置开始，精准向后截取指定的字符数量，不多不少。</div>
     
     <div style="margin-bottom: 8px;"><b>👉 4. 记忆功能：</b><br>无论是你设置的字数、句数，还是自定义的标点符号，系统都会自动保存。下次打开面板依然是你上次的配置。</div>
+    <div style="margin-bottom: 8px;"><b>👉 5. 带样式的文字照样精准选：</b><br>即使光标前后或文字中带有<b>背景高亮、加粗、颜色</b>等排版样式，按符号 / 按句数 / 按字数选择依然准确，不会因样式而选不中或选偏。</div>
   `));
 
 

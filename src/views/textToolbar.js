@@ -61,8 +61,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       title: title,
       onPointerdown: (e) => { e.preventDefault(); isLongPressed = false; pressTimer = setTimeout(() => { isLongPressed = true; showTooltip(); }, 400); },
       onPointerup: (e) => { clearTimeout(pressTimer); if (navigator.vibrate) navigator.vibrate(0); setTimeout(hideTooltip, 1000); },
-      onPointerleave: () => { clearTimeout(pressTimer); hideTooltip(); },
+      onPointerleave: () => { clearTimeout(pressTimer); isLongPressed = false; hideTooltip(); },
       onPointermove: (e) => { clearTimeout(pressTimer); hideTooltip(); },
+      onPointercancel: () => { clearTimeout(pressTimer); isLongPressed = false; hideTooltip(); },
       onClick: (e) => { clearTimeout(pressTimer); hideTooltip(); if (isLongPressed) { isLongPressed = false; return; } onClick(); }
     });
     b.innerHTML = svg;
@@ -558,49 +559,19 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     }
   });
 
-  // ==================== 历史记录占位守卫 ====================
-  let _panelPushed = false;
-  let _skipNextPop = false;
-
-  function pushPanelGuard() {
-    if (_panelPushed) return;
-    _panelPushed = true;
-    try {
-      history.pushState({ __panelGuard: true }, '');
-    } catch (e) { }
-  }
-
-  function releasePanelGuard() {
-    if (!_panelPushed) return;
-    _panelPushed = false;
-    _skipNextPop = true;
-    try {
-      // 仅当当前历史记录是由我们压入的占位符时，才执行后退
-      if (history.state && history.state.__panelGuard) {
-        history.back();
-      }
-    } catch (e) { }
-  }
-
+  // ==================== 面板关闭：浏览器返回键 ====================
+  // 不再用 history.pushState/back 做占位守卫：快速切换面板会导致
+  // _skipNextPop 残留、面板状态卡死（必须退出编辑页重建闭包才恢复）。
+  // 返回键直接关闭已打开的面板即可，不再动历史栈。
   window.addEventListener('popstate', function () {
-    if (_skipNextPop) {
-      _skipNextPop = false;
-      return;
-    }
     if (ctx.isPanelOpen) {
       closePanels();
     }
   }, { signal: docSignal });
 
   function closePanels() {
-    if (fontSizePanel) fontSizePanel.style.display = 'none';
-    if (lineHeightPanel) lineHeightPanel.style.display = 'none';
-    if (themePanel) themePanel.style.display = 'none';
-    if (typeof alignmentPanel !== 'undefined' && alignmentPanel) alignmentPanel.style.display = 'none';
-    if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
-    if (typeof symbolPanel !== 'undefined' && symbolPanel) symbolPanel.style.display = 'none';
+    document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });
     ctx.isPanelOpen = false;
-    releasePanelGuard();
     requestAnimationFrame(() => {
       try { if (typeof updateFormatStatus === 'function' && formatStatus && formatStatus.isConnected) updateFormatStatus(); } catch (e) { }
     });
@@ -627,14 +598,10 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   document.body.appendChild(themePanel);
 
   const showPanelAtBtn = (panel, btn, htmlBuilder) => {
-    document.querySelectorAll('.edit-point-panel').forEach(p => p.style.display = 'none');
-    const isHidden = panel.style.display === 'none';
-    if (isHidden && panel.dataset.lastTop && panel.dataset.lastLeft) {
-      panel.style.display = 'flex'; panel.style.top = panel.dataset.lastTop; panel.style.left = panel.dataset.lastLeft;
-      panel.innerHTML = ''; htmlBuilder(panel); ctx.isPanelOpen = true; pushPanelGuard(); return;
-    }
+    // 必须在隐藏所有面板【之前】判断目标面板是否已打开，否则 isHidden 永远是 true
+    const wasOpen = panel.style.display !== 'none' && ctx.isPanelOpen === true;
     closePanels();
-    if (!isHidden) return;
+    if (wasOpen) return;                 // 同一个按钮再点一次 → 关闭
     saveExplainRange();
     ctx.isPanelOpen = true;
     const rect = btn.getBoundingClientRect();
@@ -646,9 +613,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     if (spaceBelow < panelHeight && rect.top > panelHeight) top = rect.top - panelHeight - 8;
     let left = rect.left;
     if (left + 200 > window.innerWidth) left = window.innerWidth - 210;
-    panel.dataset.lastTop = Math.max(10, top) + 'px'; panel.dataset.lastLeft = Math.max(10, left) + 'px';
-    panel.style.top = panel.dataset.lastTop; panel.style.left = panel.dataset.lastLeft; panel.style.visibility = 'visible';
-    pushPanelGuard();
+    panel.style.top = Math.max(10, top) + 'px';
+    panel.style.left = Math.max(10, left) + 'px';
+    panel.style.visibility = 'visible';
   };
 
   // ==================== 4. 基础按钮 ====================
