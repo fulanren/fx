@@ -758,7 +758,8 @@ export function createContentOps(api) {
 
   // ==================== 历史记录系统（3天持久化版） ====================
   const HISTORY_KEY = `kg_history_${ctx.entityId || 'new'}`;
-  const EXPIRE_TIME = 3 * 24 * 60 * 60 * 1000; // 3天过期
+  const EXPIRE_TIME = 3 * 24 * 60 * 60 * 1000; // 3天过期（按每条记录的时间戳）
+  const MAX_HISTORY = 500;                     // 最多保留 500 步（原 50 步太少）
 
   window.historyStack = [];
   window.historyIndex = -1;
@@ -771,25 +772,33 @@ export function createContentOps(api) {
       savedData = JSON.parse(localStorage.getItem(HISTORY_KEY));
     } catch (e) { }
 
-    // 2. 如果有记录，且未过期，且内容有效
-    if (savedData && savedData.timestamp && (Date.now() - savedData.timestamp < EXPIRE_TIME) && savedData.stack && savedData.stack.length > 0) {
-      window.historyStack = savedData.stack;
-      window.historyIndex = savedData.index !== undefined ? savedData.index : window.historyStack.length - 1;
-    } else {
-      // 3. 否则重新初始化
-      window.historyStack = [];
-      window.historyIndex = -1;
-      if (ctx.activeEditor) {
-        window.historyStack.push({
-          contentHtml: ctx.activeEditor.innerHTML,
-          bg: ctx.activeEditor.style.background,
-          bgImage: ctx.activeEditor.style.backgroundImage,
-          border: ctx.activeEditor.style.border,
-          offset: null
-        });
-        window.historyIndex = 0;
+    // 2. 逐条按时间戳过滤：只保留三天内的记录（老数据无 ts 时用整体 timestamp 兜底）
+    if (savedData && savedData.stack && savedData.stack.length > 0) {
+      const fresh = savedData.stack.filter(s => s && (Date.now() - (s.ts || savedData.timestamp || 0) < EXPIRE_TIME));
+      if (fresh.length > 0) {
+        window.historyStack = fresh;
+        // 指针同步：被过滤掉的多在头部，按被删数量回退并夹到合法范围
+        const removed = savedData.stack.length - fresh.length;
+        let idx = (savedData.index !== undefined ? savedData.index : savedData.stack.length - 1) - removed;
+        window.historyIndex = Math.max(0, Math.min(idx, fresh.length - 1));
         saveHistoryToDisk();
+        return;
       }
+    }
+    // 3. 否则重新初始化
+    window.historyStack = [];
+    window.historyIndex = -1;
+    if (ctx.activeEditor) {
+      window.historyStack.push({
+        contentHtml: ctx.activeEditor.innerHTML,
+        bg: ctx.activeEditor.style.background,
+        bgImage: ctx.activeEditor.style.backgroundImage,
+        border: ctx.activeEditor.style.border,
+        offset: null,
+        ts: Date.now()
+      });
+      window.historyIndex = 0;
+      saveHistoryToDisk();
     }
   }
 
@@ -824,7 +833,8 @@ export function createContentOps(api) {
       bg: currentEditor.style.background,
       bgImage: currentEditor.style.backgroundImage,
       border: currentEditor.style.border,
-      offset: savedOffset
+      offset: savedOffset,
+      ts: Date.now()
     };
 
     // 如果和上一步完全一样，不记录
@@ -839,7 +849,7 @@ export function createContentOps(api) {
     window.historyStack = window.historyStack.slice(0, window.historyIndex + 1);
     window.historyStack.push(currentData);
 
-    if (window.historyStack.length > 50) {
+    if (window.historyStack.length > MAX_HISTORY) {
       window.historyStack.shift(); // 丢最旧一条，指针同步回退，保持指向刚压入的新栈顶
       // historyIndex 保持不变：shift 后原 index+1 正好落在新数组的 index 位
     } else {

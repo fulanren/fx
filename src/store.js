@@ -281,9 +281,52 @@ export function restoreRecycle(id) {
   return true;
 }
 export function purgeRecycle(id) {
-  write(K.recycle, read(K.recycle).filter(x => x.id !== id));
+  const bin = read(K.recycle);
+  const item = bin.find(x => x.id === id);
+  write(K.recycle, bin.filter(x => x.id !== id));
+
+  // 彻底删除文件夹/章节条目时，连带物理删除里面已软删的卡片，避免留下看不到、占空间的孤儿
+  if (item && item.payload && (item.type === 'task' || item.type === 'chapter')) {
+    const doomed = [];
+    if (item.type === 'task') {
+      const familyIds = collectTaskFamily(item.payload.id);
+      const chapters = read(K.chapters);
+      const chIds = new Set(chapters.filter(c => c.taskId && familyIds.has(c.taskId)).map(c => c.id));
+      read(K.points).forEach(p => {
+        if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) doomed.push(p.id);
+      });
+    } else {
+      const cid = item.payload.id;
+      read(K.points).forEach(p => { if (p.chapterId === cid || p.taskId === cid) doomed.push(p.id); });
+    }
+    if (doomed.length) {
+      const s = new Set(doomed);
+      write(K.points, read(K.points).filter(p => !s.has(p.id)));
+      cleanOutlinesForDeletedPoints(doomed);
+    }
+  }
   cleanOrphanImages(); //彻底删除时顺便清理垃圾
 }
+
+// 一键清理无归属孤儿卡片：归属文件夹已被删除，界面看不到也用不到
+// 判定与导出面板「无归属卡片」保持一致：只看 taskId 是否指向未软删的文件夹
+export function purgeOrphanPoints() {
+  const taskIds = new Set(read(K.tasks).filter(t => !t.deletedAt).map(t => t.id));
+  const points = read(K.points);
+  const doomed = points.filter(p => {
+    if (p.deletedAt) return false;
+    return !p.taskId || !taskIds.has(p.taskId);
+  }).map(p => p.id);
+  if (doomed.length) {
+    const s = new Set(doomed);
+    write(K.points, points.filter(p => !s.has(p.id)));
+    cleanOutlinesForDeletedPoints(doomed);
+    cleanOrphanImages();
+  }
+  return doomed.length;
+}
+
+
 export function emptyRecycle() {
   write(K.recycle, []);
   cleanOrphanImages(); //清空回收站时顺便清理垃圾

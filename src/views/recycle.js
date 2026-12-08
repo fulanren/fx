@@ -206,8 +206,8 @@ export function renderRecycle() {
 
     const isCollapsed = (type === 'task' || type === 'chapter') ? isTaskListCollapsed : isPointListCollapsed;
 
-    // 分组标题（可展收）
-    view.appendChild(el('div', {
+    // 分组标题（可展收）+ 多选模式下本组全选/非全选
+    const groupHead = el('div', {
       style: { display: 'flex', alignItems: 'center', cursor: 'pointer', padding: '8px 0', userSelect: 'none' },
       onClick: () => {
         if (type === 'task' || type === 'chapter') isTaskListCollapsed = !isTaskListCollapsed;
@@ -217,7 +217,18 @@ export function renderRecycle() {
     }, [
       el('span', { text: isCollapsed ? '▸' : '▾', style: { fontSize: '12px', color: 'var(--text-2)', marginRight: '6px' } }),
       el('span', { text: (TYPE_LABEL[type] || type) + `（${items.length}）`, style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' } })
-    ]));
+    ]);
+
+    if (multiMode) {
+      const groupBtn = (text, onClick) => el('button', {
+        class: 'btn btn-sm btn-ghost', text,
+        style: { padding: '0 6px', height: '20px', minHeight: '20px', fontSize: '11px', marginLeft: '6px' },
+        onClick: (e) => { e.stopPropagation(); onClick(); renderRecycle(); }
+      });
+      groupHead.appendChild(groupBtn('全选', () => items.forEach(i => selected.add(i.id))));
+      groupHead.appendChild(groupBtn('非全选', () => items.forEach(i => selected.delete(i.id))));
+    }
+    view.appendChild(groupHead);
 
     if (!isCollapsed) {
       // 【核心排序应用】

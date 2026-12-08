@@ -300,6 +300,7 @@ export function renderSettings() {
         '支持导出为各类格式。如果需要离线打印，推荐导出 PDF 或 HTML。',
       ]),
       el('div', { style: { display: 'flex', gap: '12px', flexWrap: 'wrap' } }, [
+        el('button', { class: 'btn btn-primary', text: '⚡ 一键备份', title: '点一下即全量备份：自动下载文件，并留存一份可一键恢复', onClick: () => import('./settingsExport.js').then(m => m.quickBackup()) }),
         el('button', { class: 'btn btn-primary', text: '📦 导出数据', onClick: () => import('./settingsExport.js').then(m => m.openExportModal()) }),
         el('button', { class: 'btn btn-danger', text: '📥 导入备份', style: { background: 'rgba(239,71,111,.1)', color: 'var(--danger)' }, onClick: () => import('./settingsImport.js').then(m => m.openImportModal()) }),
         el('button', { class: 'btn btn-ghost', text: '↩️ 恢复上次备份', onClick: () => import('./settingsImport.js').then(m => m.restoreLastBackup()) }),
@@ -807,6 +808,6 @@ async function syncWebDAV(action) {
 
 
 // ============ 对外契约：re-export 保持 main.js / backup.js / errorBook.js 引用不变 ============
-export { openExportModal, doExport } from './settingsExport.js';
+export { openExportModal, doExport, quickBackup } from './settingsExport.js';
 export { openImportModal } from './settingsImport.js';
 export { showCustomColorManager, getCustomColors, MODULES };

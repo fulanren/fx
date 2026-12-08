@@ -269,30 +269,68 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     const roots = allTasks.filter(t => !t.parentId || !allTasks.some(x => x.id === t.parentId));
     roots.forEach(root => taskListEl.appendChild(renderNode(root, 0)));
 
-    // 渲染无归属 / 幽灵 taskId 的卡片 
+    // 渲染无归属 / 幽灵 taskId 的卡片
     const taskIdSet = new Set(allTasks.map(t => t.id));
     const orphanCards = allPoints.filter(p => !p.deletedAt && (!p.taskId || !taskIdSet.has(p.taskId)));
     if (orphanCards.length > 0) {
       const orphanWrap = el('div', { style: { marginTop: '8px', borderTop: '1px dashed rgba(0,0,0,0.1)', paddingTop: '6px' } });
+
+      const miniBtn = (txt, fn, style) => el('button', {
+        class: 'btn btn-sm btn-ghost', text: txt,
+        style: Object.assign({ padding: '3px 9px', height: '24px', fontSize: '11px', flexShrink: '0', whiteSpace: 'nowrap' }, style || {}), onClick: fn
+      });
+
+      // 标题行：标题靠左，操作按钮靠右，同一行显示
       orphanWrap.appendChild(el('div', {
-        style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', padding: '4px 0' },
-        text: `⚠️ 无归属卡片 (${orphanCards.length} 张，taskId 指向已不存在的文件夹)`
-      }));
+        style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', padding: '4px 0' }
+      }, [
+        el('span', { text: `⚠️ 无归属卡片 (${orphanCards.length} 张)`, style: { fontSize: '12px', fontWeight: '600', color: 'var(--danger)', whiteSpace: 'nowrap', marginRight: 'auto' } }),
+        miniBtn('💾 一键备份', () => quickBackup(), { color: 'var(--primary)' }),
+        miniBtn('🗑 一键清理', async () => {
+          const ok = await confirmBox({
+            title: '清理无归属卡片',
+            message: `这些卡片归属的文件夹已被删除，界面看不到、也无法使用。将永久删除全部 ${orphanCards.length} 张孤儿卡片（连同其大纲引用与孤儿图片），无法恢复。确定继续吗？`,
+            danger: true, confirmText: '确认清理'
+          });
+          if (!ok) return;
+          try {
+            const n = store.purgeOrphanPoints();
+            toastSuccess(`已清理 ${n} 张无归属卡片`);
+            renderTaskTree();
+          } catch (e) { toastError('清理失败：' + e.message); }
+        }, { color: 'var(--danger)' })
+      ]));
+      orphanWrap.appendChild(el('div', { style: { fontSize: '10px', color: 'var(--text-3)', padding: '0 0 6px 0', lineHeight: '1.5' }, text: '原属文件夹已删除，看不到也用不到，却占用空间。清理不可恢复，建议先点「一键备份」。' }));
+      const fmtDate = (v) => { try { return v ? new Date(v).toLocaleString() : '未知'; } catch (e) { return '未知'; } };
+      const fmtSource = (c) => {
+        if (c.contentFormat === 'html' && /<(table|td|th)/i.test(c.content || '')) return 'Excel/表格导入';
+        if (c.contentFormat === 'html') return '富文本/Word 导入';
+        return '手动录入/纯文本';
+      };
       orphanCards.forEach(card => {
         const cardPlainText = card.content ? card.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
-        orphanWrap.appendChild(el('label', {
-          style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '3px 0 3px 16px', fontSize: '12px', cursor: 'pointer' }
-        }, [
-          el('input', {
-            type: 'checkbox',
-            checked: selectedPointIds.has(card.id),
-            style: { margin: 0, cursor: 'pointer' },
-            onChange: (e) => {
-              if (e.target.checked) selectedPointIds.add(card.id);
-              else selectedPointIds.delete(card.id);
-            }
-          }),
-          el('span', { text: `💡 ${cardPlainText}`, style: { color: 'var(--text-2)' } })
+        const srcText = `${fmtSource(card)} · 创建 ${fmtDate(card.createdAt)} · 原ID ${card.taskId || '无'}`;
+        const cb = el('input', {
+          type: 'checkbox',
+          checked: selectedPointIds.has(card.id),
+          style: { margin: 0, cursor: 'pointer', flexShrink: '0' },
+          onChange: (e) => {
+            if (e.target.checked) selectedPointIds.add(card.id);
+            else selectedPointIds.delete(card.id);
+          }
+        });
+        const jumper = el('span', {
+          text: '✏️编辑',
+          style: { marginLeft: 'auto', color: 'var(--primary)', cursor: 'pointer', fontSize: '11px', flexShrink: '0' },
+          onClick: (e) => { e.preventDefault(); e.stopPropagation(); location.hash = '#/edit-point/' + card.id; }
+        });
+        orphanWrap.appendChild(el('div', { style: { padding: '5px 0 5px 2px', borderBottom: '1px solid rgba(0,0,0,.05)' } }, [
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+            cb,
+            el('span', { text: `💡 ${cardPlainText}`, style: { color: 'var(--text-2)', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
+            jumper
+          ]),
+          el('div', { style: { fontSize: '10px', color: 'var(--text-3)', paddingLeft: '20px', marginTop: '2px', wordBreak: 'break-all' }, text: srcText })
         ]));
       });
       taskListEl.appendChild(orphanWrap);
@@ -2320,5 +2358,21 @@ async function downloadBlob(blob, filename) {
     URL.revokeObjectURL(url);
   }, 2000);
   toastSuccess('已开始下载');
+}
+
+// ============ 一键备份：免选格式/范围，直接全量导出并留存一份可恢复 ============
+export async function quickBackup() {
+  try {
+    toastSuccess('正在生成全量备份...');
+    const allKeys = MODULES.map(m => m.key);
+    await doExport('zip', allKeys, [], [], false, false, 'all', [], {});
+    localStorage.setItem('kg_last_backup_at', new Date().toISOString());
+    localStorage.removeItem('kg_backup_dismissed_at');
+    const bar = document.getElementById('kg-backup-warning');
+    if (bar) bar.remove();
+    toastSuccess('✅ 备份完成，文件已下载，并留存一份可一键恢复');
+  } catch (e) {
+    toastError('备份失败：' + (e && e.message ? e.message : '未知错误'));
+  }
 }
 

@@ -835,28 +835,43 @@ function checkBackupSafety() {
 
   const warningBar = document.createElement('div');
   warningBar.id = 'kg-backup-warning';
-  warningBar.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#FFF4D6;color:#8A6D1B;padding:9px 12px;text-align:center;font-size:13px;z-index:999999;box-shadow:0 2px 8px rgba(0,0,0,.1);display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;';
+  warningBar.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#FFF4D6;color:#8A6D1B;padding:5px 12px;text-align:center;font-size:12px;z-index:999999;box-shadow:0 2px 8px rgba(0,0,0,.1);display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;';
   const label = document.createElement('span');
   label.textContent = '⚠️ ' + msg;
   const btnGo = document.createElement('button');
   btnGo.className = 'btn btn-sm btn-primary';
+  btnGo.style.cssText = 'padding:1px 10px;height:22px;font-size:11px;';
   btnGo.textContent = '立即备份';
-  btnGo.onclick = () => {
+  const goBackup = () => {
     warningBar.remove();
     location.hash = '#/settings';
-    // 到设置页后自动打开导出弹窗
-    setTimeout(() => { import('./views/settingsExport.js').then(m => m.openExportModal()).catch(() => { }); }, 350);
+    // 到设置页后直接执行一键备份
+    setTimeout(() => { import('./views/settingsExport.js').then(m => m.quickBackup()).catch(() => { }); }, 350);
   };
+  btnGo.onclick = (e) => { e.stopPropagation(); goBackup(); };
+  warningBar.onclick = goBackup; // 点黄条任意处也能进入操作
   const btnLater = document.createElement('button');
   btnLater.className = 'btn btn-sm btn-ghost';
   btnLater.textContent = '今天不提醒';
-  btnLater.onclick = () => {
+  btnLater.style.cssText = 'padding:1px 8px;height:22px;font-size:11px;';
+  btnLater.onclick = (e) => {
+    e.stopPropagation();
+    localStorage.setItem('kg_backup_dismissed_at', today);
+    warningBar.remove();
+  };
+  const btnClose = document.createElement('button');
+  btnClose.textContent = '×';
+  btnClose.title = '关闭（今天不再提醒）';
+  btnClose.style.cssText = 'background:none;border:none;color:#8A6D1B;font-size:18px;line-height:1;cursor:pointer;padding:0 2px;';
+  btnClose.onclick = (e) => {
+    e.stopPropagation();
     localStorage.setItem('kg_backup_dismissed_at', today);
     warningBar.remove();
   };
   warningBar.appendChild(label);
   warningBar.appendChild(btnGo);
   warningBar.appendChild(btnLater);
+  warningBar.appendChild(btnClose);
   document.body.appendChild(warningBar);
   // 不再自动消失，直到用户处理
 }
