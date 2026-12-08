@@ -189,10 +189,21 @@ export function renderEditPoint({ params, query }) {
         window.__hasScrolledToSearch = true; // 防止多次刷新重复乱滚
         contentInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-        // 3. 如果输入框里真的有这个词，就把它选中（视觉效果更好）
-        const pos = contentInput.value.indexOf(highlightWord);
-        if (pos !== -1) {
-          contentInput.setSelectionRange(pos, pos + highlightWord.length);
+        // 3. 如果输入框里真的有这个词，就把它选中
+        // contenteditable 的 div 没有 value / setSelectionRange，改用 TreeWalker + Range 在文本节点中定位
+        const walker = document.createTreeWalker(contentInput, NodeFilter.SHOW_TEXT);
+        let textNode;
+        while ((textNode = walker.nextNode())) {
+          const pos = textNode.nodeValue.indexOf(highlightWord);
+          if (pos !== -1) {
+            const range = document.createRange();
+            range.setStart(textNode, pos);
+            range.setEnd(textNode, pos + highlightWord.length);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            break;
+          }
         }
       }
     }, 200); // 稍微延迟 200ms 等页面渲染完毕再滚

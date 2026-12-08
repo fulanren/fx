@@ -13,6 +13,7 @@ import { showPasteOptionsModal } from './importDoc.js';
 import { renderFAB } from '../main.js';
 import { pointCard, taskCard } from './chapterCard.js';
 import { startReviewMode, startFocusListMode, openSortManager } from './chapterReview.js';
+import { openFolderSearch } from './search.js';
 
 // 终极防跳盾牌
 let __lastValidFolderId = null;
@@ -1251,6 +1252,12 @@ export function renderFolderDetail({ params, query }) {
         boxSizing: 'border-box'
       }
     }, [
+      el('button', {
+        class: 'btn btn-ghost', text: '🔍 搜索',
+        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+        title: '在当前文件夹内搜索',
+        onClick: () => openFolderSearch(folderId, currentFolder.name),
+      }),
       el('button', {
         class: 'btn btn-sm btn-primary', text: '🎯 开始复习',
         style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' }, // 按钮再压扁一点
