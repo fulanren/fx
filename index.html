@@ -126,8 +126,9 @@
       }
       if (!('serviceWorker' in navigator)) return;
 
-      // 默认关闭 Service Worker（若需开启离线缓存，可注释掉下面这一行 return）
-      if (true) return;
+      // 离线缓存已启用：首次联网打开一次完成预缓存后，断网即可正常使用。
+      // 仅在非安全上下文（例如直接双击 file:// 打开）时跳过，浏览器本身不允许注册 SW。
+      if (!isSecure) return;
 
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').then(reg => {

@@ -20,7 +20,7 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v7';                  // <- 每次发版手动 +1，这里是唯一要改的地方
+const VERSION = 'v8';                  // <- 每次发版手动 +1，这里是唯一要改的地方
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清
@@ -221,7 +221,11 @@ self.addEventListener('fetch', (e) => {
       const cache = await caches.open(RUNTIME);
       const hit = await cache.match(req, { ignoreSearch: true });
       const net = fetch(req).then(res => {
-        if (res && res.ok) cache.put(req, res.clone()).then(() => trim(RUNTIME, RUNTIME_MAX)).catch(() => { });
+        // CDN 脚本以 no-cors 加载，响应是 opaque（res.ok 恒为 false）——必须一并缓存，
+        // 否则离线时 PDF / OCR / 导出等第三方库全部加载失败。
+        if (res && (res.ok || res.type === 'opaque')) {
+          cache.put(req, res.clone()).then(() => trim(RUNTIME, RUNTIME_MAX)).catch(() => { });
+        }
         return res;
       }).catch(() => hit);
       return hit || net;

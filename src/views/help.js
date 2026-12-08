@@ -351,5 +351,147 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 4. 记忆功能：</b><br>无论是你设置的字数、句数，还是自定义的标点符号，系统都会自动保存。下次打开面板依然是你上次的配置。</div>
   `));
 
+
+  container.appendChild(createSection('🗑️ 16. 回收站：删除、恢复与彻底清理', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「🗑 回收站」进入。<br>② 找内容：可用顶部搜索框按名称过滤，或点「⇅ 排序」按删除时间 / 名称 / 大小排列。<br>③ 恢复单个：点该条右侧「恢复」，内容回到原位。<br>④ 恢复文件夹里的部分卡片：点该文件夹的「▸ 内容(N)」展开 → 勾选要恢复的子项（点行或勾选框）→ 点「批量恢复」；只恢复一张就直接点它右侧的「恢复」。<br>⑤ 批量处理：点「☑ 批量」→「全选 / 非全选」→「批量恢复」或「批量删除」→ 结束点「完成」。<br>⑥ 彻底删除：点「彻底删除」→ 弹窗里点「删除」确认（不可撤销）。<br>⑦ 全部清空：点底部「清空回收站」→ 确认框点「清空」。</div>
+    </div>
+
+    <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏点击「🗑 回收站」进入。所有被删除的文件夹、章节、卡片都会先进这里，<b>默认保留 30 天</b>，过期后由系统自动清理。刚删错的东西第一时间来这里找回来。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 逐项恢复 / 彻底删除：</b><br>每条记录右侧都有「恢复」和「彻底删除」两个按钮。<b>恢复</b>会把内容放回原来的位置；<b>彻底删除</b>不可撤销，会弹二次确认框，确认后从本机永久移除。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 删除文件夹时，里面的内容怎么办？</b><br>删除文件夹会连带把它内部的子文件夹、章节、卡片一起收进回收站，但<b>不会在列表里铺满一整屏</b>，而是收在该文件夹那一条里。点条目右侧的「▸ 内容(N)」即可展开，看到里面被删的每一张卡片和子文件夹。</div>
+
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
+      <b>📂 展开文件夹内容后，支持整套批量操作：</b><br>
+      - 顶部一排工具条：<b>全选 / 非全选 / 批量恢复 / 批量删除</b>，右侧实时显示「已选 N/M」。<br>
+      - 每个子项左侧有勾选框，<b>点整行也能勾选</b>；但点「恢复 / 彻底删除」按钮不会误触发勾选。<br>
+      - 每个文件夹各自记住自己的勾选状态，互不干扰；选中行会高亮。<br>
+      - 单独恢复某张卡片时，如果它的父文件夹还在回收站，会自动落到「未分类恢复的任务」，不会出现找不到主人的孤儿卡片。
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 顶栏三大工具：</b><br>
+      <b>☑ 批量</b>：进入多选模式，可全选 / 非全选 / 批量恢复 / 批量删除，完成后点「完成」退出。<br>
+      <b>⇅ 排序</b>：支持 6 种顺序——删除时间（最新 / 最旧优先）、名称（拼音 A-Z / Z-A）、大小（字数最多 / 最少优先）。<br>
+      <b>搜索框</b>：在回收站内按名称快速过滤。
+    </div>
+
+    <div style="margin-bottom: 8px; color: var(--danger);"><b>👉 清空回收站：</b><br>列表底部的「清空回收站」会永久删除全部内容，务必先确认没有需要找回的东西。清空后，展开状态和勾选记录也会一并重置。</div>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 为什么我新删的文件夹，展开后子项不全？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">旧数据只会显示<b>当时已经一起被删掉</b>的子项。把文件夹重新删一次，它内部的全部内容才会完整收入回收站。</div>
+    </details>
+  `));
+
+  container.appendChild(createSection('📑 17. 自定义大纲：卡片排版与层级管理', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 进入任意一个文件夹页面（大纲是文件夹页的功能）。<br>② 点顶部「查看/插入大纲」按钮，打开「📑 大纲管理」面板。<br>③ 点「+ 上级」新建顶层大纲；想放在某个大纲下面，先选中它再点「+ 子级」；平级则点「+ 同级」。<br>④ 输入大纲名称并确定。<br>⑤ 在弹出的选择器里先展开文件夹、点起始卡片作为「起点」。<br>⑥ 再点结尾卡片作为「终点」。<br>⑦ 到「📋 确认大纲包含范围」里勾选中间要包含的卡片（起终点已强制选中）→ 确认完成。<br>⑧ 以后想调整顺序：在文件夹页长按卡片拖动到新位置，松手即保存，大纲起止范围会自动跟着变。</div>
+    </div>
+
+    <div style="margin-bottom: 10px; color: var(--text-2);">大纲是文件夹页里的「卡片分组 + 排序」工具：把一段连续卡片圈成一个大纲，还能在大纲里再套子大纲，形成层级。入口在文件夹页的「查看/插入大纲」按钮。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 新建一个大纲（三步）：</b><br>
+      1. 在「📑 大纲管理」面板点 <b>+ 上级 / + 同级 / + 子级</b>，输入名称。<br>
+      2. 按提示<b>先选起点、再选终点</b>。选择器是一棵可展开的文件夹树，能看到所有文件夹和卡片，展开状态会记住。<br>
+      3. 在「📋 确认大纲包含范围」里勾选要包含的卡片，起点和终点强制选中，中间卡片按需挑选，确认即可。
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 起止点之外，还能精确圈定卡片：</b><br>大纲会记住起点到终点之间的所有卡片 ID。之后即使把终点卡片删掉，大纲里的其他卡片也不会跟着消失——系统会按记下来的 ID 精准抓取，而不是重新切范围。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 子大纲（大纲套大纲）：</b><br>先选中一个大纲节点，再点 <b>+ 子级</b>。创建子大纲时，可选范围会自动限定在父大纲圈住的那一段里，不会跨到别的大纲抢卡片。子大纲在侧边栏和文件夹页里都会以缩进层级显示。<b>如果子大纲里的卡片被删光了</b>，这个子大纲会自动取消，剩下的卡片归给父大纲，不留空壳。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 拖拽排版，边界自动跟随：</b><br>在文件夹页「📁 大纲内的卡片（长按拖拽调整顺序）」区域，长按卡片拖动即可换序。松手保存后，系统会<b>重新计算每个大纲的起止边界</b>——例如原本圈住 1~3，你把第 2 张拖到第 4 张后面，大纲范围会自动跟着顺延，不会错位。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 ⚙️ 管理面板（批量移动 / 复制）：</b><br>勾选「未归属大纲的游离卡片」，选择目标大纲后，可一次性<b>移入或复制</b>多张卡片；目标也可以选「🌐 设为顶级大纲」，把卡片从大纲里释放出来。适合整理大批量卡片。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 显隐与删除：</b><br>面板上的眼睛按钮可一键<b>显示 / 隐藏全部大纲</b>（只影响展示，不删数据）。删除大纲时只删大纲结构，<b>里面的卡片会保留下来变成游离卡片</b>，不会连卡片一起删掉。</div>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 主界面看得到大纲，侧边栏却是空的？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">已修复：早期在非文件夹页面创建的大纲没有绑定文件夹 ID，主界面照常显示，但侧边栏按文件夹严格过滤把它挡掉了。现在只要大纲本身没绑定文件夹、或它的卡片属于当前文件夹，侧边栏都会显示。<b>如果仍不显示，尝试刷新页面</b>让侧边栏重新读取。</div>
+    </details>
+  `));
+
+  container.appendChild(createSection('📄 18. 文档批量导入与 Word / Excel 联动', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「📄 文档导入」进入。<br>② 选模式：粘贴文字选「⁂ 一键批量解析文本」；直接读文件选「📊 Excel/Word 直导入（保留颜色字号）」；按标题生成层级选「📑 智能解析大纲」。<br>③ 若粘贴：在 Excel / Word 里复制好两列 → 回页面点「📥 粘贴」→ 要颜色字号选「带格式粘贴」，只要文字选「纯文本粘贴」；也可直接 Ctrl+V 贴进富文本框。<br>④ 选目标文件夹：在弹窗文件夹树里点目标行的「选它 →」；要新建就点「➕ 新建文件夹」→ 填名称、选父级 →「创建并选中」；不想归类就选「🌍 散落卡片」。<br>⑤ 点「🍉 立即解析并导入」，按行拆好的卡片就进文件夹了。</div>
+    </div>
+
+    <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏「📄 文档导入」进入，一次可以生成几十上百张卡片。导入前会先让你<b>选择导入到哪个文件夹</b>。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 四种导入模式，按需选：</b><br>
+      <b>⁂ 一键批量解析文本</b>：从 Excel / Word 复制两列文字直接粘贴，按行拆成卡片，最常用。<br>
+      <b>📑 智能解析大纲</b>：导入文件，按标题层级自动生成大纲结构。<br>
+      <b>📊 Excel/Word 直导入（保留颜色字号）</b>：直接选 .xlsx / .docx 文件读取，不依赖剪贴板。<br>
+      <b>📄 全部作为纯知识点</b>：导入到现有章节，每行当一张独立卡片。
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 选择导入到的文件夹：</b><br>弹窗里是完整的文件夹树，逐级缩进显示，每行点「选它 →」即可定为导入目标。顶部有「🌍 散落卡片（不选文件夹）」。底部「➕ 新建文件夹」可以输入名称、指定父级（根目录或某个现有文件夹），<b>创建并选中一步完成</b>，不用退出重来。</div>
+
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
+      <b>🎨 关于 Word / Excel 的格式：</b><br>
+      粘贴框是<b>富文本框</b>，贴进去是什么样，生成的卡片就是什么样，所见即所得。点「📥 粘贴」可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>：带格式会保留字体、颜色、字号、加粗、下划线、表格边框等可见样式，并把样式压平到每个文字上，卡片脱离原文件也能显示；纯文本只保留文字。<br>
+      <b>直导入 xlsx</b> 能读出颜色、字号、加粗、斜体、下划线；<b>docx 走语义转换</b>，只保留加粗 / 斜体 / 标题 / 列表这类结构格式，<b>纯颜色和字号会丢</b>——要颜色字号请走「带格式粘贴」或 xlsx 直导入。
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 两列内容怎么拆成「词语 + 解释」：</b><br>支持 Excel 复制的两列、Tab 制表符、竖线 <code>|</code>、<code>---</code> 分隔、连续多个空格等常见分隔方式，按行自动拆分，且<b>不会把 HTML 标签切断</b>。深度净化选项只清理行内空白，不影响换行和样式。</div>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 从 Excel 复制进来颜色 / 字号还是没显示？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">按 <code>F12</code> 打开控制台，输入 <code>copy(window.__kgRawPasteHtml)</code>，把抓到的原始 HTML 发给开发者，就能精确定位样式写法并补上。老版本 .xlsx（非 .xlsx 新格式）可能读不出来，建议另存为 .xlsx 后重试。</div>
+    </details>
+  `));
+
+  container.appendChild(createSection('🎯 19. 待复习管理（普通卡片复习）', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 点顶栏「🎯 去复习」、首页「待复习管理」，或首页顶部黄条「📌 今日待复习 N 个知识点」进入。<br>② 先看卡片正面（问题），想好答案后点「翻开答案」。<br>③ 用「⬆️ / ⬇️」切上一张 / 下一张；也可在序号框直接输入数字跳到指定卡片。<br>④ 复习完自评「记得 / 忘了」：记得会拉长下次间隔，忘了安排明天再来。<br>⑤ 批量改期：点「⚙️ 管理待复习」→ 勾选卡片 → 点「设为今天复习 / 设为明天复习」，或「从待复习排除」（之后可在顶部「恢复」）。</div>
+    </div>
+
+    <div style="margin-bottom: 10px; color: var(--text-2);">和错题本的「沉浸式重练」不同，这里是<b>所有知识点卡片</b>的复习队列。入口：顶栏「🎯 去复习」、首页「待复习管理」，或首页顶部黄条「📌 今日待复习 N 个知识点」。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 全屏复习：</b><br>打开后是全屏卡片，先只显示问题，点「翻开答案」看解释，用「⬆️ / ⬇️」切换上一张 / 下一张，也可以在序号框里直接输入数字跳转到指定卡片。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 ⚙️ 管理待复习（批量排期）：</b><br>勾选知识点后可批量设置下次复习日期：「设为今天复习」「设为明天复习」；也可以把卡片<b>从待复习中排除</b>（顶部会显示「⛔ 已从待复习排除」，旁边可「恢复」），或对已推迟的卡片「取消推迟」。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 自评影响间隔：</b><br>复习完自评「记得 / 忘了」，记得会拉长下次复习的间隔，忘了则重置为明天再来。配合卡片编辑页的错因标记，形成完整的复习闭环。</div>
+  `));
+
+  container.appendChild(createSection('📬 20. 速记收件箱与资料模板', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 速记：点顶栏「🌩️ 速记 / 📬 速记收件箱」。<br>② 在顶部输入框写一句话 → 按回车即存入，不打断当前操作；进去后可用「全选 / 全不选」批量整理。<br>③ 模板：点顶栏「📑 资料模板」→「➕ 新建模板」。<br>④ 填名称、分类、卡片正文、文字解释 → 点「保存模板」。<br>⑤ 正文用标记自动成结构：<code>## 章节：</code> 建章节、<code>### 知识点：</code> 建卡片、<code>解释：</code> 写解析、空行分隔。<br>⑥ 列表里可搜索、<b>全选 / 全不选 / 批量删除</b>，单条可「✏️ 编辑」或删除。</div>
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 📬 速记收件箱：</b><br>入口在顶栏「🌩️ 速记 / 📬 速记收件箱」，顶部输入框随时记一句话，回车即存，不会打断当前操作。适合先把零散想法扔进来，之后再统一整理成卡片。进入后可「全选 / 全不选」，批量处理。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 📑 资料模板：</b><br>入口在顶栏「📑 资料模板」。点「➕ 新建模板」填写名称、分类、卡片正文和文字解释；列表支持搜索、<b>全选 / 全不选 / 批量删除</b>，每条可「✏️ 编辑」或单独删除。</div>
+
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
+      <b>模板内容用简单标记自动生成结构：</b><br>
+      <code>## 章节：</code> 开头的是章节名，每个章节自动创建一个章节。<br>
+      <code>### 知识点：</code> 开头的是知识点内容，每行生成一个知识点。<br>
+      <code>解释：</code> 开头的是知识点的解释，可以省略。<br>
+      <b>空行</b>用于分隔不同知识点。
+    </div>
+  `));
+
+  container.appendChild(createSection('🧩 21. 图片 / PDF 合并页', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 从标注页或卡片附件进入「合并」页面。<br>② 点图片 / PDF 缩略图切换选中状态（再点一次取消），也可点「☑ 全选」。<br>③ 需要外部文件：点「从本地选择图片加入合并」或「从本地选择 PDF 加入合并」，导入后可挑模式。<br>④ 设置合并后的「宽度」、图片「间距」，并在「样式」里调胶带风格。<br>⑤ 点「生成并保存」，完成后选择后续操作。<br>⑥ 若某张缩略图显示「已丢失」，先恢复原文件再合并。</div>
+    </div>
+
+    <div style="margin-bottom: 10px; color: var(--text-2);">合并页用于把多张图片或 PDF 页面拼成一张长图 / 长页，方便打印和背诵。从标注或卡片附件进入「合并」页面。</div>
+    <div style="margin-bottom: 8px;"><b>👉 选择参与合并的文件：</b><br>点击图片 / PDF 缩略图即可切换选中状态，右上角可「从选择区移除」。支持「☑ 全选 / 全部取消」，也能「从本地选择图片加入合并」或「从本地选择 PDF 加入合并」，导入的文件可选择模式。</div>
+    <div style="margin-bottom: 8px;"><b>👉 排版参数：</b><br>可设置合并后的<b>宽度</b>、图片之间的<b>间距</b>，以及在「样式」里调整胶带风格。点「重置为知识点原有文件」可清空外部导入，恢复原状。</div>
+    <div style="margin-bottom: 8px;"><b>👉 生成：</b><br>调整满意后点「生成并保存」，完成后可选择后续操作。若某张图片的文件已丢失，缩略图会显示「已丢失」，需要先恢复原文件再合并。</div>
+  `));
+
   container.appendChild(el('div', { style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', marginTop: '20px', marginBottom: '40px' }, text: '资料复习' }));
 }
