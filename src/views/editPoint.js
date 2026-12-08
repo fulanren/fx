@@ -2746,20 +2746,11 @@ export function renderEditPoint({ params, query }) {
         const refreshAudios = () => {
           audioContainer.innerHTML = '';
           const audios = getAudiosForPoint(params.id);
-          if (audios.length === 0) {
-            audioContainer.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)', padding: '4px 0' }, text: '还没有录音' }));
-          } else {
-            const list = renderAudioList(audios, () => refreshAudios());
-            if (list) { list.style.padding = '0 0 8px'; audioContainer.appendChild(list); }
-          }
-          audioContainer.appendChild(el('div', { style: { marginTop: '4px' } }, [
-            el('button', {
-              class: 'btn btn-sm btn-primary', text: '🎙 口述背诵', onClick: async () => {
-                await audioRecorderModal({ pointId: params.id, name: '口述背诵' });
-                refreshAudios();
-              }
-            }),
-          ]));
+          const list = renderAudioList(audios, () => refreshAudios(), async () => {
+            await audioRecorderModal({ pointId: params.id, name: '口述背诵' });
+            refreshAudios();
+          });
+          if (list) { list.style.padding = '0 0 8px'; audioContainer.appendChild(list); }
         };
         refreshAudios();
       }

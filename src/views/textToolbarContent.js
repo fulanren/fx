@@ -1006,14 +1006,11 @@ export function createContentOps(api) {
         let startNode = sel.anchorNode;
         if (!startNode || !targetEditor.contains(startNode)) return toastError('请先在文字中点击鼠标放置光标');
 
-        // 修复：向上找到编辑器下的顶层块容器，而不是光标文本节点的直接父元素。
-        // 否则光标落在高亮/加粗等 <span> 里时，blockNode 只是该 span，
-        // fullText 与光标索引都局限在 span 内，导致按符号/句数/字数选不中。
-        let blockNode = startNode;
-        while (blockNode && blockNode.parentNode && blockNode.parentNode !== targetEditor) {
-          blockNode = blockNode.parentNode;
-        }
-        if (!blockNode || !blockNode.parentNode) blockNode = targetEditor;
+        // 始终以整个编辑器为基准：光标偏移(preRange)与文字映射(findAllTextNodes)
+        // 都基于 targetEditor 全文，才能跨过高亮/加粗 span 向后选。
+        // 之前向上走到"顶层块"，当 span 直接挂编辑器时会停在 span 上，
+        // 导致 fullText 只剩高亮内容 → 高亮中间只能选到高亮结束、高亮后面无法选中。
+        const blockNode = targetEditor;
 
         const fullText = blockNode.textContent || '';
         const preRange = document.createRange();

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="docx-page-size" content="A4">
+<title>资料复习系统 · 开发文档</title>
+<style>
+:root {
+  --typography-fontFamily-body: "SimSun", "宋体", serif;
+  --typography-fontFamily-heading: "SimHei", "黑体", "Microsoft YaHei", sans-serif;
+  --typography-fontFamily-mono: "Consolas", "Courier New", monospace;
+  --typography-fontSize-h1: 20pt;
+  --typography-fontSize-h2: 15pt;
+  --typography-fontSize-h3: 13pt;
+  --typography-fontSize-body: 12pt;
+  --typography-fontSize-small: 10.5pt;
+  --typography-fontSize-cover: 30pt;
+  --typography-fontSize-cover-sub: 14pt;
+  --typography-lineHeight-body: 1.6;
+  --typography-fontWeight-bold: 700;
+  --typography-fontWeight-normal: 400;
+  --layout-margin: 2.6cm;
+  --layout-contentWidth: 15.6cm;
+  --color-primary: #1565C0;
+  --color-text: #212121;
+  --color-muted: #616161;
+  --color-border: #E0E0E0;
+  --color-code-bg: #F2F4F7;
+  --color-quote-bg: #EEF4FB;
+  --color-th-bg: #E8EEF7;
+  --fs-h1: var(--typography-fontSize-h1);
+  --fs-h2: var(--typography-fontSize-h2);
+  --fs-h3: var(--typography-fontSize-h3);
+  --fs-body: var(--typography-fontSize-body);
+  --fs-small: var(--typography-fontSize-small);
+  --fs-cover: var(--typography-fontSize-cover);
+  --fs-cover-sub: var(--typography-fontSize-cover-sub);
+  --ff-heading: var(--typography-fontFamily-heading);
+  --ff-body: var(--typography-fontFamily-body);
+  --ff-mono: var(--typography-fontFamily-mono);
+  --lh-body: var(--typography-lineHeight-body);
+  --fw-bold: var(--typography-fontWeight-bold);
+  --fw-normal: var(--typography-fontWeight-normal);
+  --margin-page: var(--layout-margin);
+  --page-content-width: var(--layout-contentWidth);
+  --spacing-paragraph: 0.6em;
+  --spacing-section: 1.4em;
+  --spacing-block: 0.9em;
+}
+@page {
+  margin: var(--margin-page);
+  @bottom-center { content: "第 " counter(page) " 页"; }
+}
+@page cover { @bottom-center { content: none; } }
+section[role="cover"] { page: cover; }
+body {
+  max-width: var(--page-content-width);
+  margin-left: auto;
+  margin-right: auto;
+  font-family: var(--ff-body);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--color-text);
+}
+h1, h2, h3 { font-family: var(--ff-heading); font-weight: var(--fw-bold); color: var(--color-primary); }
+h1 { font-size: var(--fs-h1); margin-top: var(--spacing-section); margin-bottom: var(--spacing-block); }
+h2 { font-size: var(--fs-h2); margin-top: var(--spacing-block); margin-bottom: var(--spacing-paragraph); }
+h3 { font-size: var(--fs-h3); margin-top: var(--spacing-block); margin-bottom: var(--spacing-paragraph); }
+p { font-family: var(--ff-body); font-size: var(--fs-body); line-height: var(--lh-body); text-indent: 2em; margin: var(--spacing-paragraph) 0; }
+.cover-title { font-family: var(--ff-heading); font-size: var(--fs-cover); font-weight: var(--fw-bold); color: var(--color-primary); text-align: center; text-indent: 0; margin-top: 5cm; }
+.cover-sub { font-family: var(--ff-body); font-size: var(--fs-cover-sub); color: var(--color-muted); text-align: center; text-indent: 0; margin: var(--spacing-block) 0; }
+.cover-meta { font-family: var(--ff-body); font-size: var(--fs-body); color: var(--color-muted); text-align: center; text-indent: 0; line-height: 2; }
+.toc-title { font-family: var(--ff-heading); font-size: var(--fs-h1); font-weight: var(--fw-bold); color: var(--color-primary); text-align: center; text-indent: 0; margin-bottom: var(--spacing-section); }
+.toc-list, .toc-list ol, .toc-list ul { list-style: none; }
+.toc-list { font-family: var(--ff-body); font-size: var(--fs-body); line-height: 1.9; }
+.toc-list li { text-indent: 0; }
+.toc-list ol { margin-left: 1.5em; }
+.toc-list a { color: var(--color-text); text-decoration: none; }
+blockquote { border-left: 3px solid var(--color-primary); background: var(--color-quote-bg); padding: var(--spacing-paragraph); margin: var(--spacing-block) 0; }
+blockquote p { text-indent: 0; margin: 0; color: var(--color-muted); }
+pre { font-family: var(--ff-mono); font-size: var(--fs-small); background: var(--color-code-bg); padding: var(--spacing-paragraph); line-height: 1.4; white-space: pre-wrap; margin: var(--spacing-block) 0; }
+code { font-family: var(--ff-mono); font-size: var(--fs-small); background: var(--color-code-bg); }
+p code, li code, td code, h1 code, h2 code, h3 code { padding: 0 2px; }
+ul, ol { font-family: var(--ff-body); font-size: var(--fs-body); line-height: var(--lh-body); margin: var(--spacing-paragraph) 0; padding-left: 2em; }
+li { text-indent: 0; margin: 2px 0; }
+table { border-collapse: collapse; width: 100%; margin: var(--spacing-block) 0; font-family: var(--ff-body); font-size: var(--fs-small); }
+th, td { border: 1px solid var(--color-border); padding: 5px 7px; text-align: left; vertical-align: top; }
+th { background: var(--color-th-bg); font-weight: var(--fw-bold); color: var(--color-text); }
+td p { text-indent: 0; margin: 0; font-size: var(--fs-small); }
+.note { font-family: var(--ff-body); font-size: var(--fs-small); color: var(--color-muted); text-indent: 0; }
+</style>
+</head>
+<body>
+<section role="cover">
+<p class="cover-title">资料复习系统 · 开发文档</p>
+<p class="cover-sub">资料复习系统 · 项目文档</p>
+<p class="cover-meta">适用版本：以 <code>sw.js</code> 的 <code>VERSION</code> 为准（当前 <code>v1</code>）<br>文档生成日期：2026-12-09<br>项目根目录：<code>D:\fx</code></p>
+</section>
+<section role="cover">
+<nav class="doc-toc" aria-label="文档目录">
+<p class="toc-title">目录</p>
+<ol class="toc-list">
+<li><a href="#sec-1">1. 项目概述</a>
+<ol>
+<li><a href="#sec-2">1.1 定位</a></li>
+</ol>
+<ol>
+<li><a href="#sec-3">1.2 核心特征</a></li>
+</ol>
+<ol>
+<li><a href="#sec-4">1.3 技术栈</a></li>
+</ol>
+</ol></li>
+<li><a href="#sec-5">2. 目录结构</a>
+</ol></li>
+<li><a href="#sec-6">3. 启动与部署</a>
+<ol>
+<li><a href="#sec-7">3.1 本地开发</a></li>
+</ol>
+<ol>
+<li><a href="#sec-8">3.2 线上部署（GitHub Pages / Cloudflare Pages 等）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-9">3.3 版本发布流程（关键）</a></li>
+</ol>
+</ol></li>
+<li><a href="#sec-10">4. 架构分层与核心机制</a>
+<ol>
+<li><a href="#sec-11">4.1 启动流程（<code>main.js</code> → <code>boot()</code>）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-12">4.2 路由（<code>router.js</code>）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-13">4.3 数据模型</a></li>
+</ol>
+<ol>
+<li><a href="#sec-14">4.4 状态管理与保存</a></li>
+</ol>
+<ol>
+<li><a href="#sec-15">4.5 撤销/重做（<code>textToolbarContent.js</code>）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-16">4.6 富文本工具栏（三件套）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-17">4.7 搜索（<code>search.js</code> + <code>searchEngine.js</code>）</a></li>
+</ol>
+<ol>
+<li><a href="#sec-18">4.8 剪贴板策略</a></li>
+</ol>
+<ol>
+<li><a href="#sec-19">4.9 Service Worker（<code>sw.js</code>）</a></li>
+</ol>
+</ol></li>
+<li><a href="#sec-20">5. 关键业务流程</a>
+<ol>
+<li><a href="#sec-21">5.1 卡片编辑与保存</a></li>
+</ol>
+<ol>
+<li><a href="#sec-22">5.2 删除与恢复</a></li>
+</ol>
+<ol>
+<li><a href="#sec-23">5.3 导入导出</a></li>
+</ol>
+<ol>
+<li><a href="#sec-24">5.4 主题</a></li>
+</ol>
+</ol></li>
+<li><a href="#sec-25">6. 开发约定与维护</a>
+<ol>
+<li><a href="#sec-26">6.1 硬性约定</a></li>
+</ol>
+<ol>
+<li><a href="#sec-27">6.2 语法校验</a></li>
+</ol>
+<ol>
+<li><a href="#sec-28">6.3 已知约束 / 风险点</a></li>
+</ol>
+</ol></li>
+<li><a href="#sec-29">7. 附录</a>
+<ol>
+<li><a href="#sec-30">7.1 store.js 公开 API 分类速查</a></li>
+</ol>
+<ol>
+<li><a href="#sec-31">7.2 命名规范</a></li>
+</ol>
+</li>
+</ol></nav>
+</section>
+<section role="body" data-page-restart="1" data-margin-top="2.6cm" data-margin-bottom="2.6cm" data-margin-left="2.6cm" data-margin-right="2.6cm">
+<h1 id="sec-1">1. 项目概述</h1>
+<h2 id="sec-2">1.1 定位</h2>
+<p>一款<strong>纯前端、离线可用</strong>的个人知识管理与复习系统，面向考研/考公等备考场景。集「无限层级文件夹 + 卡片 + 富文本编辑 + PDF/Word/Excel 导入 + 图片标注 + OCR + 间隔复习 + 错题本 + PWA 安装」于一体。</p>
+<h2 id="sec-3">1.2 核心特征</h2>
+<ul><li><strong>无后端</strong>：所有业务数据存浏览器（localStorage 结构化数据 + IndexedDB 二进制资源），不上传服务器。</li><li><strong>零构建</strong>：原生 ES Module，浏览器直接加载 <code>.js</code>，无需 npm / webpack / vite。</li><li><strong>PWA</strong>：Service Worker 预缓存应用外壳，首次联网后断网可正常使用；可安装到桌面。</li><li><strong>数据可携带</strong>：支持全量 ZIP 导出/导入、每日自动快照、回收站 30 天保留。</li></ul>
+<h2 id="sec-4">1.3 技术栈</h2>
+<table><thead><tr><th>层</th><th>技术</th></tr></thead><tbody><tr><td>结构</td><td>原生 HTML + ES Module（<code>type=&quot;module&quot;</code>）</td></tr><tr><td>样式</td><td>单文件 <code>assets/styles/main.css</code>，CSS 变量驱动主题</td></tr><tr><td>数据（结构化）</td><td><code>localStorage</code>（键统一 <code>kg_</code> 前缀）</td></tr><tr><td>数据（二进制）</td><td><code>IndexedDB</code> 数据库 <code>kaogong_db</code>（版本 4）</td></tr><tr><td>离线</td><td>Service Worker（<code>sw.js</code>），CacheStorage，NetworkFirst / CacheFirst 混合策略</td></tr><tr><td>路由</td><td>自研 hash 路由（<code>src/router.js</code>）</td></tr><tr><td>第三方库</td><td>PDF.js、pdf-lib、Tesseract.js(OCR)、JSZip、Mammoth、jsPDF、html2canvas、html2pdf、html-docx-js、KaTeX（见 <code>index.html</code> CDN 引入）</td></tr></tbody></table>
+<h1 id="sec-5">2. 目录结构</h1>
+<pre>D:\fx
+├── index.html              # 应用外壳：DOM 骨架 + CDN 依赖 + 主模块入口 + SW 注册
+├── manifest.json           # PWA 清单（name / icons / standalone / 主题色）
+├── sw.js                   # Service Worker：预缓存 + 运行时缓存 + 版本管理
+├── start.bat               # Windows 一键启动（python -m http.server 8080）
+├── start.command           # macOS 启动脚本
+├── assets/
+│   ├── styles/main.css     # 全站样式
+│   └── icons/              # PWA 图标 192 / 512
+├── vendor/                 # 第三方库的本地副本（离线兜底，路径见 sw.js）
+└── src/
+    ├── main.js             # ★ 应用入口：boot 初始化、顶栏工具、路由注册、全局状态
+    ├── router.js           # hash 路由：register / navigate / render / 页面 cleanup
+    ├── store.js            # ★ 业务状态中枢：CRUD、回收站、统计、批量操作、保存状态
+    ├── db.js               # IndexedDB 封装：图片/音频/PDF/备份等二进制仓储
+    ├── autosave.js         # 编辑器草稿自动保存与恢复
+    ├── migrate.js          # 数据迁移、过期草稿/回收站清理、自动快照
+    ├── ui/                 # 通用 UI 组件（无业务）
+    │   ├── toast.js confirm.js theme.js shortcuts.js
+    │   ├── attachmentModal.js mergeModal.js colorPicker.js
+    │   ├── dataDoctor.js sortable.js speech.js pomodoro.js
+    │   ├── reminder.js patternCrop.js
+    ├── utils/              # 纯工具函数
+    │   ├── dom.js id.js date.js platform.js richtext.js richimg.js
+    │   ├── searchEngine.js emojiReplacer.js deps.js pdfQuality.js
+    │   ├── canvas.js outlineStore.js migrateBase64.js
+    └── views/              # ★ 页面与功能模块（约 50 个）
+        ├── home.js         # 首页/侧边栏树
+        ├── chapter.js      # 文件夹详情（卡片列表、复习入口）
+        ├── chapterCard.js / chapterReview.js
+        ├── editPoint.js    # 卡片编辑器（最大模块之一）
+        ├── textToolbar.js / textToolbarContent.js / textToolbarPanels.js
+        │                   # 富文本工具栏（三件套：骨架 / 内容操作 / 面板构建）
+        ├── search.js       # 全局搜索 + 文件夹内搜索
+        ├── review.js       # 普通复习
+        ├── recycle.js      # 回收站
+        ├── settings.js / settingsExport.js / settingsImport.js
+        ├── importDoc.js / docImport.js / batchImport.js / pdfImport*.js
+        ├── annotator*.js   # 标注画板（分层：paper/tape/text/shared）
+        ├── pdfViewer*.js   # PDF 阅读器（主程序 / 动作 / 工具）
+        ├── help.js         # 帮助中心（21 节，含帮助内搜索）
+        └── ...             # inbox/errorBook/countdown/template/stats/ankiExport 等</pre>
+<blockquote><p>模块规模：全项目约 5.2 万行 JS。设计上「一个文件 = 一个页面或一组内聚功能」，通过 ES Module 的 <code>import</code> 复用，<code>views/</code> 之间避免直接互相依赖，共享逻辑上提到 <code>store.js</code> / <code>ui/</code> / <code>utils/</code>。</p></blockquote>
+<h1 id="sec-6">3. 启动与部署</h1>
+<h2 id="sec-7">3.1 本地开发</h2>
+<pre>:: Windows：双击 start.bat
+python -m http.server 8080
+:: 浏览器打开 http://localhost:8080</pre>
+<blockquote><p>⚠️ 不要直接双击 <code>index.html</code>（<code>file://</code> 协议）：ES Module 跨域会被拦，且 <code>isSecureContext=false</code> 导致 Service Worker 不注册、IndexedDB 行为受限。</p></blockquote>
+<h2 id="sec-8">3.2 线上部署（GitHub Pages / Cloudflare Pages 等）</h2>
+<ol><li>整个目录作为静态站点发布，保持相对路径。</li><li>必须 HTTPS（Service Worker 仅在安全上下文注册）。</li><li>若部署在子目录（如 <code>/fx/</code>），<code>sw.js</code> 用 <code>self.location</code> 解析路径，已兼容；<code>manifest.json</code> 的 <code>start_url</code>/<code>scope</code> 用 <code>./</code>。</li><li><strong>不需要 Cloudflare Workers</strong>：纯静态托管即可，Cloudflare 只用于加速/自定义域名。</li></ol>
+<h2 id="sec-9">3.3 版本发布流程（关键）</h2>
+<ol><li>修改任意 JS/CSS 后，<strong>必须</strong>把 <code>sw.js:23</code> 的 <code>const VERSION = &#x27;vN&#x27;</code> 加一号。</li><li>缓存名由它派生：<code>PRECACHE = &#x27;kg-shell-vN&#x27;</code>、<code>RUNTIME = &#x27;kg-runtime-vN&#x27;</code>。</li><li>新 SW 安装 → <code>activate</code> 删除旧缓存 → <code>clients.claim()</code> 接管；页面右下角出现「发现新版本 / 立即刷新」黄条。</li><li>若从高版本号回退（如 v4→v1），老用户可能命中同名旧缓存，需 <code>Ctrl+F5</code> 硬刷新一次。</li></ol>
+<h1 id="sec-10">4. 架构分层与核心机制</h1>
+<h2 id="sec-11">4.1 启动流程（<code>main.js</code> → <code>boot()</code>）</h2>
+<pre>1. migrate()                  数据迁移（旧格式 → 新格式）
+2. store.autoCleanRecycleBin() 回收站过期清理（30 天）
+3. migrateImageNames()         图片文件名统一
+4. db.storageSelfCheck()       存储自检，失败则显示错误页并中止
+5. navigator.storage.persist() 申请持久化存储
+6. cleanExpiredDrafts()        清理过期草稿
+7. initTheme()                 主题初始化（唯一真相源 ui/theme.js）
+8. ensurePdfJs()               PDF.js worker 预热（指向本地 vendor）
+9. 5 秒后 autoSnapshot()       每日自动快照
+10. 注册路由 + startRouter()   渲染首个页面</pre>
+<p>全局还挂了 <code>window.addEventListener(&#x27;error&#x27;)</code>，捕获未处理异常 → 弹「页面发生了一点小错误」toast（跨域 <code>Script error.</code> 忽略）。</p>
+<h2 id="sec-12">4.2 路由（<code>router.js</code>）</h2>
+<ul><li>hash 路由，格式 <code>#/path/:id?query=xx</code>。</li><li><code>register(path, handler)</code> 把 <code>:param</code> 编译成正则；<code>render()</code> 解析 query 为对象传给 handler <code>{ params, query }</code>。</li><li><strong>页面 cleanup 机制</strong>：handler 可返回一个函数，路由在切换页面前调用，用于解绑事件、移除面板（防内存泄漏与面板叠加）。</li><li>兼容旧路由：<code>#/chapter/:id</code> 自动 replace 到 <code>#/folder/:id</code>。</li></ul>
+<p><strong>完整路由表</strong>（<code>main.js:212-230</code>）：</p>
+<table><thead><tr><th>路由</th><th>页面</th></tr></thead><tbody><tr><td><code>/</code></td><td>首页</td></tr><tr><td><code>/folder/:taskId</code></td><td>文件夹详情</td></tr><tr><td><code>/edit-task/:id</code> / <code>/edit-chapter/:id</code> / <code>/edit-point/:id</code></td><td>新建/编辑</td></tr><tr><td><code>/review</code></td><td>复习</td></tr><tr><td><code>/trash</code></td><td>回收站</td></tr><tr><td><code>/search</code></td><td>全局搜索</td></tr><tr><td><code>/inbox</code></td><td>速记收件箱</td></tr><tr><td><code>/annotate/:id</code></td><td>标注画板</td></tr><tr><td><code>/composer</code></td><td>合成/合并</td></tr><tr><td><code>/settings</code> / <code>/help</code></td><td>设置 / 帮助</td></tr><tr><td><code>/template</code> / <code>/countdown</code> / <code>/error-book</code></td><td>模板 / 倒计时 / 错题本</td></tr><tr><td><code>/pdf-viewer/:id</code> / <code>/upload-pdf/:id</code></td><td>PDF 阅读 / 上传</td></tr><tr><td><code>/resources</code></td><td>资源总览</td></tr></tbody></table>
+<h2 id="sec-13">4.3 数据模型</h2>
+<p><strong>localStorage 键</strong>（<code>store.js</code> 的 <code>K</code>，均以 <code>kg_</code> 前缀）：</p>
+<table><thead><tr><th>键</th><th>内容</th></tr></thead><tbody><tr><td><code>kg_tasks</code></td><td>文件夹（支持 <code>parentId</code> 无限嵌套）</td></tr><tr><td><code>kg_chapters</code></td><td>章节（按 <code>taskId</code> 反向绑定任务）</td></tr><tr><td><code>kg_points</code></td><td>卡片（内容、解释、归属、复习参数、<code>deletedAt</code> 软删标记）</td></tr><tr><td><code>kg_recycle_bin</code></td><td>回收站条目（含 <code>expireAt</code> 30 天）</td></tr><tr><td><code>kg_streak</code> / <code>kg_last_review_at</code></td><td>连续复习天数 / 上次复习时间</td></tr><tr><td><code>kg_patterns</code></td><td>胶带图案</td></tr><tr><td><code>kg_settings</code> / <code>kg_theme</code></td><td>设置 / 主题（主题优先读 <code>kg_theme</code>）</td></tr><tr><td><code>kg_history_*</code></td><td>撤销/重做历史栈（500 步上限、3 天逐条过期）</td></tr><tr><td><code>kg_topbar_prefs</code> / <code>kg_sidebar_config</code></td><td>顶栏工具偏好 / 侧栏配置</td></tr><tr><td><code>kg_custom_seps</code> / <code>kg_sentence_seps</code></td><td>智能选择的自定义符号</td></tr><tr><td><code>kg_last_backup_at</code></td><td>上次一键备份时间（黄条提醒用）</td></tr></tbody></table>
+<p><strong>IndexedDB <code>kaogong_db</code>（v4）object stores</strong>（<code>db.js</code>）： <code>images</code>、<code>patterns</code>、<code>audios</code>、<code>audio_chunks</code>、<code>ocr_cache</code>、<code>backups</code>、<code>attachments</code>、<code>versions</code>、<code>pdfs</code>。以 <code>id</code> 为键，图片另有内存缓存 <code>imageCache</code>（Map）。</p>
+<p><strong>实体归属关系</strong>：</p>
+<pre>task(文件夹) ──parentId──&gt; task        （无限层级）
+point(卡片) ──taskId──&gt; task           （主归属，新版）
+point(卡片) ──chapterId──&gt; chapter      （兼容旧数据）
+chapter ──taskId──&gt; task</pre>
+<blockquote><p>关键约定：判断卡片归属<strong>优先 <code>taskId</code></strong>，<code>chapterId</code> 仅作旧数据兼容。孤儿卡片 = <code>taskId</code> 指向软删/不存在文件夹。</p></blockquote>
+<h2 id="sec-14">4.4 状态管理与保存</h2>
+<ul><li><code>store.js</code> 提供 <code>read/write</code>（同步 localStorage）、<code>get*/add*/update*/delete*</code> 全量 CRUD、<code>subscribe/notify</code> 订阅。</li><li><strong>保存状态机</strong>：<code>setSaveStatus(&#x27;saved&#x27;|&#x27;saving&#x27;|&#x27;failed&#x27;)</code>，<code>onSaveStatus</code> 订阅，UI 显示保存指示。</li><li><strong>防抖写盘</strong> <code>scheduleWrite</code>（200ms）：高频操作合并；<code>flushNow/flushAll</code> 强制落盘。</li><li>编辑器通过 <code>autosave.js</code> 存草稿，进入编辑页若有草稿会弹窗询问恢复/放弃。</li></ul>
+<h2 id="sec-15">4.5 撤销/重做（<code>textToolbarContent.js</code>）</h2>
+<ul><li>历史栈上限 <strong>500</strong> 步，每条带 <code>ts</code> 时间戳，加载时逐条剔除超过 <strong>3 天</strong>的记录并回退索引。</li><li>全局通过 <code>window.doUndoGlobal()</code> / <code>window.doRedoGlobal()</code> 暴露给工具栏按钮。</li></ul>
+<h2 id="sec-16">4.6 富文本工具栏（三件套）</h2>
+<table><thead><tr><th>文件</th><th>职责</th></tr></thead><tbody><tr><td><code>textToolbar.js</code></td><td>骨架：按钮创建（含长按 tooltip）、面板开关、历史守卫、组装顺序</td></tr><tr><td><code>textToolbarContent.js</code></td><td>内容操作工厂：全选/复制/粘贴/剪切、智能选择、历史、链接</td></tr><tr><td><code>textToolbarPanels.js</code></td><td>面板构建器：字号/行距/对齐/主题/颜色/符号/文字修饰</td></tr></tbody></table>
+<p><strong>面板开关约定</strong>：所有面板都是 <code>.edit-point-panel</code>（fixed 定位）；<code>showPanelAtBtn(panel, btn, builder)</code> 负责定位与 toggle，<code>closePanels()</code> 统一隐藏。⚠️ 已移除 history.pushState 占位守卫（曾导致快速切换时状态卡死），现仅靠 <code>pointerdown</code> 点外部 + 返回键 <code>popstate</code> 关闭。</p>
+<p><strong>智能选择</strong>（<code>applySelection</code>）：按符号/句数/字数从光标向后选。⚠️ <code>blockNode</code> 必须取光标所在的<strong>顶层块容器</strong>（向上走到 <code>parentNode === targetEditor</code>），不能取文本节点的直接父元素——否则光标在高亮/加粗 <code>&lt;span&gt;</code> 内时范围被局限在 span 里，选不中。</p>
+<h2 id="sec-17">4.7 搜索（<code>search.js</code> + <code>searchEngine.js</code>）</h2>
+<ul><li>全局搜索：建索引后按关键词匹配任务/章节/卡片，分组高亮显示。</li><li>归属路径 <code>pointPath()</code>：优先 <code>taskId</code> 文件夹并向上拼父级路径，兼容 <code>chapterId</code>，都没有才「散落卡片」。</li><li>文件夹内搜索 <code>openFolderSearch(folderId, folderName)</code>：递归收集本文件夹及所有子文件夹建索引，与全局搜索共用 <code>renderResultGroups</code>。</li><li>结果紧凑渲染：<code>padding 7px / margin 0 / 细分隔线</code>；跳转统一 <code>#/folder/:id</code> 与 <code>#/edit-point/:id?highlight=</code>。</li></ul>
+<h2 id="sec-18">4.8 剪贴板策略</h2>
+<ul><li>应用内复制：优先 <code>navigator.clipboard</code>，失败降级。</li><li>外部复制带格式粘贴：先查 <code>clipboard-read</code> 权限；授权则静默读取，未授权提示 <code>Ctrl+V</code> 并监听 <code>paste</code> 事件读 <code>text/html</code>。</li><li>编辑器粘贴（iframe）：捕获阶段监听 + <code>stopImmediatePropagation()</code>。</li></ul>
+<h2 id="sec-19">4.9 Service Worker（<code>sw.js</code>）</h2>
+<table><thead><tr><th>场景</th><th>策略</th></tr></thead><tbody><tr><td>导航请求</td><td>NetworkFirst，断网回落 <code>index.html</code></td></tr><tr><td>应用代码/CSS（<code>src/</code>、<code>assets/</code>）</td><td>NetworkFirst，改了立即生效，断网读缓存</td></tr><tr><td>vendor / 字体 / wasm / 语言包</td><td>CacheFirst（体积大、少变）</td></tr><tr><td>跨源残留请求</td><td>Stale-While-Revalidate</td></tr><tr><td>非 GET</td><td>直接放行</td></tr></tbody></table>
+<p><code>RUNTIME_MAX = 500</code>，超出按先进先出清理。预缓存清单 <code>SHELL</code> 逐个 <code>add + catch</code>，缺文件只跳过不回滚。</p>
+<h1 id="sec-20">5. 关键业务流程</h1>
+<h2 id="sec-21">5.1 卡片编辑与保存</h2>
+<pre>进入 #/edit-point/:id
+ → 若在草稿 → 弹窗询问恢复/放弃
+ → 渲染表单 + 两个 contenteditable（内容 / 解释）+ 富文本工具栏
+ → blur / input → queueSave() 防抖写 store → 更新 kg_points
+ → 图片/OCR 导入 → IndexedDB images → 插入 &lt;img&gt;
+ → 离开路由 → cleanup 解绑、移除面板</pre>
+<h2 id="sec-22">5.2 删除与恢复</h2>
+<ul><li><strong>软删</strong>：<code>deletedAt</code> 标记，进入回收站；到期 <code>expireAt</code>（30 天）自动清除。</li><li><strong>彻底删除</strong>（<code>purgeRecycle</code>）：物理删除任务/章节时，级联删除其下卡片、清理大纲引用 <code>cleanOutlinesForDeletedPoints()</code>、清理孤儿图片 <code>cleanOrphanImages()</code>。</li><li><strong>孤儿卡片清理</strong>（<code>purgeOrphanPoints</code>）：与 UI 同判定——<code>taskId</code> 不指向未软删文件夹的未删除卡片，一键清理不可恢复（UI 引导先「一键备份」）。</li></ul>
+<h2 id="sec-23">5.3 导入导出</h2>
+<ul><li><strong>导出</strong>：<code>settingsExport.js</code> 一键全量 ZIP（含 <code>kg_points</code> 整包），写 <code>kg_last_backup_at</code>。</li><li><strong>导入</strong>：<code>settingsImport.js</code> 安全合并（同名加序号）；<code>importDoc.js</code> 支持 Word/Excel 保真（mammoth / <code>parseXlsxFile</code>，<code>cell.html</code> + <code>innerHTML</code> 保留字号颜色）；文件导入三模式有预览+确认；PDF 导入多模式（文字层 / OCR / 图片）。</li></ul>
+<h2 id="sec-24">5.4 主题</h2>
+<ul><li><code>ui/theme.js</code> 是唯一真相源：<code>currentTheme()</code> 优先读 <code>kg_theme</code>，其次 <code>kg_settings.theme</code>，默认 <code>system</code>。</li><li>顶栏按钮调 <code>toggleTheme()</code>，设置页标签动态显示。⚠️ 不要绕过 theme.js 直接写 localStorage。</li></ul>
+<h1 id="sec-25">6. 开发约定与维护</h1>
+<h2 id="sec-26">6.1 硬性约定</h2>
+<ol><li><strong>改代码必升 <code>sw.js</code> 的 <code>VERSION</code></strong>，否则用户读旧缓存（"改了没生效"第一嫌疑）。</li><li><strong>不要覆盖用户原文件</strong>：给出「文件路径 + 行号/锚点 + 旧片段 + 新片段」的局部替换，用户自行粘贴；仅在用户明确说"直接写进去"时才修改真实文件。</li><li><strong>冲突规则</strong>：以基线文档 <code>D:\fx历史代码\新建 文本文档 - 副本 - 副本.txt</code> 中<strong>后出现的为准</strong>（last-one-wins）。</li><li>拆分文件的产物默认放工作区 <code>WBsplit_output\</code>，由用户决定何时覆盖。</li><li>工具栏面板按钮回调用 <code>() =&gt; fn()</code> 包一层，避免 TDZ / 裸调用报错。</li><li><code>contenteditable</code> 元素没有 <code>value</code> / <code>setSelectionRange</code>，选中文本用 <code>TreeWalker</code> + <code>Range</code> + <code>getSelection().addRange()</code>。</li></ol>
+<h2 id="sec-27">6.2 语法校验</h2>
+<p>每次改动后执行：</p>
+<pre>node --check src/xxx.js
+# 全项目扫描
+find . -name &#x27;*.js&#x27; -not -path &#x27;./node_modules/*&#x27; -not -path &#x27;./.git/*&#x27; | while read f; do node --check &quot;$f&quot; || echo &quot;错误: $f&quot;; done</pre>
+<h2 id="sec-28">6.3 已知约束 / 风险点</h2>
+<ul><li><code>file://</code> 协议下 SW 与部分存储能力不可用，必须 HTTP(S)。</li><li>从高版本号降回低版本号（如 v4→v1）可能命中同名旧缓存，需硬刷新。</li><li><code>vendor/</code> 目录需随项目一起部署，否则预缓存跳过、离线 PDF/OCR 可能失效。</li><li>帮助中心（<code>help.js</code>）是面向用户的功能说明，与本目录文档互为补充：改功能时两处都要同步。</li></ul>
+<h1 id="sec-29">7. 附录</h1>
+<h2 id="sec-30">7.1 store.js 公开 API 分类速查</h2>
+<ul><li><strong>CRUD</strong>：<code>getTasks/getTask/createTask/updateTask/deleteTask/copyTask/moveTask/mergeTasks/reorderTasks</code>；<code>getChapters/...</code>；<code>getPoints/getPoint/createPoint/updatePoint/deletePoint/batch*Points/mergePoints/reorderPoints/ratePoint/snoozePoint/excludePoint</code>。</li><li><strong>回收站</strong>：<code>pushRecycle/getRecycleBin/restoreRecycle/purgeRecycle/restoreRecycleChild/purgeRecycleChild/getRecycleChildren/emptyRecycle/autoCleanRecycleBin</code>。</li><li><strong>统计/复习</strong>：<code>getStats/getStreak/getDuePoints/getErrorStats/incrementErrorCount/settleExamCountdown</code>。</li><li><strong>资源</strong>：<code>addImageToPoint/removeImageFromPoint/addCompositeToPoint/deleteImageAssets/addAttachment/removeAttachment/getAttachments</code>；<code>addPattern/removePattern/getPatterns/saveTape/getTape/saveLayerOrder/getLayerOrder</code>。</li><li><strong>设置/其他</strong>：<code>getSettings/updateSettings/getSidebarConfig/updateSidebarConfig/getInbox/addInbox/consumeInbox/deleteInbox/getTemplates/addTemplate/deleteTemplate/saveTemplates/searchAll/pasteData/purgeOrphanPoints/cleanOrphanImages</code>。</li></ul>
+<h2 id="sec-31">7.2 命名规范</h2>
+<ul><li>localStorage 键：<code>kg_</code> 前缀 + 小写下划线。</li><li>工具函数：小驼峰；组件构建器：<code>build*/create*</code>。</li><li>路由：<code>#/模块/:参数?query</code>。</li><li>SW 缓存：<code>kg-shell-vN</code> / <code>kg-runtime-vN</code>。</li></ul>
+<p class="note">— 文档结束 —</p>
+</section>
+</body>
+</html>
