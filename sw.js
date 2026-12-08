@@ -20,7 +20,7 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v8';                  // <- 每次发版手动 +1，这里是唯一要改的地方
+const VERSION = 'v1';                  // <- 每次发版手动 +1，这里是唯一要改的地方
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清

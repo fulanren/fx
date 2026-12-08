@@ -156,7 +156,7 @@ export function renderHelp() {
   `));
 
   container.appendChild(createSection('🖼️ 4. 附件、PDF 与多模态录入', `
-    <div style="margin-bottom: 8px;"><b>👉 多源极速录入：</b><br>点击输入框右侧的 <code>📷</code>，支持<b>拍照识别</b>、<b>选相册图</b>、或<b>从 PDF 选页提取</b>。系统自动 OCR 提取文字并插入输入框。</div>
+    <div style="margin-bottom: 8px;"><b>👉 多源极速录入：</b><br>点击输入框右侧的 <code>📷</code>，支持<b>拍照识别</b>、<b>选相册图</b>、或<b>从 PDF 选页提取</b>。系统自动 OCR 提取文字并插入输入框。<br><span style="color:var(--danger)">⚠️ 离线注意：OCR 的语言包和识别引擎体积较大，不随页面预缓存。<b>第一次使用 OCR 前必须先联网用一次</b>，让它下载并落盘，之后断网才能识别（详见第 10 节「离线使用说明」）。</span></div>
     <div style="margin-bottom: 8px;"><b>👉 画质自由选择：</b><br>导入 PDF 时可以自由选择清晰度（超清/高清/标准/流畅），流畅模式能大幅减少平板卡顿。</div>
     <div style="margin-bottom: 8px;"><b>👉 图文附件管理：</b><br>支持批量上传、重名自动加后缀、图片自动压缩、视图切换、批量移动、导出 ZIP、批量删除。</div>
     <div style="margin-bottom: 8px;"><b>👉 PDF 高级阅读：</b><br>支持双指缩放、单双页、全屏。支持大纲与书签自动顺延页码。支持框选截图、划词提取、插入新页面（横线/方格/答题卡）。</div>
@@ -235,6 +235,15 @@ export function renderHelp() {
       去桌面点击打开那个新建的图标：<br>
       - <b>如果是真的 PWA App：</b>打开后，顶部<b>没有</b>浏览器的地址栏、没有底部的浏览器黑边、没有任何多余按钮，直接全屏展示你的系统。<br>
       - <b>如果只是普通书签快捷方式：</b>打开后，顶部依然有网址栏。这说明你用的这款平板自带浏览器阉割了 PWA 全屏功能。<br>
+    </div>
+
+    <div style="margin-bottom: 8px; margin-top: 16px; border-top: 1px dashed rgba(0,0,0,.1); padding-top: 16px;">
+      <b>👉 离线使用说明（重要，请先看一遍）：</b><br>
+      系统用 Service Worker（SW）把<b>页面、代码、样式</b>缓存到本地，联网打开过一次后，断网也能正常打开、录卡片、做标注、导入导出。<br>
+      1. <b>首次必须联网打开一次并刷新一次</b>，SW 才完成安装和预缓存；F12 → Application → Service Workers 显示 <code>Activated</code> 即成功。<br>
+      2. <b>⚠️ OCR 是唯一例外：</b>拍照识别用的<b>语言包和 wasm 引擎体积很大（20–40MB）</b>，为避免安装失败和设备存储吃紧，SW <b>故意不预缓存</b>它们。所以<b>联网状态下先成功用一次 OCR</b>（拍一张图识别一次），让它下载并存入本地缓存，之后断网才能正常识别。换设备或清理站点缓存后，同样需要重新联网用一次。<br>
+      3. <b>数据按域名隔离：</b>换网址（例如从 <code>localhost</code> 换到 <code>github.io</code>）等于全新空库，旧数据不会自动跟过去，请用「设置 → 导出数据 ZIP / 导入」搬家。<br>
+      4. 手机/平板断网识别失败时，先检查是不是第 2 点没做——这是最常见的原因，不是功能坏了。
     </div>
   `));
 
@@ -322,7 +331,7 @@ export function renderHelp() {
     </details>
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">🔧 第 3 步　让 Service Worker 缓存失效（PWA 卡旧代码就在这）</summary>
-      <div style="padding: 10px 14px; line-height: 1.8;">三选一：<br>① <b>最正规</b>：改 <code>sw.js</code> 里的缓存版本号，把 <code>CACHE_NAME</code> 从 <code>v6</code> 改成 <code>v7</code>，新 SW 接管后自动删旧缓存。<br>② <b>最快捷</b>：F12 → Console 跑 <code>kgRefreshNoDataLoss()</code>（只注销 SW + 清空 CacheStorage，明确不动数据）。<br>③ <b>调试用</b>：F12 → Network 勾选 <b>Update on reload</b> 和 <b>Disable cache</b>，再 <code>Ctrl+Shift+R</code>。</div>
+      <div style="padding: 10px 14px; line-height: 1.8;">三选一：<br>① <b>最正规</b>：改 <code>sw.js</code> 里的缓存版本号 <code>VERSION</code>（当前从 <code>v1</code> 开始，每次发版 +1，如 <code>v1</code>→<code>v2</code>），新 SW 接管后会自动删掉旧缓存。<br>② <b>最快捷</b>：F12 → Console 跑 <code>kgRefreshNoDataLoss()</code>（只注销 SW + 清空 CacheStorage，明确不动数据）。<br>③ <b>调试用</b>：F12 → Network 勾选 <b>Update on reload</b> 和 <b>Disable cache</b>，再 <code>Ctrl+Shift+R</code>。</div>
     </details>
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">🔧 第 4 步　重开桌面应用</summary>
