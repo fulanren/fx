@@ -51,6 +51,7 @@ export function createRecorder({ onTick, onWave, onStop }) {
   let audioContext = null;
   let analyser = null;
   let rafId = null;
+  let stopped = false;
   let currentAudioId = null;
   let startTime = 0;
   let pausedMs = 0;
@@ -67,7 +68,7 @@ export function createRecorder({ onTick, onWave, onStop }) {
 
   async function start() {
     if (!navigator.mediaDevices?.getUserMedia) {
-      toastError('当前浏览器不支持录音');
+      toastError('无法使用麦克风：请通过 HTTPS 或 localhost 打开，并使用支持录音的浏览器');
       return false;
     }
     try {
@@ -78,29 +79,42 @@ export function createRecorder({ onTick, onWave, onStop }) {
     }
     const mimeType = pickMime();
     if (!mimeType) { toastError('浏览器不支持录音格式'); return false; }
+    stopped = false;
 
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    const source = audioContext.createMediaStreamSource(stream);
-    analyser = audioContext.createAnalyser();
-    analyser.fftSize = 256;
-    source.connect(analyser);
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    function loop() {
-      analyser.getByteTimeDomainData(dataArray);
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        const v = (dataArray[i] - 128) / 128;
-        sum += v * v;
-      }
-      const rms = Math.sqrt(sum / dataArray.length);
-      onWave && onWave(rms);
-      rafId = requestAnimationFrame(loop);
+    // 平板/iOS：AudioContext 创建后常处于 suspended，需在用户手势里 resume，
+    // 否则波形分析拿不到数据；整段容错，波形失败也不影响录音本体。
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioContext = AC ? new AC() : null;
+    if (audioContext && audioContext.state === 'suspended') {
+      try { audioContext.resume(); } catch (e) { }
     }
-    loop();
+    if (audioContext) {
+      try {
+        const source = audioContext.createMediaStreamSource(stream);
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+        function loop() {
+          if (stopped) return;
+          analyser.getByteTimeDomainData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i++) {
+            const v = (dataArray[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / dataArray.length);
+          onWave && onWave(rms);
+          rafId = requestAnimationFrame(loop);
+        }
+        loop();
+      } catch (e) { analyser = null; }
+    }
 
     currentAudioId = uuid();
     chunks = [];
-    mediaRecorder = new MediaRecorder(stream, { mimeType });
+    try { mediaRecorder = new MediaRecorder(stream, { mimeType }); }
+    catch (e) { mediaRecorder = new MediaRecorder(stream); } // 部分平板 WebView 不接受 options
     mediaRecorder.ondataavailable = async (e) => {
       if (e.data.size === 0) return;
       chunks.push(e.data);
@@ -121,7 +135,7 @@ export function createRecorder({ onTick, onWave, onStop }) {
     isPaused = false;
 
     function tick() {
-      if (isPaused) return;
+      if (stopped || isPaused) return;
       const elapsed = pausedMs + (performance.now() - startTime);
       onTick && onTick(elapsed);
       rafId = requestAnimationFrame(tick);
@@ -148,6 +162,7 @@ export function createRecorder({ onTick, onWave, onStop }) {
     const mimeType = mediaRecorder.mimeType;
     return new Promise((resolve) => {
       mediaRecorder.onstop = async () => {
+        stopped = true;
         cancelAnimationFrame(rafId);
         try { stream.getTracks().forEach(t => t.stop()); } catch { }
         try { audioContext?.close(); } catch { }
@@ -211,8 +226,9 @@ export function audioRecorderModal({ pointId, chapterId, name }) {
 
     const timeLabel = el('div', { style: { fontSize: '32px', fontWeight: '600', textAlign: 'center', margin: '16px 0' }, text: '00:00' });
     const waveCanvas = el('canvas', { width: 300, height: 60, style: { display: 'block', margin: '0 auto 16px', background: '#f5f5f5', borderRadius: '8px' } });
-    const wctx = waveCanvas.getContext('2d');
+    const wctx = waveCanvas.getContext && waveCanvas.getContext('2d');
     function drawWave(rms) {
+      if (!wctx) return;
       wctx.fillStyle = '#f5f5f5'; wctx.fillRect(0, 0, 300, 60);
       wctx.fillStyle = '#8ECAE6';
       const w = Math.min(300, rms * 800);
@@ -456,7 +472,8 @@ function makeBars(id, n = 48) {
   return arr;
 }
 function drawWave(canvas, bars, progress, playing) {
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext && canvas.getContext('2d');
+  if (!ctx) return;
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   const n = bars.length, bw = w / n, played = Math.floor(progress * n);
@@ -474,7 +491,7 @@ function buildPlayer(a, playBtn, waveBar) {
   const wrap = el('div', { style: { position: 'relative', flex: '1', height: '24px' } }, [canvas]);
   const prog = el('input', {
     type: 'range', min: '0', max: '1000', value: '0',
-    style: { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', opacity: '0', cursor: 'pointer', margin: '0' }
+    style: { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', opacity: '0', cursor: 'pointer', margin: '0', touchAction: 'none' }
   });
   wrap.appendChild(prog);
   const timeLbl = el('div', {
@@ -486,7 +503,11 @@ function buildPlayer(a, playBtn, waveBar) {
   drawWave(canvas, bars, 0, false);
 
   let audioEl = null, raf = 0, opened = false;
-  const dur = () => (audioEl && audioEl.duration) || (a.durationMs / 1000) || 1;
+  const dur = () => {
+    const d = audioEl && audioEl.duration;
+    if (d && isFinite(d) && d > 0) return d; // blob 音频在 iOS 上 duration 常为 Infinity
+    return (a.durationMs / 1000) > 0 ? (a.durationMs / 1000) : 1;
+  };
   const frame = () => {
     if (!audioEl) return;
     const p = Math.max(0, Math.min(1, audioEl.currentTime / dur()));
@@ -540,7 +561,7 @@ export function renderAudioList(audios, onRemove, onRecord) {
   let manageMode = false;
   const selected = new Set();
   const cbRefs = new Map();
-  const currentPointId = audios[0].pointId;
+  const currentPointId = audios.length ? audios[0].pointId : null;
 
   const mini = (txt, fn, color) => el('button', {
     class: 'btn btn-sm btn-ghost', text: txt,
@@ -618,7 +639,12 @@ export function renderAudioList(audios, onRemove, onRecord) {
         const finalName = await renameAudio(a.id, input.value);
         if (finalName) a.name = finalName; // 查重弹窗取消时保持原名
       }
-      render();
+      // 平板触摸：失焦常发生在点别的按钮之前，若此处 render() 重建整表会吞掉那次点击。
+      // 只把输入框换回名称节点，保留其余按钮 DOM。
+      if (input.isConnected) {
+        nameEl.textContent = '🎙 ' + (a.name || '录音');
+        input.replaceWith(nameEl);
+      }
     };
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); commit(true); }
