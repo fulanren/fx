@@ -16,6 +16,30 @@ import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
 import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
 
+// 读取工具栏 📥 记住的净化偏好（与 textToolbar.js 的 PASTE_PREF_KEY 一致）
+function readPasteCleanMode() {
+  try {
+    const pref = JSON.parse(localStorage.getItem('kg_paste_pref') || 'null');
+    return (pref && typeof pref.cleanMode === 'string') ? pref.cleanMode : 'all';   // 默认彻底净化行内
+  } catch (_) { return 'all'; }
+}
+// 粘贴净化统一逻辑（与 textToolbar.js 完全同款）：四档均保留换行与 Tab，仅清理行内空格
+// none=原样 | space=连续空格压成1个 | newline=去行内半角空格 | all=彻底去行内空格(含全角)
+function cleanPastedText(text, mode) {
+  if (!text || mode === 'none') return text;
+  let out = text;
+  if (mode === 'space') out = out.replace(/ {2,}/g, ' ');
+  if (mode === 'newline') out = out.replace(/ +/g, '');
+  if (mode === 'all') out = out.replace(/[ \u3000]+/g, '');
+  return out;
+}
+function cleanPastedHtml(html, mode) {
+  if (!html || mode === 'none') return html;
+  return html.split(/(<[^>]+>)/g).map(seg =>
+    /^<[^>]+>$/.test(seg) ? seg : cleanPastedText(seg, mode)
+  ).join('');
+}
+
 // 高亮逻辑置于 renderEditPoint 闭包内，以便访问渲染期状态
 
 export function renderEditPoint({ params, query }) {
@@ -133,9 +157,17 @@ export function renderEditPoint({ params, query }) {
       }
     },
     onPaste: (e) => {
+      const cd = (e.originalEvent || e).clipboardData;
+      if (!cd) return;
+      let html = cd.getData('text/html');
+      let text = cd.getData('text/plain') || '';
       e.preventDefault();
-      const t = (e.originalEvent || e).clipboardData.getData('text/plain');
-      document.execCommand('insertText', false, t);
+      // 应用 📥 记住的净化偏好：直接 Ctrl+V 也按面板选择净化（保留换行与 Tab）
+      const cleanMode = readPasteCleanMode();
+      if (html) html = cleanPastedHtml(html, cleanMode);
+      else text = cleanPastedText(text, cleanMode);
+      if (html) document.execCommand('insertHTML', false, html);   // 保留高亮/下划线/颜色等样式
+      else document.execCommand('insertText', false, text);
       form.content = contentInput.innerHTML;
       queueSave();
       if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
@@ -143,10 +175,7 @@ export function renderEditPoint({ params, query }) {
     onBlur: () => { form.content = contentInput.innerHTML; }
   });
 
-  // 内容框也监听
-  contentInput.addEventListener('beforeinput', () => {
-    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
-  });
+  // 内容框历史记录改由 onInput 的 800ms 防抖统一触发，避免每次按键全量写盘导致卡顿
 
   // 内容框失去焦点时，自动格式化纯文本链接
   contentInput.addEventListener('blur', (e) => {
@@ -483,9 +512,17 @@ export function renderEditPoint({ params, query }) {
       }
     },
     onPaste: (e) => {
+      const cd = (e.originalEvent || e).clipboardData;
+      if (!cd) return;
+      let html = cd.getData('text/html');
+      let text = cd.getData('text/plain') || '';
       e.preventDefault();
-      const text = (e.originalEvent || e).clipboardData.getData('text/plain');
-      document.execCommand('insertText', false, text);
+      // 应用 📥 记住的净化偏好（与内容框一致）
+      const cleanMode = readPasteCleanMode();
+      if (html) html = cleanPastedHtml(html, cleanMode);
+      else text = cleanPastedText(text, cleanMode);
+      if (html) document.execCommand('insertHTML', false, html);   // 保留高亮/下划线/颜色等样式
+      else document.execCommand('insertText', false, text);
       form.explanation = explainInput.innerHTML;
       queueSave();
       if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
@@ -496,11 +533,7 @@ export function renderEditPoint({ params, query }) {
     }
   });
 
-  // 监听原生输入事件（每次按键、每次删除都会触发）
-  explainInput.addEventListener('beforeinput', () => {
-    // 在文字发生变化前，把上一步的状态存下来
-    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
-  });
+  // 解释框历史记录改由 onInput 的 800ms 防抖统一触发（与内容框一致）
 
   // 解释框失去焦点时，自动格式化纯文本链接
   explainInput.addEventListener('blur', (e) => {

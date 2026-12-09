@@ -1987,13 +1987,24 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
       localData.kg_chapters = realChaptersForZip || [];
     }
 
-    // 4. 导出大纲与书签（不绑定文件类型，PDF/DOC/ZIP 通用）
+    // 4. 导出大纲与书签（内联收集，避免动态 import 在 GitHub Pages + SW 下加载失败导致整个导出中断）
     if (keysToExport.includes('kg_outlines')) {
-      const { collectAllOutlines, collectAllBookmarks } = await import('../utils/outlineStore.js');
-      localData.kg_outlines = collectAllOutlines();           // { fileId: outlineTree }
-      localData.kg_outline_bookmarks = collectAllBookmarks(); // { fileId: bookmarks[] }
-      // 兼容旧键，旧导入器也能读
-      localData.kg_pdf_outlines = localData.kg_outlines;
+      const collectByPrefix = (newP, oldP, exclude) => {
+        const out = {};
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || (exclude && k.startsWith(exclude))) continue;
+          let fileId = null;
+          if (k.startsWith(newP)) fileId = k.slice(newP.length);
+          else if (k.startsWith(oldP)) fileId = k.slice(oldP.length);
+          if (!fileId || (fileId in out)) continue;
+          try { out[fileId] = JSON.parse(localStorage.getItem(k)); } catch (_) { }
+        }
+        return out;
+      };
+      localData.kg_outlines = collectByPrefix('kg_outline_', 'kg_pdf_outline_', 'kg_outline_bookmarks_');
+      localData.kg_outline_bookmarks = collectByPrefix('kg_outline_bookmarks_', 'kg_pdf_bookmarks_', null);
+      localData.kg_pdf_outlines = localData.kg_outlines; // 兼容旧导入器
     }
 
     // 5. 导出标签（统一结构，便于导入还原）

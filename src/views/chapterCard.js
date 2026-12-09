@@ -7,11 +7,11 @@ import { confirmBox } from '../ui/confirm.js';
 import { parseLinks, ptSelected, ptMulti, renderFolderDetail } from './chapter.js';
 
 // ============ 极简卡片渲染 ============
-export function pointCard(p, folderId) {
+export function pointCard(p, folderId, allPtsCache = null) {
   let isExpanded = false;
   const isSelected = ptSelected.has(p.id);
 
-  const allPts = JSON.parse(localStorage.getItem('kg_points') || '[]');
+  const allPts = allPtsCache || JSON.parse(localStorage.getItem('kg_points') || '[]');
   const freshP = allPts.find(x => x.id === p.id) || p;
 
   const _sp = (typeof store !== 'undefined' && store.getPoint) ? (store.getPoint(p.id) || {}) : {};

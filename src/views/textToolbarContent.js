@@ -802,17 +802,21 @@ export function createContentOps(api) {
     }
   }
 
-  // 保存到硬盘
+  // 保存到硬盘（防抖：连续输入时合并为一次写盘，避免每次按键都 JSON.stringify 整个历史栈）
+  let _saveDiskTimer = null;
   function saveHistoryToDisk() {
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify({
-        stack: window.historyStack,
-        index: window.historyIndex,
-        timestamp: Date.now() // 每次保存刷新时间戳
-      }));
-    } catch (e) {
-      console.warn('历史记录保存失败（可能超出存储限制）');
-    }
+    if (_saveDiskTimer) clearTimeout(_saveDiskTimer);
+    _saveDiskTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify({
+          stack: window.historyStack,
+          index: window.historyIndex,
+          timestamp: Date.now() // 每次保存刷新时间戳
+        }));
+      } catch (e) {
+        console.warn('历史记录保存失败（可能超出存储限制）');
+      }
+    }, 400);
   }
 
   setTimeout(initHistory, 50);

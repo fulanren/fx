@@ -521,6 +521,9 @@ window.openCardSorter = function (folderId) {
 };
 
 export function renderFolderDetail({ params, query }) {
+  // 本次渲染共用一份卡片池快照，避免 pointCard 逐卡 JSON.parse 整个 kg_points（O(N²) 卡顿）
+  const _allPtsCache = store.getPoints() || [];
+
   // 把当前页面的刷新能力暴露给全局
   window.renderFolderGlobal = () => renderFolderDetail({ params, query });
 
@@ -1821,7 +1824,7 @@ export function renderFolderDetail({ params, query }) {
           if (item.type === 'kid') {
             cardsContainer.appendChild(item.data);
           } else {
-            const cardDom = pointCard(item.data, folderId);
+            const cardDom = pointCard(item.data, folderId, _allPtsCache);
             if (cardDom) {
               cardDom.style.setProperty('margin', '0', 'important');
               cardDom.style.setProperty('padding', '0', 'important');
@@ -1894,7 +1897,7 @@ export function renderFolderDetail({ params, query }) {
       if (item.type === 'outline') {
         list.appendChild(item.dom);
       } else {
-        list.appendChild(pointCard(item.data, folderId));
+        list.appendChild(pointCard(item.data, folderId, _allPtsCache));
       }
     });
 

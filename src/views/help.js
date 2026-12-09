@@ -321,8 +321,8 @@ export function renderHelp() {
       <tbody>
               <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☑️ 智能选择</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>快捷选择神器！</b>点击弹出面板，支持一键【全选全部】。下方还集成了<b>按符号选</b>（可自由勾选句号、叹号等断点）、<b>按句数选</b>（如从光标处往后选 2 句）、<b>按字数选</b>（如往后选 15 个字）。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">␣ 插入空格</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">一键在光标处插入全角空格。支持加减号和快捷按钮（1格/2格/4格等），非常适合做申论首行缩进或排版对齐。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击后弹出选项，支持<b>纯文本复制</b>和<b>带格式复制</b>。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持<b>带格式粘贴</b>和<b>纯文本粘贴</b>。遇到浏览器无法读取剪贴板的情况时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>点一下直接带格式复制</b>（保留字体、颜色、高亮等样式）。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>每次点击都弹出「选择粘贴格式」面板</b>：可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>，再选四档净化——<b>保留空格、换行 / 仅去多余空格 / 仅去行内空白 / 彻底净化行内</b>（默认最后一档）。净化<b>只清理行内空格、保留换行与 Tab 分隔</b>，选择会被记住并同步到编辑框原生粘贴。内部复制、外部复制都按这里所选粘贴。遇到浏览器无法读取剪贴板时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">✂️ 剪切</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字剪切到系统剪贴板，并从输入框中移除。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🖌️ 格式刷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>神仙功能。</b>先选中一段带有颜色/字号/加粗的文字，点击格式刷，再去划选另一段文字，瞬间让其保持完全相同的样式。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">❝ 引用块</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">把选中的文字变成带左侧竖线的引用样式。点击后弹出面板，支持批量管理（全选/删除等），<b>且严格区分“内容区”和“解释区”</b>的引用。</td></tr>
@@ -491,7 +491,7 @@ export function renderHelp() {
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
       <b>🎨 关于 Word / Excel 的格式：</b><br>
-      粘贴框是<b>富文本框</b>，贴进去是什么样，生成的卡片就是什么样，所见即所得。点「📥 粘贴」可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>：带格式会保留字体、颜色、字号、加粗、下划线、表格边框等可见样式，并把样式压平到每个文字上，卡片脱离原文件也能显示；纯文本只保留文字。<br>
+      粘贴框是<b>富文本框</b>，贴进去是什么样，生成的卡片就是什么样，所见即所得。<b>点「📥 粘贴」每次都会弹出「选择粘贴格式」面板</b>：可选带格式/纯文本，以及四档净化（保留空格、换行 / 仅去多余空格 / 仅去行内空白 / <b>彻底净化行内</b>，默认最后一档）。净化只清行内空格、<b>保留换行与 Tab 分隔</b>，选择会被记住。带格式会保留字体、颜色、字号、加粗、下划线、表格边框等可见样式，并把样式压平到每个文字上，卡片脱离原文件也能显示；纯文本只保留文字。<br>
       <b>直导入 xlsx</b> 能读出颜色、字号、加粗、斜体、下划线；<b>docx 走语义转换</b>，只保留加粗 / 斜体 / 标题 / 列表这类结构格式，<b>纯颜色和字号会丢</b>——要颜色字号请走「带格式粘贴」或 xlsx 直导入。
     </div>
 

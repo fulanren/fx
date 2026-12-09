@@ -4640,7 +4640,8 @@ export async function renderAnnotator({ params, query }) {
   document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) saveAll(false).catch(() => { }); });
 
   const keyHandler = (e) => {
-    if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    const ae = document.activeElement;
+    if (ae && (['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) || ae.isContentEditable)) return;
     if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); return; }
     if (e.ctrlKey && e.key === 'c') { e.preventDefault(); copySelected(); return; }
     if (e.ctrlKey && e.key === 'v') { e.preventDefault(); pasteClipboard(); return; }
