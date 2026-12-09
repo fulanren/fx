@@ -10,14 +10,13 @@ function readArr(key) {
 function scan() {
   const issues = [];
   const tasks = readArr('kg_tasks');
-  const chapters = readArr('kg_chapters');
   const points = readArr('kg_points');
   const outlines = readArr('kg_custom_outlines');
 
+  // 章节层已废弃：文件夹全部存在于 kg_tasks（可无限嵌套），不再有章节 id 空间
   const taskIds = new Set(tasks.map(t => t.id));
-  const chapterIds = new Set(chapters.map(c => c.id));
   const pointIds = new Set(points.map(p => p.id));
-  const folderIds = new Set([...taskIds, ...chapterIds]);
+  const folderIds = new Set(taskIds);
   const livePoints = points.filter(p => !p.deletedAt);
 
   // --- 1) 孤儿卡片：归属字段存在但指向不存在的文件夹 ---
@@ -29,7 +28,7 @@ function scan() {
     issues.push({
       level: 'warn',
       title: `孤儿卡片 ${orphans.length} 张`,
-      detail: '这些卡片记录的归属文件夹/章节已不存在，可能显示异常。修复会把它们的归属清空，变为"未分类"卡片（内容不丢失）。',
+      detail: '这些卡片记录的归属文件夹已不存在，可能显示异常。修复会把它们的归属清空，变为"未分类"卡片（内容不丢失）。',
       fixLabel: '归位到未分类',
       fix: () => {
         const all = readArr('kg_points');
@@ -75,7 +74,6 @@ function scan() {
     }
   };
   dupCheck(tasks, '文件夹', 'kg_tasks');
-  dupCheck(chapters, '章节', 'kg_chapters');
   dupCheck(livePoints, '卡片', 'kg_points');
 
   // --- 3) 大纲失效起止点 / 归属 ---

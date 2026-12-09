@@ -14,15 +14,21 @@ export function renderErrorBook() {
   document.getElementById('btn-back').classList.remove('hidden');
   document.getElementById('btn-back').onclick = () => history.back();
 
-  // 获取所有易错知识点
+  // 获取所有易错卡片（章节层已废弃，直接按文件夹收集，含子文件夹）
   const allPoints = [];
+  const taskById = new Map(store.getTasks().map(t => [t.id, t]));
+  const folderPathOf = (id) => {
+    const names = [];
+    let cur = taskById.get(id);
+    let guard = 0;
+    while (cur && guard++ < 50) { names.unshift(cur.name); cur = cur.parentId ? taskById.get(cur.parentId) : null; }
+    return names.join(' / ') || '未分类';
+  };
   store.getTasks().forEach(t => {
-    store.getChapters(t.id).forEach(c => {
-      store.getPoints(c.id).forEach(p => {
-        if (p.isErrorProne) {
-          allPoints.push({ ...p, taskName: t.name, chapterName: c.name });
-        }
-      });
+    store.getPoints(t.id).forEach(p => {
+      if (p.isErrorProne) {
+        allPoints.push({ ...p, taskName: folderPathOf(t.id), chapterName: '' });
+      }
     });
   });
 
@@ -59,16 +65,13 @@ export function renderErrorBook() {
                     const exp = explainInput.value.trim();
                     if (!val) return toastError('错题内容不能为空');
 
-                    // 1. 自动建任务和章节
+                    // 1. 自动建收集箱文件夹（章节层已废弃，卡片直接挂在文件夹下）
                     let task = store.getTasks().find(t => t.name === '📥 错题收集箱');
                     if (!task) task = store.createTask({ name: '📥 错题收集箱' });
 
-                    let chapter = store.getChapters(task.id)[0];
-                    if (!chapter) chapter = store.createChapter({ name: '默认错题', taskId: task.id });
-
-                    // 2. 创建知识点，并标记为易错
+                    // 2. 创建卡片，并标记为易错
                     const newPoint = store.createPoint({
-                      chapterId: chapter.id,
+                      taskId: task.id,
                       content: val,
                       explanation: exp,
                       isErrorProne: true,
@@ -182,7 +185,7 @@ export function renderErrorBook() {
                 toastSuccess(`正在粘贴到 ${targetName}...`);
                 points.forEach(p => {
                   store.createPoint({
-                    chapterId: finalChapterId,
+                    taskId: finalTaskId || finalChapterId,
                     content: p.content,
                     explanation: p.explanation,
                     difficulty: p.difficulty,
@@ -202,7 +205,7 @@ export function renderErrorBook() {
             showPasteOptionsModal(
               (finalChapterId, finalTaskId, targetName) => {
                 selectedCardIds.forEach(id => {
-                  store.updatePoint(id, { chapterId: finalChapterId });
+                  store.updatePoint(id, { taskId: finalTaskId || finalChapterId });
                 });
                 toastSuccess(`已移动 ${selectedCardIds.size} 张错题到 ${targetName}`);
                 selectedCardIds.clear();
@@ -273,7 +276,7 @@ export function renderErrorBook() {
           renderMain();
         }
       }, [
-        el('span', { style: { fontSize: '14px', fontWeight: '600' }, text: `📖 ${group.task} - ${group.chapter} (${group.items.length})` }),
+        el('span', { style: { fontSize: '14px', fontWeight: '600' }, text: `📁 ${group.task} (${group.items.length})` }),
         el('span', { text: isCollapsed ? '▸' : '▾', style: { color: 'var(--text-2)' } })
       ]));
 

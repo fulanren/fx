@@ -85,15 +85,9 @@ function openFolderSelectModal(onSelect) {
         list.appendChild(el('div', {
           style: { padding: '10px 12px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', marginLeft: (depth * 16) + 'px' },
           onClick: () => {
-            const chapters = store.getChapters(t.id);
-            if (chapters.length > 0) {
-              mask.remove();
-              onSelect(chapters[0].id);
-            } else {
-              const newChap = store.createChapter({ name: '默认', taskId: t.id });
-              mask.remove();
-              onSelect(newChap.id);
-            }
+            // 章节层已废弃：选中文件夹即为归属，不再建默认子层
+            mask.remove();
+            onSelect(t.id);
           }
         }, [
           el('span', { text: '📁' }),

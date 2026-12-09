@@ -374,7 +374,7 @@ function pointLabel(p, max = 24) {
   return txt.length > max ? txt.slice(0, max) + '…' : txt;
 }
 function pointFolderName(p) {
-  const t = p.taskId ? store.getTask(p.taskId) : (p.chapterId ? store.getChapter(p.chapterId) : null);
+  const t = store.getTask(p.taskId || p.chapterId);
   if (t && !t.deletedAt) return '📁 ' + (t.name || '未命名');
   return '📄 散落卡片';
 }

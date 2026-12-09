@@ -3,11 +3,12 @@ import * as store from '../store.js';
 import { navigate } from '../router.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
+import { ocrRecognize, ocrErrText } from '../utils/deps.js';
 
 /**
  * 统一文档导入入口
  * 支持 .docx / .txt / .pdf（文字版 / 扫描版）
- * @param {string} chapterId 目标章节 id
+ * @param {string} chapterId 目标文件夹 id（章节层已废弃，字段名沿用）
  */
 export function docImportModal(chapterId) {
     return new Promise(resolve => {
@@ -94,7 +95,7 @@ async function parsePdfAuto(file) {
 /** 扫描版 PDF 逐页 OCR，带进度条 */
 async function ocrPdf(file, pageCount) {
     if (!window.Tesseract) {
-        await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
     }
     if (!window.Tesseract) throw new Error('OCR 引擎加载失败');
     if (!window.pdfjsLib) throw new Error('PDF.js 未加载');
@@ -124,7 +125,7 @@ async function ocrPdf(file, pageCount) {
             canvas.height = vp.height;
             await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
 
-            const result = await window.Tesseract.recognize(canvas, 'chi_sim');
+            const result = await ocrRecognize(canvas, 'chi_sim');
             fullText += (result.data.text || '') + '\n\n';
 
             // 更新进度
@@ -170,7 +171,7 @@ function showTextEditor(text, chapterId, resolve) {
         el('option', { value: 'blank', text: '按空行拆分' }),
         el('option', { value: 'line', text: '按行拆分' }),
         el('option', { value: 'heading', text: '按「### 知识点」标题拆分' }),
-        el('option', { value: 'chapter', text: '按「## 章节」标题拆分' }),
+        el('option', { value: 'chapter', text: '按「## 文件夹」标题拆分' }),
     ]);
 
     function splitText() {
@@ -182,7 +183,7 @@ function showTextEditor(text, chapterId, resolve) {
             return parts.map(s => s.trim()).filter(Boolean);
         }
         if (splitMode === 'chapter') {
-            const parts = t.split(/##\s*章节[：:]\s*/);
+            const parts = t.split(/##\s*(?:文件夹|章节)[：:]\s*/);
             return parts.map(s => s.trim()).filter(Boolean);
         }
         return [];
@@ -219,13 +220,13 @@ function showTextEditor(text, chapterId, resolve) {
                     onClick: async () => {
                         const items = splitText();
                         if (items.length === 0) { toastError('没有可生成的内容'); return; }
-                        if (!await confirmBox({ title: '确认生成', message: `将生成 ${items.length} 个知识点到当前章节，是否继续？`, confirmText: '生成' })) return;
+                        if (!await confirmBox({ title: '确认生成', message: `将生成 ${items.length} 张卡片到当前文件夹，是否继续？`, confirmText: '生成' })) return;
                         mask.remove();
                         for (const item of items) {
-                            store.createPoint({ chapterId, content: item, explanation: '' });
+                            store.createPoint({ taskId: chapterId, content: item, explanation: '' });
                         }
                         toastSuccess(`已生成 ${items.length} 个知识点`);
-                        navigate(`#/chapter/${chapterId}`);
+                        navigate(`#/folder/${chapterId}`);
                         resolve(true);
                     },
                 }),

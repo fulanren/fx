@@ -17,13 +17,9 @@ export function renderReview({ query }) {
   const filter = query.filter || 'due';
   let points;
   if (filter === 'error') {
-    points = store.getTasks().flatMap(t =>
-      store.getChapters(t.id).flatMap(c => store.getPoints(c.id).filter(p => p.isErrorProne))
-    );
+    points = store.getPoints().filter(p => p.isErrorProne);
   } else if (filter === 'all') {
-    points = store.getTasks().flatMap(t =>
-      store.getChapters(t.id).flatMap(c => store.getPoints(c.id))
-    );
+    points = store.getPoints();
   } else {
     points = store.getDuePoints();
   }
@@ -248,8 +244,14 @@ function tabBtn(label, value, current) {
 }
 
 function reviewCard(p, filter, index) {
-  const chapter = store.getChapter(p.chapterId);
-  const task = chapter ? store.getTask(chapter.taskId) : null;
+  const task = store.getTask(p.taskId || p.chapterId);
+  const folderPath = (() => {
+    if (!task) return '';
+    const names = [], seen = new Set();
+    let cur = task;
+    while (cur && !seen.has(cur.id)) { seen.add(cur.id); names.unshift(cur.name || '未命名'); cur = cur.parentId ? store.getTask(cur.parentId) : null; }
+    return names.join(' / ');
+  })();
 
   const answer = el('div', { class: 'hidden', style: { marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,.06)' } }, [
     p.explanation ? el('div', { style: { marginBottom: '12px' } }, [
@@ -319,7 +321,7 @@ function reviewCard(p, filter, index) {
       if (showBtn) showBtn.click();
     }
   }, [
-    task ? el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px' }, text: `${task.name} / ${chapter.name}` }) : null,
+    task ? el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px' }, text: `📁 ${folderPath}` }) : null,
     el('div', { style: { display: 'flex', gap: '8px' } }, [
       el('div', { style: { fontSize: '13px', color: 'var(--primary)', fontWeight: 'bold' }, text: `#${index + 1}` }),
       el('div', { style: { fontWeight: '600', marginBottom: '12px', whiteSpace: 'pre-wrap', flex: '1' }, text: p.content })
@@ -374,9 +376,7 @@ async function showImages(imageIds) {
 
 /** 管理待复习：批量设置下次复习日期 */
 function openDueManager() {
-  const allPoints = store.getTasks().flatMap(t =>
-    store.getChapters(t.id).flatMap(c => store.getPoints(c.id))
-  );
+  const allPoints = store.getPoints();
   const selected = new Set();
 
   const list = el('div', { style: { maxHeight: '400px', overflowY: 'auto', margin: '12px 0' } },

@@ -1,50 +1,60 @@
 import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
-import { dbGet, dbPut, dbDelete, dbAll } from '../db.js';
+import { dbGet, dbPut, dbDelete, dbAll, openDB } from '../db.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { uuid } from '../utils/id.js';
 import { drawSmoothCurve, drawPressurePath, drawRect, drawLine, drawArrow, eraseCircle } from '../utils/canvas.js';
 import { ensurePdfJs, missingLibMsg, ocrRecognize, checkLib } from '../utils/deps.js';
 import { openLinkSelector, downloadFileWithPath } from './pdfViewerActions.js';
 import { openOcrResultPanel, openScreenshotPreview } from './pdfViewerTools.js';
+import { RENDER_LEVELS, resolveDocLevel, setDocLevel, computePageScale } from '../utils/pdfRender.js';
 
 window.dbPut = dbPut;
 window.uuid = uuid;
 
+// 面板内小按钮的统一紧凑样式（工具条 / 列表项共用）
+const BMINI = { height: '24px', minHeight: '24px', fontSize: '11px', padding: '0 7px', borderRadius: '6px', whiteSpace: 'nowrap' };
+
 let pdfScrollAbort = null;
 
-// 基于原生 IndexedDB 的轻量查询封装
-async function getPlaceholderQuality(pdfId) {
-    return new Promise((resolve) => {
-        const req = indexedDB.open('kaogong_db');
-        req.onsuccess = (e) => {
-            try {
-                const db = e.target.result;
-                const tx = db.transaction('images', 'readonly');
-                const store = tx.objectStore('images');
-                const getAll = store.getAll();
-                getAll.onsuccess = () => {
-                    const match = getAll.result.find(i => i.type === 'pdf_placeholder' && i.pdfId === pdfId);
-                    resolve(match ? Number(match.pdfQuality) : 1.5);
-                };
-                getAll.onerror = () => resolve(1.5);
-            } catch {
-                resolve(1.5);
-            }
-        };
-        req.onerror = () => resolve(1.5);
-    });
+// 读这份 PDF 在 images 表里的占位记录（导入时把「清晰度」存在这里的 renderLevel）
+// 读这份 PDF 在 images 表里的占位记录（导入时把「清晰度」存在这里的 renderLevel）
+// 注意：用共享的 openDB()，不要每次自己 indexDB.open —— 那会不停地新开连接，
+// 连接开着不关会让同一份库之后的读写变慢，甚至升级时被 block。
+async function getPlaceholderRecord(pdfId) {
+    try {
+        const db = await openDB();
+        const all = await new Promise((res, rej) => {
+            const tx = db.transaction('images', 'readonly');
+            const rq = tx.objectStore('images').getAll();
+            rq.onsuccess = () => res(rq.result || []);
+            rq.onerror = () => rej(rq.error);
+        });
+        return all.find(i => i && i.type === 'pdf_placeholder' && i.pdfId === pdfId) || null;
+    } catch (e) {
+        return null;
+    }
 }
 
 // 全局 PDF 渲染缩放比例
 export let pdfRenderScale = parseFloat(localStorage.getItem('kg_pdf_render_scale') || '1.3');
 
 // ============ 统一的偏好读写 ============
+// 默认外置：重命名 / 书签 / 划词提取 / 多选 / PDF翻页条 / 插入页。其余收进「更多」。
 const DEFAULT_PREFS = {
     nav: true,
-    mode: true, layout: true, eye: true, multi: true, switch: true,
-    rename: true, bookmark: true, thumbnail: true, outline: true
+    mode: false, layout: false, eye: false, switch: false,
+    rename: true, bookmark: true, ocr: true, multi: true,
+    thumbnail: false, outline: false, search: false, insert: true
 };
+
+// 一次性迁移：旧的「全勾」默认值不算用户自定义，清一次让新默认生效
+try {
+    if (localStorage.getItem('kg_pdf_prefs_ver') !== '3') {
+        localStorage.removeItem('kg_pdf_toolbar_prefs');
+        localStorage.setItem('kg_pdf_prefs_ver', '3');
+    }
+} catch (e) { }
 
 function getPdfPrefs() {
     try {
@@ -65,6 +75,9 @@ function setPdfPref(key, value) {
 export async function renderPdfViewer({ params, query }) {
     const pdfId = params.id;
     const pointId = query.pointId;
+    // 文件夹入口（悬浮球「导入 PDF」）只有 folderId，没有 pointId。
+    // 统一记成 queryFolderId，凡是「要落到某张卡片」的操作都在这个文件夹里落一张承接卡。
+    const queryFolderId = query.folderId || '';
     const view = document.getElementById('view');
     clear(view);
     //打上专属标记，让 CSS 生效
@@ -75,13 +88,70 @@ export async function renderPdfViewer({ params, query }) {
 
     document.getElementById('page-title').textContent = 'PDF 阅读';
     document.getElementById('btn-back').classList.remove('hidden');
+    // 记住「进入阅读器的地方」：returnUrl > folderId > pointId，并存一份 session 兜底
+    // （内部跳转如插页/切文档会重建 URL、丢掉 query，靠 session 也能回到原处）
+    const backKey = 'kg_pdf_back_' + pdfId;
+    const getBackTarget = () => (query && query.returnUrl
+        ? decodeURIComponent(query.returnUrl)
+        : (query && query.folderId
+            ? `#/folder/${query.folderId}`
+            : (pointId ? `#/edit-point/${pointId}` : '')));
+    const explicitBack = getBackTarget();
+    if (explicitBack) { try { sessionStorage.setItem(backKey, explicitBack); } catch (e) { } }
+
     document.getElementById('btn-back').onclick = () => {
-        if (pointId) window.location.hash = `#/edit-point/${pointId}`;
-        else window.location.hash = `#/resources`;
+        let target = getBackTarget();
+        if (!target) { try { target = sessionStorage.getItem(backKey) || ''; } catch (e) { } }
+        if (target) {
+            window.location.hash = target;
+        } else if (window.history.length > 1) {
+            window.history.back();
+        } else {
+            window.location.hash = '#/resources';
+        }
     };
+
+    // 当前 PDF 该归到哪个文件夹：query.folderId → 返回地址里的 #/folder/xxx → 卡片所属文件夹
+    function resolveFolderId() {
+        if (queryFolderId) return queryFolderId;
+        try {
+            const fromReturn = String(query.returnUrl ? decodeURIComponent(query.returnUrl) : '').match(/#\/folder\/([^?&]+)/);
+            if (fromReturn) return fromReturn[1];
+            const fromSession = String(sessionStorage.getItem(backKey) || '').match(/#\/folder\/([^?&]+)/);
+            if (fromSession) return fromSession[1];
+        } catch (e) { }
+        if (pointId) {
+            const pt = store.getPoint(pointId);
+            if (pt) return pt.taskId || pt.chapterId || '';
+        }
+        return '';
+    }
+
+    // 需要「落到卡片」的操作：卡片入口直接用 pointId；
+    // 文件夹入口就在该文件夹里建一张承接卡（同一份 PDF 复用同一张，不会越建越多）
+    function ensureAnchorPoint() {
+        if (pointId) return pointId;
+        const key = 'kg_pdf_anchor_' + pdfId;
+        try {
+            const cached = localStorage.getItem(key);
+            if (cached && store.getPoint(cached)) return cached;
+        } catch (e) { }
+        const fid = resolveFolderId();
+        if (!fid) return '';
+        const pt = store.createPoint({
+            chapterId: fid,
+            taskId: fid,
+            content: `📕 ${(pdfRecord && pdfRecord.name) || 'PDF 文档'}`,
+            contentFormat: 'text',
+        });
+        try { localStorage.setItem(key, pt.id); } catch (e) { }
+        toastSuccess('已在该文件夹里建好承接卡片');
+        return pt.id;
+    }
 
     // 核心状态
     let pdfRecord = null, pdfDoc = null, total = 0, currentPage = 1;
+    let pdfDocLevel = 'auto';   // 这份 PDF 当前用的渲染档位（见 utils/pdfRender.js）
     let mode = 'scroll'; // 'scroll' | 'paged'
     let layout = 'single'; 
     let eyeMode = false;
@@ -123,7 +193,13 @@ export async function renderPdfViewer({ params, query }) {
     view.appendChild(container);
 
     async function initPdf(id) {
+        try { annotatedBlobCache.clear(); } catch (e) { }   // 从画板回来后强制重读标注
         container.innerHTML = '<div style="padding:20px;text-align:center;">加载中...</div>';
+        // 原地重载（插页 / 合并外部文件后会再调一次）：先掐掉旧监听、释放旧文档，
+        // 否则滚动监听越叠越多、旧 pdf.js 文档还会一直占着内存。
+        if (pdfScrollAbort) pdfScrollAbort.abort();
+        pdfScrollAbort = new AbortController();
+        window.__pdfRenderFail = 0;
         try {
             pdfRecord = await dbGet('pdfs', id);
             if (!pdfRecord) { container.innerHTML = '<div style="padding:20px;text-align:center;color:#B3261E;">文件丢失（pdfs 表里没有这条记录）</div>'; return; }
@@ -132,13 +208,12 @@ export async function renderPdfViewer({ params, query }) {
                 return;
             }
 
+            // 这份 PDF 用哪一档清晰度：本 PDF 存过的 → 导入时选的 → 全局默认 → 自动
             try {
-                const quality = await getPlaceholderQuality(id);
-                window.currentPdfQuality = quality;
-                if (quality === 1.5) console.log("⚠️ 未找到占位图或读取失败，使用默认清晰度 1.5");
+                const ph = await getPlaceholderRecord(id);
+                pdfDocLevel = resolveDocLevel(id, ph && ph.renderLevel);
             } catch (e) {
-                window.currentPdfQuality = 1.5;
-                console.warn("读取清晰度失败，使用默认 1.5", e);
+                pdfDocLevel = resolveDocLevel(id);
             }
 
             // 确保 Worker 指向本地文件；引擎缺失时给中文提示，不再静默空白
@@ -210,14 +285,109 @@ export async function renderPdfViewer({ params, query }) {
             });
             if (changed) localStorage.setItem('kg_points', JSON.stringify(allPoints));
 
+            // 同步文件夹里挂载的 PDF（悬浮球「导入 PDF」那条路）
+            try {
+                const folderPdfs = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]');
+                let fpChanged = false;
+                const bare = pdfRecord.name.replace(/\.pdf$/i, '');
+                folderPdfs.forEach(fp => {
+                    if (fp.pdfId === pdfId && fp.name !== bare) { fp.name = bare; fpChanged = true; }
+                });
+                if (fpChanged) {
+                    localStorage.setItem('kg_folder_pdfs', JSON.stringify(folderPdfs));
+                    if (typeof window.renderSidebar === 'function') window.renderSidebar();
+                }
+            } catch (e) { console.warn('同步文件夹 PDF 名称失败', e); }
+
+            // 文件夹入口自动建的承接卡也跟着改名
+            try {
+                const aid = localStorage.getItem('kg_pdf_anchor_' + pdfId);
+                if (aid && store.getPoint(aid)) store.updatePoint(aid, { content: `📕 ${pdfRecord.name}` });
+            } catch (e) { }
+
             toastSuccess('已重命名');
             renderUI();
         }
     }
 
+    // ============ 渲染清晰度面板 ============
+    function renderQualityInto(content) {
+        const current = pdfDocLevel;
+
+        content.appendChild(el('h3', { text: '🔎 渲染清晰度', style: { padding: '10px 14px 2px', margin: '0', fontSize: '15px' } }));
+        content.appendChild(el('div', {
+            style: { padding: '0 14px 8px', fontSize: '11px', color: 'var(--text-2)', lineHeight: '1.5' },
+            text: '「自动」按屏幕像素密度渲染，位图与屏幕 1:1，文字最锐利；页数多、设备卡时可降到 1.0x。仅对当前 PDF 生效。已标注页走合成图，清晰度由导出时决定。'
+        }));
+
+        const list = el('div', { style: { padding: '0 14px 8px', display: 'flex', flexDirection: 'column', gap: '5px' } });
+
+        const applyLevel = (id) => {
+            pdfDocLevel = id;
+            // 只给「这一份 PDF」存档位，不改全局默认（下次导入还是自动，最清晰）
+            setDocLevel(pdfId, id);
+            const wrap = document.getElementById('pdf-canvas-wrap');
+            if (wrap) {
+                wrap.innerHTML = '';
+                window.__pdfRenderFail = 0;
+                renderPages(wrap).then(() => {
+                    setTimeout(() => {
+                        const t = document.getElementById(`pdf-page-wrap-${currentPage}`);
+                        if (t) t.scrollIntoView({ behavior: 'auto', block: 'start' });
+                    }, 120);
+                });
+            }
+            toastSuccess('清晰度已切换，正在重新渲染');
+            // 面板里刷新选中态
+            content.innerHTML = '';
+            renderQualityInto(content);
+        };
+
+        RENDER_LEVELS.forEach(lv => {
+            const active = lv.id === current;
+            list.appendChild(el('div', {
+                style: {
+                    display: 'flex', alignItems: 'center', gap: '8px',
+                    padding: '6px 10px', borderRadius: '8px', cursor: 'pointer',
+                    background: active ? 'rgba(142,202,230,0.18)' : 'var(--bg)',
+                    border: active ? '1px solid var(--primary)' : '1px solid rgba(0,0,0,.06)'
+                },
+                onClick: () => applyLevel(lv.id)
+            }, [
+                el('span', { text: active ? '✅' : '○', style: { fontSize: '12px', flexShrink: '0' } }),
+                el('div', { style: { flex: '1', minWidth: '0' } }, [
+                    el('div', { text: lv.name, style: { fontSize: '12px', fontWeight: active ? '700' : '600', color: active ? 'var(--primary-dark)' : 'var(--text)', lineHeight: '1.3' } }),
+                    el('div', { text: lv.desc, style: { fontSize: '10px', color: 'var(--text-2)', marginTop: '1px', lineHeight: '1.35' } })
+                ])
+            ]));
+        });
+        content.appendChild(list);
+
+        // 当前实际算出来的倍数（方便判断到底多清晰）
+        try {
+            const wrap = document.getElementById('pdf-canvas-wrap');
+            const firstCanvas = wrap && wrap.querySelector('canvas');
+            if (firstCanvas && firstCanvas.width) {
+                const cssW = firstCanvas.clientWidth || 1;
+                content.appendChild(el('div', {
+                    style: { padding: '2px 14px 6px', fontSize: '10px', color: 'var(--text-3)', lineHeight: '1.45' },
+                    text: `当前位图 ${firstCanvas.width}×${firstCanvas.height}px，显示宽约 ${Math.round(cssW)}px（像素比 ${window.devicePixelRatio || 1}）`
+                }));
+            }
+        } catch (e) { }
+
+        content.appendChild(el('div', { style: { padding: '0 14px 10px' } }, [
+            el('button', {
+                class: 'btn btn-sm btn-ghost', text: '🔄 恢复「自动（跟随屏幕）」',
+                style: { width: '100%', height: '26px', minHeight: '26px', fontSize: '11px' },
+                onClick: () => applyLevel('auto')
+            })
+        ]));
+    }
+
     // ============ PDF 专属搜索面板 ============
     function renderSearchInto(content) {
-        content.appendChild(el('h3', { text: '🔍 搜索文档', style: { padding: '16px 16px 8px' } }));
+        content.appendChild(el('h3', { text: '🔍 搜索文档', style: { padding: '10px 14px 4px', margin: '0', fontSize: '15px' } }));
 
         let currentScope = 'text'; // text | bookmark | outline
         let history = JSON.parse(localStorage.getItem(`kg_pdf_search_history_${pdfId}`) || '[]');
@@ -404,12 +574,12 @@ export async function renderPdfViewer({ params, query }) {
 
         function render() {
             content.innerHTML = '';
-            content.appendChild(el('h3', { text: `📑 书签（${bookmarks.length}）`, style: { padding: '16px 16px 8px' } }));
+            content.appendChild(el('h3', { text: `📑 书签（${bookmarks.length}）`, style: { padding: '10px 14px 4px', margin: '0', fontSize: '15px' } }));
 
             // 工具条
-            content.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px', padding: '0 16px', flexWrap: 'wrap' } }, [
+            content.appendChild(el('div', { style: { display: 'flex', gap: '4px', marginBottom: '6px', padding: '0 14px', flexWrap: 'wrap' } }, [
                 el('button', {
-                    class: 'btn btn-sm btn-primary', text: '➕ 当前页',
+                    class: 'btn btn-sm btn-primary', text: '➕ 当前页', style: BMINI,
                     onClick: () => {
                         if (bookmarks.find(b => b.page === currentPage)) { toastError('当前页已在书签中'); return; }
                         bookmarks.push({ page: currentPage, note: '' });
@@ -419,11 +589,11 @@ export async function renderPdfViewer({ params, query }) {
                 }),
                 el('button', {
                     class: 'btn btn-sm ' + (multiMode ? 'btn-danger' : 'btn-ghost'),
-                    text: multiMode ? '✕ 退出' : '☑ 多选',
+                    text: multiMode ? '✕ 退出' : '☑ 多选', style: BMINI,
                     onClick: () => { multiMode = !multiMode; selectedPages.clear(); render(); },
                 }),
-                multiMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { bookmarks.forEach(b => selectedPages.add(b.page)); render(); } }) : null,
-                multiMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', onClick: () => { selectedPages.clear(); render(); } }) : null,
+                multiMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: BMINI, onClick: () => { bookmarks.forEach(b => selectedPages.add(b.page)); render(); } }) : null,
+                multiMode ? el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: BMINI, onClick: () => { selectedPages.clear(); render(); } }) : null,
                 multiMode ? el('button', {
                     class: 'btn btn-sm btn-ghost', text: '📕 全部折叠',
                     onClick: () => {
@@ -451,16 +621,16 @@ export async function renderPdfViewer({ params, query }) {
             ]));
 
             // 列表
-            const list = el('div', { style: { padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '8px' } });
+            const list = el('div', { style: { padding: '0 14px 10px', display: 'flex', flexDirection: 'column', gap: '5px' } });
             if (bookmarks.length === 0) {
-                list.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '32px' }, text: '暂无书签' }));
+                list.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)', textAlign: 'center', padding: '20px' }, text: '暂无书签' }));
             } else {
                 bookmarks.sort((a, b) => a.page - b.page);
                 for (const bm of bookmarks) {
                     const row = el('div', {
                         style: {
-                            display: 'flex', gap: '10px', padding: '8px', background: 'var(--bg)',
-                            borderRadius: '8px', alignItems: 'flex-start',
+                            display: 'flex', gap: '8px', padding: '5px 6px', background: 'var(--bg)',
+                            borderRadius: '7px', alignItems: 'flex-start',
                             border: multiMode && selectedPages.has(bm.page) ? '2px solid var(--primary)' : '1px solid transparent',
                         },
                     });
@@ -478,7 +648,7 @@ export async function renderPdfViewer({ params, query }) {
                     }
 
                     const thumb = el('div', {
-                        style: { width: '48px', height: '64px', background: '#eee', borderRadius: '4px', overflow: 'hidden', flexShrink: 0, cursor: 'pointer' },
+                        style: { width: '38px', height: '50px', background: '#eee', borderRadius: '4px', overflow: 'hidden', flexShrink: 0, cursor: 'pointer' },
                         onClick: () => { window.__pdfCloseDrawer(); jumpToPage(bm.page); },
                     });
                     row.appendChild(thumb);
@@ -503,7 +673,7 @@ export async function renderPdfViewer({ params, query }) {
 
                     const info = el('div', { style: { flex: '1', minWidth: '0' } });
                     info.appendChild(el('div', {
-                        style: { fontWeight: '600', fontSize: '13px', cursor: 'pointer' },
+                        style: { fontWeight: '600', fontSize: '12px', cursor: 'pointer', lineHeight: '1.3' },
                         text: `第 ${bm.page} 页`,
                         onClick: () => { window.__pdfCloseDrawer(); jumpToPage(bm.page); },
                     }));
@@ -512,9 +682,9 @@ export async function renderPdfViewer({ params, query }) {
                         placeholder: '备注…',
                         value: bm.note || '',
                         style: {
-                            width: '100%', marginTop: '4px', padding: '4px 6px',
-                            fontSize: '12px', border: '1px solid rgba(0,0,0,.1)',
-                            borderRadius: '6px', resize: 'vertical', minHeight: '36px',
+                            width: '100%', marginTop: '3px', padding: '3px 5px',
+                            fontSize: '11px', border: '1px solid rgba(0,0,0,.1)',
+                            borderRadius: '5px', resize: 'vertical', minHeight: '28px',
                             fontFamily: 'inherit',
                         },
                         onInput: (e) => { bm.note = e.target.value; saveBookmarks(); },
@@ -524,7 +694,7 @@ export async function renderPdfViewer({ params, query }) {
                     if (!multiMode) {
                         row.appendChild(el('button', {
                             class: 'btn btn-sm btn-ghost', text: '✕',
-                            style: { color: 'var(--danger)', padding: '2px 6px', minHeight: '20px' },
+                            style: { color: 'var(--danger)', padding: '2px 6px', minHeight: '20px', height: '20px', fontSize: '11px' },
                             onClick: () => {
                                 bookmarks = bookmarks.filter(b => b.page !== bm.page);
                                 saveBookmarks(); render();
@@ -727,7 +897,7 @@ export async function renderPdfViewer({ params, query }) {
     }
 
     // 跳页辅助函数
-    function jumpToPage(pageNum) {
+    async function jumpToPage(pageNum) {
         if (pageNum < 1) pageNum = 1;
         if (pageNum > total) pageNum = total;
 
@@ -735,23 +905,79 @@ export async function renderPdfViewer({ params, query }) {
         localStorage.setItem(`kg_pdf_progress_${pdfId}`, pageNum);
 
         if (mode === 'paged') {
-            renderUI();
-        } else {
-            // 滚动模式：用原生 offsetTop 获取绝对高度，彻底规避平板的回弹
-            const target = document.getElementById(`pdf-page-wrap-${pageNum}`);
-            if (target) {
-                // 瞬间跳转，不用 smooth，规避 iOS 的动画冲突
-                target.scrollIntoView({ behavior: 'auto', block: 'start' });
-            }
-            setTimeout(() => {
-                const pageInput = document.querySelector('.pdf-topbar input[type="number"]');
-                if (pageInput) pageInput.value = currentPage;
-
-                document.querySelectorAll('[id^="pdf-page-wrap-"]').forEach(w => { w.style.outline = 'none'; });
-                const targetEl = document.getElementById(`pdf-page-wrap-${pageNum}`);
-                if (targetEl) targetEl.style.outline = '3px solid var(--primary)';
-            }, 50);
+            // 单页模式：先把目标页完整画好，再一次性换掉画布 DOM。
+            // 不再 renderUI() 整页重建（顶栏/抽屉/监听器全拆一遍就会闪），
+            // 标注页也不用等图片解码时才从空白变出来。
+            await swapPagedPage(pageNum);
+            const inp = document.getElementById('pdf-page-input');
+            if (inp) inp.value = String(pageNum);
+            document.querySelectorAll('[id^="pdf-page-wrap-"]').forEach(w => { w.style.outline = 'none'; });
+            const targetEl = document.getElementById(`pdf-page-wrap-${pageNum}`);
+            if (targetEl) targetEl.style.outline = '3px solid var(--primary)';
+            return;
         }
+
+        // 滚动模式：用原生 offsetTop 获取绝对高度，彻底规避平板的回弹
+        const target = document.getElementById(`pdf-page-wrap-${pageNum}`);
+        if (target) {
+            // 瞬间跳转，不用 smooth，规避 iOS 的动画冲突
+            target.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
+        setTimeout(() => {
+            const pageInput = document.querySelector('.pdf-topbar input[type="number"]');
+            if (pageInput) pageInput.value = currentPage;
+
+            document.querySelectorAll('[id^="pdf-page-wrap-"]').forEach(w => { w.style.outline = 'none'; });
+            const targetEl = document.getElementById(`pdf-page-wrap-${pageNum}`);
+            if (targetEl) targetEl.style.outline = '3px solid var(--primary)';
+        }, 50);
+    }
+
+    // 单页模式无痕换页：在隐藏容器里把目标页画完，再原子替换，旧页一直撑着不留白。
+    async function prerenderPagedPage(pageNum, renderMode) {
+        const canvasWrap = document.getElementById('pdf-canvas-wrap');
+        const holder = document.createElement('div');
+        holder.style.cssText = `position:fixed;left:-99999px;top:0;width:${(canvasWrap && canvasWrap.clientWidth) || container.clientWidth || 800}px;visibility:hidden;pointer-events:none;`;
+        document.body.appendChild(holder);
+        try {
+            const wrap = await renderPage(pageNum, holder, renderMode);
+            const draw = pageRenderFns.get(wrap);
+            if (draw) await draw(wrap);   // 直接画，不等 IntersectionObserver
+            holder.removeChild(wrap);
+            return wrap;
+        } finally {
+            holder.remove();
+        }
+    }
+
+    async function swapPagedPage(pageNum) {
+        const canvasWrap = document.getElementById('pdf-canvas-wrap');
+        if (!canvasWrap) { renderUI(); return; }
+        const renderMode = layout === 'double' ? 'paged-double' : 'paged-single';
+        const start = layout === 'double' ? (pageNum % 2 !== 0 ? pageNum : pageNum - 1) : pageNum;
+        const pageNums = layout === 'double' ? [start, Math.min(total, start + 1)] : [pageNum];
+        const wraps = [];
+        for (const n of pageNums) wraps.push(await prerenderPagedPage(n, renderMode));
+        if (layout === 'double') {
+            const row = el('div', { style: { display: 'flex', gap: '20px', width: '96%', maxWidth: '1200px', justifyContent: 'center', margin: '24px auto' } });
+            wraps.forEach(w => row.appendChild(w));
+            canvasWrap.replaceChildren(row);
+        } else {
+            canvasWrap.replaceChildren(...wraps);
+        }
+        container.scrollTop = 0;
+    }
+
+    // 滚到某一页：目标 DOM 还没生成时反复重试（页多的文档是一页页生成的）
+    function scrollToPageReady(pageNum, attempt = 0) {
+        const target = document.getElementById(`pdf-page-wrap-${pageNum}`);
+        if (target) {
+            target.scrollIntoView({ behavior: 'auto', block: 'start' });
+            const inp = document.getElementById('pdf-page-input');
+            if (inp) inp.value = String(pageNum);
+            return;
+        }
+        if (attempt < 120) setTimeout(() => scrollToPageReady(pageNum, attempt + 1), 150);
     }
 
     function renderUI() {
@@ -792,7 +1018,7 @@ export async function renderPdfViewer({ params, query }) {
         container.style.background = eyeMode ? '#F0F5E9' : 'var(--bg)';
 
         // ============ 3. 读取配置 ============
-        let currentPrefs = { nav: true, mode: true, layout: true, eye: true, multi: true, switch: true, rename: true, bookmark: true, thumbnail: true, outline: true, ocr: true, insert: true, search: true };
+        let currentPrefs = { ...DEFAULT_PREFS };
         try {
             const saved = JSON.parse(localStorage.getItem('kg_pdf_toolbar_prefs') || '{}');
             currentPrefs = { ...currentPrefs, ...saved };
@@ -804,24 +1030,104 @@ export async function renderPdfViewer({ params, query }) {
         const sidebarWidth = isSidebarCollapsed ? 0 : (sidebarEl ? sidebarEl.offsetWidth : 0);
 
         // ============ 5. 定义工具图纸 ============
+        // 多选模式下的小按钮（顶栏只有 44px 高，按钮必须压紧）
+        const miniTool = (text, title, cls, onClick) => el('button', {
+            class: `btn btn-sm ${cls}`, text, title,
+            style: { height: '22px', minHeight: '22px', fontSize: '10px', padding: '0 5px', borderRadius: '6px', whiteSpace: 'nowrap' },
+            onClick
+        });
+
+        // 多选「✅ 确认」：显示所选页，并在这里直接删除 / 导出
+        function openMultiConfirm() {
+            if (!selectedPages.size) { toastError('请先点选页面，再确认'); return; }
+            const nums = [...selectedPages].sort((a, b) => a - b);
+            const preview = nums.slice(0, 30).join('、') + (nums.length > 30 ? ` …（共 ${nums.length} 页）` : '');
+            const btnStyle = { height: '28px', minHeight: '28px', fontSize: '12px', padding: '0 9px', borderRadius: '7px' };
+
+            const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
+            const box = el('div', {
+                class: 'confirm-box',
+                style: { maxWidth: '340px', padding: '14px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }
+            }, [
+                el('div', { text: `✅ 已选 ${nums.length} 页`, style: { fontSize: '14px', fontWeight: '700' } }),
+                el('div', {
+                    text: preview,
+                    style: { fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.6', maxHeight: '80px', overflowY: 'auto', wordBreak: 'break-all', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg)' }
+                }),
+                el('div', { class: 'confirm-actions', style: { display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' } }, [
+                    el('button', { class: 'btn btn-sm btn-ghost', text: '继续选页', style: btnStyle, onClick: () => mask.remove() }),
+                    el('button', {
+                        class: 'btn btn-sm btn-primary', text: '📤 导出选中页', style: btnStyle,
+                        onClick: () => { mask.remove(); processPDF('export'); }
+                    }),
+                    el('button', {
+                        class: 'btn btn-sm btn-danger', text: `🗑 删除这 ${nums.length} 页`, style: btnStyle,
+                        onClick: async () => {
+                            mask.remove();
+                            isMulti = false;
+                            await processPDF('delete');
+                        }
+                    }),
+                ])
+            ]);
+            document.body.appendChild(mask);
+        }
+
         const toolsMap = {
             mode: {
                 render: () => [
                     { id: 'paged', label: '📖 翻页' },
                     { id: 'scroll', label: '📜 滚动' }
-                ].map(m => el('button', { class: 'btn btn-sm ' + (mode === m.id ? 'btn-primary' : 'btn-ghost'), text: m.label, onClick: () => { mode = m.id; renderUI(); } }))
+                ].map(m => el('button', { class: 'btn btn-sm ' + (mode === m.id ? 'btn-primary' : 'btn-ghost'), text: m.label, style: { height: '22px', minHeight: '22px', fontSize: '10px', padding: '0 5px', borderRadius: '6px', whiteSpace: 'nowrap' }, onClick: () => { mode = m.id; renderUI(); } }))
             },
             layout: {
                 render: () => [
                     { id: 'single', label: '单页' },
                     { id: 'double', label: '双页' }
-                ].map(l => el('button', { class: 'btn btn-sm ' + (layout === l.id ? 'btn-primary' : 'btn-ghost'), text: l.label, onClick: () => { layout = l.id; renderUI(); } }))
+                ].map(l => el('button', { class: 'btn btn-sm ' + (layout === l.id ? 'btn-primary' : 'btn-ghost'), text: l.label, style: { height: '22px', minHeight: '22px', fontSize: '10px', padding: '0 5px', borderRadius: '6px', whiteSpace: 'nowrap' }, onClick: () => { layout = l.id; renderUI(); } }))
             },
-            eye: { render: () => el('button', { class: 'btn btn-sm ' + (eyeMode ? 'btn-primary' : 'btn-ghost'), text: '🌿', title: '护眼', onClick: () => { eyeMode = !eyeMode; renderUI(); } }) },
-            multi: { render: () => el('button', { class: 'btn btn-sm ' + (isMulti ? 'btn-danger' : 'btn-ghost'), text: isMulti ? '✕' : '☑', title: '多选', onClick: () => { isMulti = !isMulti; selectedPages.clear(); renderUI(); } }) },
+            eye: { render: () => el('button', { class: 'btn btn-sm ' + (eyeMode ? 'btn-primary' : 'btn-ghost'), text: '🌿', title: '护眼', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => { eyeMode = !eyeMode; renderUI(); } }) },
+            multi: {
+                render: () => {
+                    if (!isMulti) {
+                        return miniTool('☑ 多选', '多选页面', 'btn-ghost', () => {
+                            isMulti = true; selectedPages.clear(); renderUI();
+                        });
+                    }
+                    return el('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: '3px', padding: '1px 3px', borderRadius: '6px', background: 'rgba(142,202,230,.18)', height: '24px' }
+                    }, [
+                        el('span', {
+                            text: `已选 ${selectedPages.size} 页`,
+                            style: { fontSize: '10px', fontWeight: '700', color: 'var(--primary-dark)', whiteSpace: 'nowrap' }
+                        }),
+                        miniTool('全选', '选中全部页面', 'btn-ghost', () => {
+                            for (let i = 1; i <= total; i++) selectedPages.add(i);
+                            renderUI();
+                        }),
+                        miniTool('反选', '反转当前选择：已选变未选，未选变已选', 'btn-ghost', () => {
+                            const next = new Set();
+                            for (let i = 1; i <= total; i++) if (!selectedPages.has(i)) next.add(i);
+                            selectedPages.clear();
+                            next.forEach(p => selectedPages.add(p));
+                            renderUI();
+                        }),
+                        miniTool('🗑 删除', `删除选中的 ${selectedPages.size} 页`, 'btn-danger', () => {
+                            if (!selectedPages.size) { toastError('请先点选页面'); return; }
+                            if (!confirm(`确定删除选中的 ${selectedPages.size} 页吗？`)) return;
+                            isMulti = false;
+                            processPDF('delete');
+                        }),
+                        miniTool('✅ 确认', '确认并执行删除/导出', 'btn-ghost', openMultiConfirm),
+                        miniTool('✕', '退出多选', 'btn-ghost', () => {
+                            isMulti = false; selectedPages.clear(); renderUI();
+                        }),
+                    ]);
+                }
+            },
             switch: {
                 render: () => el('button', {
-                    class: 'btn btn-sm btn-ghost', text: '📂', title: '切换文档',
+                    class: 'btn btn-sm btn-ghost', text: '📂', title: '切换文档', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' },
                     onClick: () => window.__pdfOpenDrawer((content) => renderRecentFilesInto(content)),
                 }),
             }
@@ -874,16 +1180,16 @@ export async function renderPdfViewer({ params, query }) {
             el('span', { style: { fontWeight: 'bold', fontSize: '14px', color: 'var(--text)', flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '200px', lineHeight: '1' }, text: pdfRecord.name }),
 
             // 右侧：工具集合
-            el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', whiteSpace: 'nowrap', paddingLeft: '12px', height: '100%' } }, [
+            el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', whiteSpace: 'nowrap', paddingLeft: '8px', height: '100%' } }, [
 
                 // 1. 翻页组件
                 currentPrefs.nav !== false ? (() => {
-                    const group = el('div', { style: { display: 'flex', alignItems: 'center', gap: '2px', background: 'var(--bg)', padding: '2px 4px', borderRadius: '8px', border: '1px solid rgba(0,0,0,0.06)', height: '28px' } }); //控制翻页组件高度
+                    const group = el('div', { style: { display: 'flex', alignItems: 'center', gap: '1px', background: 'var(--bg)', padding: '1px 2px', borderRadius: '6px', border: '1px solid rgba(0,0,0,0.06)', height: '24px' } }); //控制翻页组件高度
 
                     // 上一页
                     group.appendChild(el('button', {
                         class: 'btn btn-sm btn-ghost', text: '‹', title: '上一页',
-                        style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '16px' },
+                        style: { padding: '0 4px', height: '22px', minHeight: '22px', fontSize: '14px' },
                         onClick: (e) => {
                             e.preventDefault();
                             if (currentPage > 1) {
@@ -897,7 +1203,7 @@ export async function renderPdfViewer({ params, query }) {
                     // 页码输入框
                     group.appendChild(el('input', {
                         id: 'pdf-page-input', type: 'number', value: String(currentPage),
-                        style: { width: '36px', height: '24px', padding: '0', textAlign: 'center', fontSize: '12px', fontWeight: 'bold', border: '1px solid rgba(0,0,0,0.1)', background: 'var(--card)', borderRadius: '4px', outline: 'none' },
+                        style: { width: '32px', height: '22px', padding: '0', textAlign: 'center', fontSize: '11px', fontWeight: 'bold', border: '1px solid rgba(0,0,0,0.1)', background: 'var(--card)', borderRadius: '4px', outline: 'none' },
                         onkeydown: (e) => {
                             if (e.key === 'Enter') {
                                 const val = parseInt(e.target.value);
@@ -910,12 +1216,12 @@ export async function renderPdfViewer({ params, query }) {
                         }
                     }));
 
-                    group.appendChild(el('span', { style: { fontSize: '12px', color: 'var(--text-2)', padding: '0 2px' }, text: `/ ${total}` }));
+                    group.appendChild(el('span', { style: { fontSize: '11px', color: 'var(--text-2)', padding: '0 1px' }, text: `/ ${total}` }));
 
                     // 下一页
                     group.appendChild(el('button', {
                         class: 'btn btn-sm btn-ghost', text: '›', title: '下一页',
-                        style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '16px' },
+                        style: { padding: '0 4px', height: '22px', minHeight: '22px', fontSize: '14px' },
                         onClick: (e) => {
                             e.preventDefault();
                             if (currentPage < total) {
@@ -933,7 +1239,7 @@ export async function renderPdfViewer({ params, query }) {
                 el('button', {
                     class: 'btn btn-sm btn-primary',
                     text: 'PDF标注',
-                    style: { padding: '0 12px', height: '28px', minHeight: '28px', fontWeight: '600', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' }, //移除了垂直 padding，锁死 28px 高度
+                    style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '11px', fontWeight: '600', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' },
                     onClick: async () => {
                         // ... 你的原有逻辑不变 ...
                         toastSuccess('正在准备画板...');
@@ -961,8 +1267,9 @@ export async function renderPdfViewer({ params, query }) {
                             updatedAt: new Date().toISOString()
                         });
 
-                        if (pointId) {
-                            const pt = store.getPoint(pointId);
+                        const anchorId = ensureAnchorPoint();
+                        if (anchorId) {
+                            const pt = store.getPoint(anchorId);
                             if (pt) {
                                 if (!pt.imageIds) pt.imageIds = [];
                                 if (!pt.imageIds.includes(pageTag)) {
@@ -973,22 +1280,29 @@ export async function renderPdfViewer({ params, query }) {
                         }
 
                         const returnUrl = encodeURIComponent(window.location.hash);
-                        window.location.hash = `#/annotate/${pageTag}?pointId=${pointId || ''}&pdfId=${pdfId}&page=${currentPage}&returnUrl=${returnUrl}&isPdf=true`;
+                        window.location.hash = `#/annotate/${pageTag}?pointId=${anchorId || ''}&pdfId=${pdfId}&folderId=${queryFolderId}&page=${currentPage}&returnUrl=${returnUrl}&isPdf=true`;
                     }
                 }),
 
+                // 2.1 渲染清晰度（按屏幕像素 / 手动档位）
+                el('button', {
+                    class: 'btn btn-sm btn-ghost', text: '🔎', title: '渲染清晰度',
+                    style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' },
+                    onClick: () => window.__pdfOpenDrawer((content) => renderQualityInto(content))
+                }),
+
                 // 3. 独立工具
-                currentPrefs.rename ? el('button', { class: 'btn btn-sm btn-ghost', text: '✏️', title: '重命名', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => { /* ... */ }) }) : null,
-                currentPrefs.bookmark ? el('button', { class: 'btn btn-sm btn-ghost', text: '📑', title: '书签', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => renderBookmarkInto(content)) }) : null,
-                currentPrefs.search !== false ? el('button', { class: 'btn btn-sm btn-ghost', text: '🔍', title: '搜索', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => renderSearchInto(content)) }) : null,
-                currentPrefs.thumbnail ? el('button', { class: 'btn btn-sm btn-ghost', text: '🗂', title: '缩略图', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => renderThumbnailsInto(content)) }) : null,
-                currentPrefs.outline ? el('button', { class: 'btn btn-sm btn-ghost', text: '📋', title: '大纲', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => renderOutlineInto(content)) }) : null,
-                currentPrefs.ocr !== false ? el('button', { class: 'btn btn-sm btn-ghost', text: '🔤', title: 'OCR', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px', background: isOcrMode ? 'var(--primary)' : '', color: isOcrMode ? '#fff' : '' }, onClick: () => { isOcrMode = !isOcrMode; renderUI(); } }) : null,
+                currentPrefs.rename ? el('button', { class: 'btn btn-sm btn-ghost', text: '✏️', title: '重命名', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => renamePdf() }) : null,
+                currentPrefs.bookmark ? el('button', { class: 'btn btn-sm btn-ghost', text: '📑', title: '书签', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => window.__pdfOpenDrawer((content) => renderBookmarkInto(content)) }) : null,
+                currentPrefs.search !== false ? el('button', { class: 'btn btn-sm btn-ghost', text: '🔍', title: '搜索', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => window.__pdfOpenDrawer((content) => renderSearchInto(content)) }) : null,
+                currentPrefs.thumbnail ? el('button', { class: 'btn btn-sm btn-ghost', text: '🗂', title: '缩略图', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => window.__pdfOpenDrawer((content) => renderThumbnailsInto(content)) }) : null,
+                currentPrefs.outline ? el('button', { class: 'btn btn-sm btn-ghost', text: '📋', title: '大纲', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => window.__pdfOpenDrawer((content) => renderOutlineInto(content)) }) : null,
+                currentPrefs.ocr !== false ? el('button', { class: 'btn btn-sm btn-ghost', text: '🔤', title: 'OCR', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px', background: isOcrMode ? 'var(--primary)' : '', color: isOcrMode ? '#fff' : '' }, onClick: () => { isOcrMode = !isOcrMode; renderUI(); } }) : null,
                 currentPrefs.insert !== false ? el('button', {
                     class: 'btn btn-sm btn-ghost',
                     text: '➕',
                     title: '插入新页面',
-                    style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' },
+                    style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' },
                     onClick: () => openInsertPageModal()
                 }) : null,
 
@@ -997,7 +1311,7 @@ export async function renderPdfViewer({ params, query }) {
 
                 el('button', {
                     class: 'btn btn-sm btn-ghost', text: '⛶', title: '全屏',
-                    style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' },
+                    style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' },
                     onClick: () => {
                         isFullscreen = !isFullscreen;
                         const viewEl = document.getElementById('view');
@@ -1030,7 +1344,7 @@ export async function renderPdfViewer({ params, query }) {
                     if (hiddenTools.length === 0) return null;
                     return el('button', {
                         class: 'btn btn-sm btn-ghost', text: '⋮', title: '更多工具',
-                        style: { padding: '4px 8px', fontSize: '18px', fontWeight: 'bold' },
+                        style: { padding: '0 5px', height: '24px', minHeight: '24px', fontSize: '14px', fontWeight: 'bold' },
                         onClick: (e) => {
                             e.stopPropagation();
                             document.querySelectorAll('.pdf-extra-menu').forEach(m => m.remove());
@@ -1044,7 +1358,7 @@ export async function renderPdfViewer({ params, query }) {
                     });
                 })(),
 
-                el('button', { class: 'btn btn-sm btn-ghost', text: '⚙️', title: '设置', style: { width: '32px', height: '32px', padding: 0, fontSize: '16px' }, onClick: () => window.__pdfOpenDrawer((content) => renderSettingsInto(content)) })
+                el('button', { class: 'btn btn-sm btn-ghost', text: '⚙️', title: '设置', style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px' }, onClick: () => window.__pdfOpenDrawer((content) => renderSettingsInto(content)) })
             ])
         ]);
         container.appendChild(topBar);
@@ -1052,7 +1366,7 @@ export async function renderPdfViewer({ params, query }) {
         //“ⓘ”功能说明按钮 (代替长按) 
         const infoBtn = el('button', {
             class: 'btn btn-sm btn-ghost', text: 'ⓘ', title: '功能说明',
-            style: { width: '32px', height: '32px', padding: 0, fontSize: '16px', marginLeft: '4px' },
+            style: { width: '24px', height: '24px', minHeight: '24px', padding: 0, fontSize: '13px', marginLeft: '4px' },
             onClick: (e) => {
                 e.preventDefault();
                 const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
@@ -1134,7 +1448,7 @@ export async function renderPdfViewer({ params, query }) {
 
         // 9. 画布渲染区
         const scrollWrap = el('div', { style: { width: '100%', display: 'block', paddingBottom: '50px' } });
-        const canvasWrap = el('div', { style: { display: 'block', width: '100%', padding: '10px 0 50px 0' } });
+        const canvasWrap = el('div', { id: 'pdf-canvas-wrap', style: { display: 'block', width: '100%', padding: '10px 0 50px 0' } });
         scrollWrap.appendChild(canvasWrap);
         container.appendChild(scrollWrap);
 
@@ -1145,19 +1459,16 @@ export async function renderPdfViewer({ params, query }) {
                 if (!painted && total > 0) {
                     canvasWrap.insertBefore(el('div', {
                         style: { padding: '20px', textAlign: 'center', color: 'var(--text-2)', fontSize: '14px', lineHeight: '1.8' },
-                        innerHTML: '页面没能渲染出来。<br>可试试：切到「单页」模式 / 把清晰度调低（localStorage 里 kg_pdf_hi 设为 1）/ 重新导入该 PDF。'
+                        innerHTML: '页面没能渲染出来。<br>可试试：切到「单页」模式 / 点顶部 🔎 把清晰度降到 1.0x / 重新导入该 PDF。'
                     }), canvasWrap.firstChild);
                 }
             }, 800);
         });
 
         // 当 PDF 页面渲染完后，强制立刻滚动到当前页
-        setTimeout(() => {
-            const target = document.getElementById(`pdf-page-wrap-${currentPage}`);
-            if (target) {
-                target.scrollIntoView({ behavior: 'auto', block: 'start' });
-            }
-        }, 100);
+        // 页数多的时候 DOM 是一页一页生成出来的，100ms 时目标页常常还不存在，
+        // 所以改成有限次重试，插页后一定能落到刚插入的那一页（而不是停在第 1 页）。
+        setTimeout(() => scrollToPageReady(currentPage), 100);
 
         // 11. 侧边抽屉初始化
         let sidePref = 'right';
@@ -1194,10 +1505,11 @@ export async function renderPdfViewer({ params, query }) {
             }
             sideDrawer.innerHTML = '';
 
-            const sideSwitch = el('div', { style: { padding: '8px 16px 0', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 } }, [
+            const sideSwitch = el('div', { style: { padding: '5px 14px 0', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 } }, [
                 el('button', {
                     class: 'btn btn-sm btn-ghost',
                     text: sidePref === 'right' ? '⇤ 左侧' : '右侧 ⇥',
+                    style: { height: '22px', minHeight: '22px', fontSize: '11px', padding: '0 6px' },
                     onClick: () => { const newSide = sidePref === 'right' ? 'left' : 'right'; closeDrawer(); setTimeout(() => openDrawer(contentFn, newSide), 300); },
                 }),
             ]);
@@ -1226,7 +1538,7 @@ export async function renderPdfViewer({ params, query }) {
 
 
     function renderSettingsInto(content) {
-        content.appendChild(el('h3', { text: '⚙️ 设置', style: { padding: '16px 16px 8px' } }));
+        content.appendChild(el('h3', { text: '⚙️ 设置', style: { padding: '10px 14px 4px', margin: '0', fontSize: '15px' } }));
 
         //直接写辅助函数，绕过内存中的 prefs 变量
         function getPrefs() {
@@ -1259,29 +1571,29 @@ export async function renderPdfViewer({ params, query }) {
         };
 
         // 阅读模式
-        content.appendChild(el('div', { style: { padding: '0 16px 12px' } }, [
-            el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '600' }, text: '阅读模式' }),
-            el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, toolsMap.mode.render()),
+        content.appendChild(el('div', { style: { padding: '0 14px 8px' } }, [
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px', fontWeight: '600' }, text: '阅读模式' }),
+            el('div', { style: { display: 'flex', gap: '5px', flexWrap: 'wrap' } }, toolsMap.mode.render()),
         ]));
 
         // 页面布局
-        content.appendChild(el('div', { style: { padding: '0 16px 12px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '12px' } }, [
-            el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '600' }, text: '页面布局' }),
-            el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, toolsMap.layout.render()),
+        content.appendChild(el('div', { style: { padding: '0 14px 8px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '8px' } }, [
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px', fontWeight: '600' }, text: '页面布局' }),
+            el('div', { style: { display: 'flex', gap: '5px', flexWrap: 'wrap' } }, toolsMap.layout.render()),
         ]));
 
         // 其他
-        content.appendChild(el('div', { style: { padding: '0 16px 12px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '12px' } }, [
-            el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '600' }, text: '其他' }),
-            el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
+        content.appendChild(el('div', { style: { padding: '0 14px 8px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '8px' } }, [
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px', fontWeight: '600' }, text: '其他' }),
+            el('div', { style: { display: 'flex', gap: '5px', flexWrap: 'wrap' } }, [
                 toolsMap.eye.render(),
                 toolsMap.multi.render(),
             ]),
         ]));
 
         // 显示模式
-        content.appendChild(el('div', { style: { padding: '0 16px 12px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '12px' } }, [
-            el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '600' }, text: '显示模式' }),
+        content.appendChild(el('div', { style: { padding: '0 14px 8px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '8px' } }, [
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '4px', fontWeight: '600' }, text: '显示模式' }),
             el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
                 el('button', { class: 'btn btn-sm ' + (bigTextMode ? 'btn-primary' : 'btn-ghost'), text: '🔍 大文字', onClick: () => { bigTextMode = !bigTextMode; window.__pdfCloseDrawer(); renderUI(); } }),
                 el('button', { class: 'btn btn-sm ' + (highContrastMode ? 'btn-primary' : 'btn-ghost'), text: '🌗 高对比度', onClick: () => { highContrastMode = !highContrastMode; window.__pdfCloseDrawer(); renderUI(); } }),
@@ -1302,12 +1614,12 @@ export async function renderPdfViewer({ params, query }) {
 
         // 外置工具栏显示列表
         // 外置工具栏显示列表
-        const prefsHeader = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' } }, [
-            el('div', { style: { fontSize: '13px', color: 'var(--text-2)', fontWeight: '600' }, text: '外置工具栏显示' }),
-            el('div', { style: { display: 'flex', gap: '6px' } }, [
+        const prefsHeader = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)', fontWeight: '600' }, text: '外置工具栏显示' }),
+            el('div', { style: { display: 'flex', gap: '4px' } }, [
                 el('button', {
                     class: 'btn btn-sm btn-ghost', text: '全选',
-                    style: { fontSize: '12px', padding: '2px 8px', minHeight: '24px', height: '24px' },
+                    style: { fontSize: '11px', padding: '1px 6px', minHeight: '20px', height: '20px' },
                     onClick: () => {
                         const cbs = document.querySelectorAll('#pdf-prefs-container input[type="checkbox"]');
                         let p = {};
@@ -1322,7 +1634,7 @@ export async function renderPdfViewer({ params, query }) {
                 }),
                 el('button', {
                     class: 'btn btn-sm btn-ghost', text: '全不选',
-                    style: { fontSize: '12px', padding: '2px 8px', minHeight: '24px', height: '24px' },
+                    style: { fontSize: '11px', padding: '1px 6px', minHeight: '20px', height: '20px' },
                     onClick: () => {
                         const cbs = document.querySelectorAll('#pdf-prefs-container input[type="checkbox"]');
                         let p = {};
@@ -1338,9 +1650,9 @@ export async function renderPdfViewer({ params, query }) {
             ])
         ]);
 
-        content.appendChild(el('div', { style: { padding: '0 16px 16px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '12px' } }, [
+        content.appendChild(el('div', { style: { padding: '0 14px 10px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '8px' } }, [
             prefsHeader,
-            el('div', { id: 'pdf-prefs-container', style: { display: 'flex', flexDirection: 'column', gap: '6px' } })
+            el('div', { id: 'pdf-prefs-container', style: { display: 'flex', flexDirection: 'column', gap: '1px' } })
         ]));
 
         // 强制在渲染完后，独立注入勾选框
@@ -1349,7 +1661,7 @@ export async function renderPdfViewer({ params, query }) {
             if (!container) return;
             container.innerHTML = '';
 
-            let currentPrefs = { nav: true, mode: true, layout: true, eye: true, multi: true, switch: true, rename: true, bookmark: true, thumbnail: true, outline: true, ocr: true };
+            let currentPrefs = { ...DEFAULT_PREFS };
             try {
                 const saved = JSON.parse(localStorage.getItem('kg_pdf_toolbar_prefs') || '{}');
                 currentPrefs = { ...currentPrefs, ...saved };
@@ -1393,7 +1705,9 @@ export async function renderPdfViewer({ params, query }) {
             } catch { }
 
             list.forEach(([key, label]) => {
-                const isChecked = savedPrefs[key] !== false;
+                const isChecked = savedPrefs[key] === undefined
+                    ? DEFAULT_PREFS[key] === true
+                    : savedPrefs[key] !== false;
                 const cb = document.createElement('input');
                 cb.type = 'checkbox';
                 cb.checked = isChecked;
@@ -1409,7 +1723,7 @@ export async function renderPdfViewer({ params, query }) {
                 };
 
                 const labelEl = document.createElement('label');
-                labelEl.style.cssText = 'display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer; padding:4px 0';
+                labelEl.style.cssText = 'display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; padding:1px 0';
                 labelEl.appendChild(cb);
 
                 const spanEl = document.createElement('span');
@@ -1420,24 +1734,21 @@ export async function renderPdfViewer({ params, query }) {
             });
         });
 
-        // 底部两个辅助按钮
-        content.appendChild(el('div', { style: { padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+        // 底部两个辅助按钮：并排一行，尺寸收小
+        content.appendChild(el('div', { style: { padding: '0 14px 10px', display: 'flex', gap: '6px' } }, [
             el('button', {
-                class: 'btn btn-primary',
-                text: '✅ 应用并刷新界面',
-                style: { width: '100%' },
+                class: 'btn btn-sm btn-primary',
+                text: '✅ 应用并刷新',
+                style: { flex: '1', height: '26px', minHeight: '26px', fontSize: '11px', padding: '0 6px' },
                 onClick: () => {
                     window.__pdfPrefsDirty = false;
                     window.__pdfCloseDrawer();
                     setTimeout(() => renderUI(), 300);
                 }
             }),
-        ]));
-
-        // 底部加个「恢复默认」按钮，防止用户把自己锁死
-        content.appendChild(el('div', { style: { padding: '0 16px 16px' } }, [
             el('button', {
-                class: 'btn btn-ghost', text: '🔄 恢复全部显示', style: { width: '100%', color: 'var(--danger)' },
+                class: 'btn btn-sm btn-ghost', text: '🔄 恢复全部',
+                style: { flex: '1', height: '26px', minHeight: '26px', fontSize: '11px', padding: '0 6px', color: 'var(--danger)', border: '1px solid rgba(239,71,111,0.3)' },
                 onClick: () => {
                     localStorage.removeItem('kg_pdf_toolbar_prefs');
                     window.__pdfPrefsDirty = true;
@@ -1482,14 +1793,14 @@ export async function renderPdfViewer({ params, query }) {
 
         function render() {
             content.innerHTML = '';
-            content.appendChild(el('h3', { text: `📋 大纲树`, style: { padding: '16px 16px 8px' } }));
+            content.appendChild(el('h3', { text: `📋 大纲树`, style: { padding: '10px 14px 4px', margin: '0', fontSize: '15px' } }));
 
             // ============ 顶部工具栏 ============
-            const toolRow = el('div', { style: { display: 'flex', gap: '6px', marginBottom: '12px', padding: '0 16px', flexWrap: 'wrap' } }, [
+            const toolRow = el('div', { style: { display: 'flex', gap: '4px', marginBottom: '7px', padding: '0 14px', flexWrap: 'wrap' } }, [
                 el('button', {
                     class: 'btn btn-sm ' + (multiMode ? 'btn-danger' : 'btn-ghost'),
                     text: multiMode ? '✕ 退出' : '☑ 多选',
-                    style: { padding: '4px 8px', fontSize: '12px' }, //调小
+                    style: { padding: '2px 6px', fontSize: '11px', height: '22px', minHeight: '22px' }, //调小
                     onClick: () => { multiMode = !multiMode; selectedNodes.clear(); render(); }
                 }),
                 multiMode ? el('button', {
@@ -1517,12 +1828,12 @@ export async function renderPdfViewer({ params, query }) {
                 // 非多选时显示的按钮
                 !multiMode ? el('button', {
                     class: 'btn btn-sm btn-primary', text: '➕ 添加',
-                    style: { padding: '4px 8px', fontSize: '12px' }, //调小
+                    style: { padding: '2px 6px', fontSize: '11px', height: '22px', minHeight: '22px' }, //调小
                     onClick: () => addNode(null)
                 }) : null,
                 !multiMode ? el('button', {
                     class: 'btn btn-sm btn-ghost', text: '🔍 识别',
-                    style: { padding: '4px 8px', fontSize: '12px' }, //调小
+                    style: { padding: '2px 6px', fontSize: '11px', height: '22px', minHeight: '22px' }, //调小
                     onClick: async () => {
                         toastSuccess('正在识别…');
                         const detected = await autoDetectOutline();
@@ -1533,7 +1844,7 @@ export async function renderPdfViewer({ params, query }) {
                 }) : null,
                 !multiMode && outline.length > 0 ? el('button', {
                     class: 'btn btn-sm btn-danger', text: '🗑 清空',
-                    style: { padding: '4px 8px', fontSize: '12px' }, //调小
+                    style: { padding: '2px 6px', fontSize: '11px', height: '22px', minHeight: '22px' }, //调小
                     onClick: () => {
                         if (confirm('清空所有大纲？')) { outline = []; saveOutline(outline); render(); }
                     }
@@ -1888,10 +2199,24 @@ export async function renderPdfViewer({ params, query }) {
 
     // 登记当前仍在渲染的任务，切页/缩放重建 DOM 前统一取消，避免 pdf.js 渲染任务泄漏与叠绘竞态
     const activeRenderTasks = new Set();
-    let renderTask = null;
+
+    // 【大 PDF 优化】几百页共用 1 个 IntersectionObserver，不再每页 new 一个。
+    // 渲染函数存 WeakMap：页面节点移除时自动释放，不会泄漏。
+    // 标注页合成图缓存：翻上一页/下一页时不再每次读 IndexedDB + 解码 Blob
+    const annotatedBlobCache = new Map();
+    const pageRenderFns = new WeakMap();
+    const pageObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const fn = pageRenderFns.get(entry.target);
+            if (fn) fn(entry.target);
+        }
+    }, { rootMargin: '500px' });
+
     function cancelAllRenderTasks() {
         activeRenderTasks.forEach(t => { try { t.cancel(); } catch (e) { } });
         activeRenderTasks.clear();
+        try { pageObserver.disconnect(); } catch (e) { }   // 旧页全部不再观察
     }
 
     async function renderPages(canvasWrap) {
@@ -1926,25 +2251,7 @@ export async function renderPdfViewer({ params, query }) {
 
     async function renderPage(num, parent, renderMode) {
         const page = await pdfDoc.getPage(num);
-        let currentQuality = 1.5; // 默认清晰度
-
-        try {
-            // 方式1：尝试通过 window 全局变量读取（最稳）
-            if (window.currentPdfQuality) {
-                currentQuality = Number(window.currentPdfQuality);
-            } else {
-                const allPlaceholders = await dbAll('images'); // 如果你有 dbAll 函数
-                // 或者如果你知道具体的 imageId，直接用 dbGet('images', imageId)
-                const placeholder = allPlaceholders.find(img => img.type === 'pdf_placeholder' && img.pdfId === pdfId);
-                if (placeholder && placeholder.pdfQuality) {
-                    currentQuality = Number(placeholder.pdfQuality);
-                }
-            }
-        } catch (e) {
-            console.warn('读取清晰度失败，使用默认 1.5', e);
-        }
-
-        const vp = page.getViewport({ scale: currentQuality });
+        const baseVp = page.getViewport({ scale: 1 });
 
         let widthStyle = '92%', marginStyle = '0 auto', boxShadowStyle = '0 4px 12px rgba(0,0,0,0.08)', borderRadiusStyle = '6px';
         if (renderMode === 'scroll-single') { widthStyle = '100%'; marginStyle = '0 auto'; boxShadowStyle = 'none'; borderRadiusStyle = '0'; }
@@ -1969,27 +2276,45 @@ export async function renderPdfViewer({ params, query }) {
 
         //直接读取完整的预览图（无蓝框，带文字）
         const c = document.createElement('canvas');
-        // 1. 读取当前该 PDF 的清晰度（默认1.0，只有真正设置了才用它）
-        const finalScale = window.currentPdfQuality || 1.0;
-        const hiVp = page.getViewport({ scale: finalScale });
-        c.width = Math.floor(hiVp.width); c.height = Math.floor(hiVp.height);
+        // 【大 PDF 优化】开局只建 0.1x 极小位图，靠 height:auto 按同样宽高比撑出版面。
+        // 原来开局就按 1.5x 建图，300 页 A4 ≈ 1.3GB，哪怕只看第 1 页也全占着。
+        // 真正的位图尺寸在滚到这一页时按「实际显示宽 × 屏幕像素密度」重算，见下方共用 observer。
+        c.width = Math.max(1, Math.floor(baseVp.width * 0.1));
+        c.height = Math.max(1, Math.floor(baseVp.height * 0.1));
         c.style.display = 'block'; c.style.width = '100%'; c.style.height = 'auto';
 
-        // 懒加载核心逻辑=================
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(async entry => {
-                if (!entry.isIntersecting) return;
+        // 懒加载核心逻辑：渲染函数注册到共用观察器，不再每页 new 一个 Observer
+        pageRenderFns.set(wrap, async (target) => {
                 if (c.dataset.rendered === '1') return;
                 c.dataset.rendered = '1';          // 先占位，防同页并发重入
                 let keep = true;                   // false = 本次失败，需回滚重试
+                let thisTask = null;               // 页级任务：共用 observer 下多页并发，不能用全局 renderTask
+
+                // 关键：按「这一页实际显示的 CSS 宽度 × 屏幕像素密度」算位图，
+                // 让位图与屏幕 1:1，彻底解决 CSS 拉伸导致的发虚。
+                const cssWidth = c.clientWidth || wrap.clientWidth || 0;
+                const renderScale = computePageScale(baseVp.width, cssWidth, pdfDocLevel, window.devicePixelRatio || 1);
+                const hiVp = page.getViewport({ scale: renderScale });
+                const bmpW = Math.max(1, Math.floor(hiVp.width));
+                const bmpH = Math.max(1, Math.floor(hiVp.height));
+                if (c.width !== bmpW || c.height !== bmpH) {
+                    c.width = bmpW;      // 重设尺寸会清空画布，所以必须在这里、渲染之前做
+                    c.height = bmpH;
+                }
 
                 try {
-                    // 已标注页：直接用笔迹合成图（主键查，零遍历）
+                    // 已标注页：直接用笔迹合成图（主键查 + Map 缓存，翻页不再重复读库/解码）
                     let savedAnnotated = null;
+                    const annKey = `pdf_${pdfId}_page_${num}`;
                     try {
-                        const matched = await dbGet('images', `pdf_${pdfId}_page_${num}`);
-                        if (matched && matched.annotatedBlob) savedAnnotated = matched.annotatedBlob;
-                    } catch (e) { }
+                        if (annotatedBlobCache.has(annKey)) {
+                            savedAnnotated = annotatedBlobCache.get(annKey);
+                        } else {
+                            const matched = await dbGet('images', annKey);
+                            savedAnnotated = matched && matched.annotatedBlob ? matched.annotatedBlob : null;
+                            annotatedBlobCache.set(annKey, savedAnnotated);
+                        }
+                    } catch (e) { annotatedBlobCache.set(annKey, null); }
 
                     if (savedAnnotated) {
                         const url = URL.createObjectURL(savedAnnotated);
@@ -1998,11 +2323,10 @@ export async function renderPdfViewer({ params, query }) {
                         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
                         URL.revokeObjectURL(url);
                     } else {
-                        // ---- P1-6：先取消可能仍在跑的同页任务，再开新任务 ----
-                        if (renderTask) { try { renderTask.cancel(); } catch (e) { } }
-                        renderTask = page.render({ canvasContext: c.getContext('2d'), viewport: hiVp });
-                        activeRenderTasks.add(renderTask);
-                        await renderTask.promise;   // 整个 render 调用必须一起包住
+                        // 页级任务：只登记自己的，不再 cancel 别页的全局 renderTask
+                        thisTask = page.render({ canvasContext: c.getContext('2d'), viewport: hiVp });
+                        activeRenderTasks.add(thisTask);
+                        await thisTask.promise;   // 整个 render 调用必须一起包住
                     }
                 } catch (e) {
                     keep = false;
@@ -2013,18 +2337,18 @@ export async function renderPdfViewer({ params, query }) {
                         if (window.__pdfRenderFail === 1) toastError(`PDF 渲染失败：${e.message || e}`);
                     }
                 } finally {
-                    activeRenderTasks.delete(renderTask);
+                    if (thisTask) activeRenderTasks.delete(thisTask);
                     if (!keep) {
                         // 失败就把标志位撤了并观察下一页，否则永远白着不再重画
                         c.dataset.rendered = '';
                         try { c.getContext('2d').clearRect(0, 0, c.width, c.height); } catch (e) { }
                     } else {
-                        observer.disconnect();      // 只成功才停观察
+                        c.dataset.ready = '1';            // 真正画完了，放大镜这时才抓图
+                        pageObserver.unobserve(target);   // 共用 observer 用 unobserve，别整套断开
                     }
                 }
-            });
-        }, { rootMargin: '500px' });
-        observer.observe(wrap);
+        });
+        pageObserver.observe(wrap);
 
         // 滤镜组合
         const filters = [];
@@ -2098,6 +2422,8 @@ export async function renderPdfViewer({ params, query }) {
         wrap.addEventListener('mouseleave', cancelLongPress);
 
         function startLongPress() {
+            // 就地标注时，长按留给画笔，不要再跳完整画板
+            if (window.__pdfAnnotateOn) return;
             clearTimeout(touchTimer);
             touchTimer = setTimeout(triggerGoToAnnotator, 500);
         }
@@ -2108,6 +2434,8 @@ export async function renderPdfViewer({ params, query }) {
         let isPinching = false, isDragging = false;
 
         wrap.addEventListener('touchstart', (e) => {
+            // 标注模式下不做双指缩放/拖拽，避免和笔迹坐标打架
+            if (window.__pdfAnnotateOn) return;
             if (e.touches.length > 1) {
                 clearTimeout(touchTimer);
             }
@@ -2124,6 +2452,7 @@ export async function renderPdfViewer({ params, query }) {
         }, { passive: false });
 
         wrap.addEventListener('touchmove', (e) => {
+            if (window.__pdfAnnotateOn) return;
             if (isPinching && e.touches.length === 2) {
                 e.preventDefault();
                 const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
@@ -2138,6 +2467,7 @@ export async function renderPdfViewer({ params, query }) {
         }, { passive: false });
 
         wrap.addEventListener('touchend', (e) => {
+            if (window.__pdfAnnotateOn) return;
             if (e.touches.length < 2) isPinching = false;
             if (e.touches.length === 0) {
                 isDragging = false;
@@ -2150,12 +2480,17 @@ export async function renderPdfViewer({ params, query }) {
 
         //2. 鼠标局部放大镜（电脑端按住 Alt 键并悬停）
         const magnifier = el('div', {
-            style: { position: 'absolute', width: '150px', height: '150px', borderRadius: '50%', border: '3px solid var(--primary)', boxShadow: '0 4px 12px rgba(0,0,0,0.4)', display: 'none', pointerEvents: 'none', zIndex: '99', backgroundImage: `url(${c.toDataURL()})`, backgroundRepeat: 'no-repeat' }
+            // 【大 PDF 优化】原来这里每页都对空白大 canvas 做一次 toDataURL()，几百页就是几百次
+            // 全尺寸 base64 编码，是「卡很久」的隐形大头。改成按 Alt 悬停时才取一次。
+            style: { position: 'absolute', width: '150px', height: '150px', borderRadius: '50%', border: '3px solid var(--primary)', boxShadow: '0 4px 12px rgba(0,0,0,0.4)', display: 'none', pointerEvents: 'none', zIndex: '99', backgroundRepeat: 'no-repeat' }
         });
         wrap.appendChild(magnifier);
 
         wrap.addEventListener('mousemove', (e) => {
             if (!e.altKey) { magnifier.style.display = 'none'; return; }
+            if (!magnifier.style.backgroundImage && c.dataset.ready === '1') {
+                magnifier.style.backgroundImage = 'url(' + c.toDataURL() + ')';
+            }
             const rect = c.getBoundingClientRect();
             const x = e.clientX - rect.left;
             const y = e.clientY - rect.top;
@@ -2252,7 +2587,7 @@ export async function renderPdfViewer({ params, query }) {
 
                 //2. 根据模式调用不同功能
                 if (isOcrMode) {
-                    openOcrResultPanel(blob, pointId, store, window.dbPut, window.uuid, toastSuccess, toastError);
+                    openOcrResultPanel(blob, pointId, store, window.dbPut, window.uuid, toastSuccess, toastError, resolveFolderId());
                 } else if (isScreenshotMode) {
                     //截图模式：不再静默下载，而是弹出预览窗
                     isScreenshotMode = false; // 截完自动退出模式
@@ -2335,7 +2670,7 @@ export async function renderPdfViewer({ params, query }) {
                     onClick: (e) => {
                         e.stopPropagation();
                         if (link.targetPdfId) {
-                            const newUrl = window.location.href.split('#')[0] + `#/pdf-viewer/${link.targetPdfId}?pointId=${pointId}&page=${link.targetPage}`;
+                            const newUrl = window.location.href.split('#')[0] + `#/pdf-viewer/${link.targetPdfId}?pointId=${pointId || ''}&folderId=${queryFolderId}&page=${link.targetPage}`;
                             window.open(newUrl, '_blank');
                         } else if (link.targetPage) {
                             jumpToPage(link.targetPage);
@@ -2457,14 +2792,17 @@ export async function renderPdfViewer({ params, query }) {
                 return;
             }
 
+            let targetPageAfter = currentPage;   // 重写后要停留的页码
             if (action === 'delete') {
                 if (selectedPages.size === 0) { toastError('请先选页'); return; }
-                for (let i = 1; i <= total; i++) {
-                    if (!selectedPages.has(i)) {
-                        const [p] = await newDoc.copyPages(srcDoc, [i - 1]);
-                        newDoc.addPage(p);
-                    }
-                }
+                const deleted = [...selectedPages].sort((a, b) => a - b);
+                // 一次批量复制要保留的页，替代逐页 await（页多时更快）
+                const keep = [];
+                for (let i = 1; i <= total; i++) if (!selectedPages.has(i)) keep.push(i - 1);
+                const kept = keep.length ? await newDoc.copyPages(srcDoc, keep) : [];
+                kept.forEach(p => newDoc.addPage(p));
+                // 删页会让后面的页码整体前移，缓存/书签/链接/文件夹页数都要跟着改
+                targetPageAfter = await remapAfterDelete(deleted, newDoc.getPageCount());
             } else if (action === 'paste') {
                 const data = sessionStorage.getItem('pdf_clipboard');
                 if (!data) { toastError('剪贴板为空'); return; }
@@ -2604,16 +2942,52 @@ export async function renderPdfViewer({ params, query }) {
                 setTimeout(() => initPdf(pdfId), 500);
                 return;
             }
-            await finishRewrite(newDoc);
+            await finishRewrite(newDoc, targetPageAfter);
         } catch (err) { toastError('处理失败: ' + err.message); }
     }
 
-    async function finishRewrite(newDoc) {
+    // 删页/粘贴等重写文档后的收尾：存盘 + 轻量刷新。
+    // 原来固定 setTimeout 500ms 再 initPdf() 全量重建（重复读库、重复 getAll 占位记录、
+    // 重建顶栏和抽屉），几百页时会明显卡。这里改成只重读 PDF 文档并重渲染画布。
+    async function finishRewrite(newDoc, targetPage) {
         const bytes = await newDoc.save();
         const newBlob = new Blob([bytes], { type: 'application/pdf' });
-        await dbPut('pdfs', { ...pdfRecord, blob: newBlob });
-        toastSuccess('操作成功，刷新页面');
-        setTimeout(() => initPdf(pdfId), 500);
+        pdfRecord.blob = newBlob;
+        await dbPut('pdfs', pdfRecord);
+        await reloadDocumentOnly(Number.isFinite(targetPage) ? targetPage : currentPage);
+    }
+
+    // 只换掉 pdf.js 文档对象并重渲染，顶栏/抽屉/清晰度/监听器全部保留。
+    async function reloadDocumentOnly(targetPage, quiet = false) {
+        try { if (pdfDoc && typeof pdfDoc.destroy === 'function') pdfDoc.destroy(); } catch (e) { }
+        try {
+            const buf = await pdfRecord.blob.arrayBuffer();
+            pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            total = pdfDoc.numPages;
+            currentPage = Math.max(1, Math.min(total, parseInt(targetPage, 10) || 1));
+            localStorage.setItem(`kg_pdf_progress_${pdfId}`, String(currentPage));
+            selectedPages.clear();
+
+            // 同步地址栏页码（replaceState 不触发重挂）
+            try {
+                const q = new URLSearchParams(window.location.hash.split('?')[1] || '');
+                q.set('page', String(currentPage));
+                if (!q.get('pointId') && pointId) q.set('pointId', pointId);
+                if (!q.get('folderId') && queryFolderId) q.set('folderId', queryFolderId);
+                const nextHash = `#/pdf-viewer/${pdfId}?${q.toString()}`;
+                if (window.location.hash !== nextHash) window.history.replaceState(null, '', nextHash);
+            } catch (e) { }
+
+            const wrap = document.getElementById('pdf-canvas-wrap');
+            if (wrap) {
+                await renderPages(wrap);
+                scrollToPageReady(currentPage);
+            }
+            if (!quiet) toastSuccess('操作完成');
+        } catch (err) {
+            console.error('重载文档失败:', err);
+            toastError('已保存，但重新加载失败，请按 Ctrl+Shift+R 刷新');
+        }
     }
 
     async function annotatePage(pageNum) {
@@ -2638,31 +3012,34 @@ export async function renderPdfViewer({ params, query }) {
                 name: pageTag || `PDF第${pageNum}页`,
                 createdAt: new Date().toISOString()
             });
-            store.addImageToPoint(pointId, imageId);
-            window.location.hash = `#/annotate/${imageId}?pointId=${pointId}`;
+            const anchorId = ensureAnchorPoint();
+            store.addImageToPoint(anchorId, imageId);
+            window.location.hash = `#/annotate/${imageId}?pointId=${anchorId || ''}`;
         } catch (err) { toastError('生成失败'); }
     }
 
     // ============ 插入新页功能 ============
     function openInsertPageModal() {
-        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '460px', display: 'flex', flexDirection: 'column', maxHeight: '85vh', padding: '20px' } });
+        // 弹窗整体压紧：遮罩内边距让给内容，短屏也不会把底部按钮挤出屏幕
+        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, padding: '8px' } });
+        const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 16px)', padding: '10px 12px', overflow: 'hidden' } });
         mask.appendChild(box);
 
-        box.appendChild(el('h3', { text: '➕ 插入新页面', style: { marginBottom: '4px' } }));
-        box.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '16px' }, text: `当前正在看第 ${currentPage} 页，共 ${total} 页` }));
+        box.appendChild(el('h3', { text: '➕ 插入新页面', style: { margin: '0 0 2px', fontSize: '14px' } }));
+        box.appendChild(el('div', { style: { fontSize: '10px', color: 'var(--text-2)', marginBottom: '6px' }, text: `当前第 ${currentPage} 页，共 ${total} 页` }));
 
         let insertPos = currentPage;
         let selectedStyle = 'blank'; // 默认选中空白
         let currentParams = { gap: 30, size: 30 };
 
         // ============ 1. 插入位置快捷按钮 ============
-        box.appendChild(el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '8px' }, text: '插入位置' }));
-        const posGroup = el('div', { style: { display: 'flex', gap: '8px', marginBottom: '16px' } });
+        box.appendChild(el('div', { style: { fontWeight: '600', fontSize: '11px', marginBottom: '4px' }, text: '插入位置' }));
+        const posGroup = el('div', { style: { display: 'flex', gap: '5px', marginBottom: '6px' } });
 
-        const posBtn1 = el('button', { class: 'btn btn-sm btn-ghost', text: '插最前面', style: { flex: '1' }, onClick: () => setPos(0, posBtn1) });
-        const posBtn2 = el('button', { class: 'btn btn-sm btn-primary', text: '当前页后', style: { flex: '1' }, onClick: () => setPos(currentPage, posBtn2) });
-        const posBtn3 = el('button', { class: 'btn btn-sm btn-ghost', text: '插最后面', style: { flex: '1' }, onClick: () => setPos(total, posBtn3) });
+        const posBtnS = { flex: '1', height: '24px', minHeight: '24px', fontSize: '10px', padding: '0 3px', borderRadius: '5px' };
+        const posBtn1 = el('button', { class: 'btn btn-sm btn-ghost', text: '插最前面', style: { ...posBtnS }, onClick: () => setPos(0, posBtn1) });
+        const posBtn2 = el('button', { class: 'btn btn-sm btn-primary', text: '当前页后', style: { ...posBtnS }, onClick: () => setPos(currentPage, posBtn2) });
+        const posBtn3 = el('button', { class: 'btn btn-sm btn-ghost', text: '插最后面', style: { ...posBtnS }, onClick: () => setPos(total, posBtn3) });
         posGroup.appendChild(posBtn1);
         posGroup.appendChild(posBtn2);
         posGroup.appendChild(posBtn3);
@@ -2679,17 +3056,17 @@ export async function renderPdfViewer({ params, query }) {
         }
 
         // ============ 2. 样式网格 ============
-        box.appendChild(el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '8px' }, text: '选择页面样式' }));
-        //给网格加了 maxHeight 和 overflowY，防止把弹窗撑爆
+        box.appendChild(el('div', { style: { fontWeight: '600', fontSize: '11px', marginBottom: '4px' }, text: '选择页面样式' }));
+        // 四列三行：11 个样式刚好 3 行，整块放得下，不再靠滚动撑高弹窗
         const grid = el('div', {
             style: {
                 display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: '10px',
-                maxHeight: '35vh', // 限制高度
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: '4px',
+                maxHeight: '36vh',
                 overflowY: 'auto',
-                paddingRight: '4px',
-                marginBottom: '16px'
+                paddingRight: '2px',
+                marginBottom: '6px'
             }
         });
 
@@ -2712,9 +3089,10 @@ export async function renderPdfViewer({ params, query }) {
             const btn = el('button', {
                 class: 'btn btn-sm btn-ghost',
                 style: {
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '10px 4px',
-                    fontSize: '12px',
-                    minHeight: '72px', //给个固定的最小高度，保证排版整齐
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1px', padding: '3px 1px',
+                    fontSize: '9px',
+                    minHeight: '40px',
+                    borderRadius: '5px',
                     border: selectedStyle === s.id ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.08)',
                     background: selectedStyle === s.id ? 'rgba(142, 202, 230, 0.1)' : 'transparent'
                 },
@@ -2729,8 +3107,8 @@ export async function renderPdfViewer({ params, query }) {
                     renderParams(); // 刷新参数区
                 }
             }, [
-                el('span', { style: { fontSize: '20px' }, text: s.icon }), //图标从 24px 减小到 20px
-                el('span', { text: s.label, style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%', textAlign: 'center' } })
+                el('span', { style: { fontSize: '13px', lineHeight: '1.1' }, text: s.icon }), //图标再压一档
+                el('span', { text: s.label, style: { fontSize: '9px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%', textAlign: 'center', lineHeight: '1.1' } })
             ]);
             styleButtons.push(btn);
             grid.appendChild(btn);
@@ -2738,7 +3116,7 @@ export async function renderPdfViewer({ params, query }) {
         box.appendChild(grid);
 
         // ============ 3. 动态参数区 ============
-        const paramArea = el('div', { style: { display: 'none', background: 'var(--bg)', padding: '12px', borderRadius: '8px', marginBottom: '16px', border: '1px solid rgba(0,0,0,.05)', flexShrink: '0' } });
+        const paramArea = el('div', { style: { display: 'none', background: 'var(--bg)', padding: '5px 7px', borderRadius: '6px', marginBottom: '6px', border: '1px solid rgba(0,0,0,.05)', flexShrink: '0' } });
         box.appendChild(paramArea);
 
         function renderParams() {
@@ -2768,7 +3146,7 @@ export async function renderPdfViewer({ params, query }) {
         function buildRangeControl(label, min, max, defaultVal, onChange) {
             const inputNum = el('input', {
                 type: 'number', min: String(min), max: String(max), value: String(defaultVal),
-                style: { width: '52px', padding: '4px', fontSize: '13px', textAlign: 'center', borderRadius: '6px', border: '1px solid rgba(0,0,0,.1)' },
+                style: { width: '46px', padding: '3px', fontSize: '11px', textAlign: 'center', borderRadius: '5px', border: '1px solid rgba(0,0,0,.1)' },
                 onInput: (e) => { let v = parseInt(e.target.value); if (!isNaN(v)) { v = Math.max(min, Math.min(max, v)); inputRange.value = v; onChange(v); } }
             });
             const inputRange = el('input', {
@@ -2776,28 +3154,28 @@ export async function renderPdfViewer({ params, query }) {
                 style: { flex: '1', margin: '0 8px' },
                 onInput: (e) => { inputNum.value = e.target.value; onChange(parseInt(e.target.value)); }
             });
-            const btnMinus = el('button', { class: 'btn btn-sm btn-ghost', text: '−', style: { padding: '0 8px', minHeight: '26px' }, onClick: () => { const v = Math.max(min, parseInt(inputNum.value) - 2); inputNum.value = v; inputRange.value = v; onChange(v); } });
-            const btnPlus = el('button', { class: 'btn btn-sm btn-ghost', text: '+', style: { padding: '0 8px', minHeight: '26px' }, onClick: () => { const v = Math.min(max, parseInt(inputNum.value) + 2); inputNum.value = v; inputRange.value = v; onChange(v); } });
+            const btnMinus = el('button', { class: 'btn btn-sm btn-ghost', text: '−', style: { padding: '0 7px', minHeight: '22px', height: '22px', fontSize: '11px' }, onClick: () => { const v = Math.max(min, parseInt(inputNum.value) - 2); inputNum.value = v; inputRange.value = v; onChange(v); } });
+            const btnPlus = el('button', { class: 'btn btn-sm btn-ghost', text: '+', style: { padding: '0 7px', minHeight: '22px', height: '22px', fontSize: '11px' }, onClick: () => { const v = Math.min(max, parseInt(inputNum.value) + 2); inputNum.value = v; inputRange.value = v; onChange(v); } });
 
             return el('div', { style: { display: 'flex', alignItems: 'center' } }, [
-                el('span', { style: { fontSize: '12px', minWidth: '60px', color: 'var(--text-2)' }, text: label }),
+                el('span', { style: { fontSize: '11px', minWidth: '56px', color: 'var(--text-2)' }, text: label }),
                 btnMinus, inputRange, btnPlus, inputNum
             ]);
         }
         renderParams();
 
         // ============ 4. 导入功能 ============
-        const importRow = el('div', { style: { display: 'flex', gap: '8px', marginBottom: '16px', flexShrink: '0' } }, [
-            el('button', { class: 'btn btn-sm btn-ghost', text: '🖼 导入图片', style: { flex: '1', border: '1px dashed rgba(0,0,0,.2)' }, onClick: () => { mask.remove(); doInsert('image'); } }),
-            el('button', { class: 'btn btn-sm btn-ghost', text: '📄 导入 PDF', style: { flex: '1', border: '1px dashed rgba(0,0,0,.2)' }, onClick: () => { mask.remove(); doInsert('pdf'); } })
+        const importRow = el('div', { style: { display: 'flex', gap: '5px', marginBottom: '6px', flexShrink: '0' } }, [
+            el('button', { class: 'btn btn-sm btn-ghost', text: '🖼 导入图片', style: { flex: '1', border: '1px dashed rgba(0,0,0,.2)', height: '24px', minHeight: '24px', fontSize: '10px' }, onClick: () => { mask.remove(); doInsert('image'); } }),
+            el('button', { class: 'btn btn-sm btn-ghost', text: '📄 导入 PDF', style: { flex: '1', border: '1px dashed rgba(0,0,0,.2)', height: '24px', minHeight: '24px', fontSize: '10px' }, onClick: () => { mask.remove(); doInsert('pdf'); } })
         ]);
         box.appendChild(importRow);
 
         // ============ 5. 自定义模板折叠区 ============
-        const templateWrap = el('details', { style: { marginBottom: '16px', display: 'none' }, open: false });
+        const templateWrap = el('details', { style: { marginBottom: '6px', display: 'none' }, open: false });
         box.appendChild(templateWrap);
-        templateWrap.appendChild(el('summary', { style: { fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', outline: 'none' }, text: '📁 我的自定义模板' }));
-        const templateContent = el('div', { style: { padding: '8px 0' } });
+        templateWrap.appendChild(el('summary', { style: { fontSize: '12px', fontWeight: '600', cursor: 'pointer', outline: 'none' }, text: '📁 我的自定义模板' }));
+        const templateContent = el('div', { style: { padding: '5px 0' } });
         templateWrap.appendChild(templateContent);
 
         let templates = JSON.parse(localStorage.getItem('kg_pdf_templates') || '[]');
@@ -2817,15 +3195,15 @@ export async function renderPdfViewer({ params, query }) {
         }
 
         // ============ 6. 底部操作栏 ============
-        box.appendChild(el('div', { class: 'confirm-actions', style: { marginTop: 'auto', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,.05)', flexShrink: '0' } }, [
-            el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
+        box.appendChild(el('div', { class: 'confirm-actions', style: { marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(0,0,0,.05)', flexShrink: '0', gap: '6px', justifyContent: 'center' } }, [
+            el('button', { class: 'btn btn-ghost', text: '取消', style: { height: '24px', minHeight: '24px', fontSize: '10px', padding: '0 10px' }, onClick: () => mask.remove() }),
             el('button', {
-                class: 'btn btn-primary', text: '确认插入',
+                class: 'btn btn-primary', text: '确认插入', style: { height: '24px', minHeight: '24px', fontSize: '10px', padding: '0 10px' },
                 onClick: () => {
                     mask.remove();
-                    // 将参数完整传递给 doInsert
+                    // 将参数完整传递给 doInsert（第三个参数是选中的插入位置，不能丢）
                     if (typeof doInsert === 'function') {
-                        doInsert(selectedStyle, currentParams || {});
+                        doInsert(selectedStyle, currentParams || {}, insertPos);
                     } else {
                         toastError('插页功能代码缺失');
                     }
@@ -2837,43 +3215,67 @@ export async function renderPdfViewer({ params, query }) {
     }
 
     // ============ 真正执行插入页面动作的核心函数 ============
-    async function doInsert(style, params) {
+    // insertPos：0 = 插到最前面，N = 插到第 N 页之后（1 基），缺省用当前页
+    async function doInsert(style, params, insertPos) {
+        if (!window.PDFLib || !window.PDFLib.PDFDocument) {
+            toastError(missingLibMsg('PDFLib'));
+            return;
+        }
         const { PDFDocument, rgb, StandardFonts } = window.PDFLib;
+        params = params || {};
+        // 字体改为按需嵌入：空白 / 横线 / 方格 / 模板页不写字，省一次全文档写入
+        let font = null;
 
         try {
             toastSuccess('正在处理，请稍候...');
             const existingPdfBytes = await pdfRecord.blob.arrayBuffer();
-            const pdfDoc = await PDFDocument.load(existingPdfBytes);
-            const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+            const pdfDoc = await PDFDocument.load(existingPdfBytes, { ignoreEncryption: true });
 
-            // 解析插入位置
-            let targetIndex = currentPage;
-            // 如果你选择的是“插最前面”，那么 targetIndex 就是 0
+            // 解析插入位置（以前这里永远用 currentPage，所以「插最前面 / 插最后面」其实没生效）
+            const oldTotal = pdfDoc.getPageCount();
+            let targetIndex = Number(insertPos);
+            if (!Number.isFinite(targetIndex)) targetIndex = currentPage;
+            targetIndex = Math.max(0, Math.min(oldTotal, Math.round(targetIndex)));
+            const readPageNo = Math.min(oldTotal, Math.max(1, parseInt(currentPage, 10) || 1));
 
-            if (style === 'image' || style === 'pdf' || style === 'template') {
+            if (style === 'image' || style === 'pdf') {
                 const input = document.createElement('input');
                 input.type = 'file';
                 if (style === 'image') input.accept = 'image/*';
                 else if (style === 'pdf') input.accept = 'application/pdf';
 
-                if (style === 'image' || style === 'pdf') {
-                    input.onchange = async (e) => {
-                        const file = e.target.files[0];
-                        if (!file) return;
-                        await processExternalFile(file, style, pdfDoc, targetIndex);
-                    };
-                    input.click();
-                }
+                input.onchange = async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    await processExternalFile(file, style, pdfDoc, targetIndex);
+                };
+                input.click();
                 return;
             }
 
             // ===== 处理系统内置样式 =====
+            // 只有真正要 drawText 的模板才嵌字体
+            if (font === null && ['cornell', 'mistake', 'answer_sheet', 'meeting', 'todo', 'weekly'].includes(style)) {
+                font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+            }
             // 获取当前页面的尺寸，新页面尽量保持一致
-            const currentPdfPage = pdfDoc.getPage(currentPage - 1);
+            const currentPdfPage = pdfDoc.getPage(readPageNo - 1);
             const { width, height } = currentPdfPage.getSize();
 
             const page = pdfDoc.insertPage(targetIndex, [width, height]);
             const margin = params.margin || 30; // 获取自定义边距，默认 30
+
+            // 0. 自定义模板（存的是整页 PNG，等比铺满，留白在模板图里已经有了）
+            if (style === 'template' && params.base64) {
+                const b64 = String(params.base64).split(',')[1] || '';
+                const raw = atob(b64);
+                const bytes = new Uint8Array(raw.length);
+                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                const img = await pdfDoc.embedPng(bytes);
+                const k = Math.min(width / img.width, height / img.height);
+                const w = img.width * k, h = img.height * k;
+                page.drawImage(img, { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h });
+            }
 
             // 1. 横线纸 & 2. 方格纸（先用 Canvas 绘制，再转图插入）
             if (style === 'lined' || style === 'grid') {
@@ -2933,12 +3335,14 @@ export async function renderPdfViewer({ params, query }) {
                 page.drawText('Summary', { x: margin + 30, y: margin + 40, size: 12, font, color: rgb(0.6, 0.6, 0.6) });
             }
             // 4. 错题整理纸
+            // 注意：pdf-lib 内置的 Helvetica 只有 WinAnsi 字符集，写中文会直接抛异常，
+            // 整个插页就失败了（表现就是「点了确认但什么都没插进去」）。模板标题一律用英文。
             else if (style === 'mistake') {
-                page.drawText('错题整理', { x: margin, y: height - margin - 20, size: 20, font, color: rgb(0.9, 0.3, 0.3) });
+                page.drawText('MISTAKE NOTES', { x: margin, y: height - margin - 20, size: 20, font, color: rgb(0.9, 0.3, 0.3) });
                 page.drawLine({ start: { x: margin, y: height - margin - 30 }, end: { x: width - margin, y: height - margin - 30 }, thickness: 1.5, color: rgb(0.9, 0.3, 0.3) });
-                page.drawText('题目:', { x: margin, y: height - margin - 60, size: 14, font });
-                page.drawText('错因:', { x: margin, y: height - margin - 150, size: 14, font });
-                page.drawText('正解:', { x: margin, y: height - margin - 250, size: 14, font });
+                page.drawText('Problem:', { x: margin, y: height - margin - 60, size: 14, font });
+                page.drawText('Reason:', { x: margin, y: height - margin - 150, size: 14, font });
+                page.drawText('Solution:', { x: margin, y: height - margin - 250, size: 14, font });
                 page.drawLine({ start: { x: margin, y: height - margin - 170 }, end: { x: width - margin, y: height - margin - 170 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
                 page.drawLine({ start: { x: margin, y: height - margin - 270 }, end: { x: width - margin, y: height - margin - 270 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
             }
@@ -2961,7 +3365,7 @@ export async function renderPdfViewer({ params, query }) {
             }
             // 7. 申论答题卡
             else if (style === 'answer_sheet') {
-                page.drawText('申论答题卡', { x: margin, y: height - margin - 10, size: 16, font });
+                page.drawText('ANSWER SHEET', { x: margin, y: height - margin - 10, size: 16, font });
                 const gridSize = 20;
                 for (let x = margin; x < width - margin; x += gridSize) {
                     page.drawLine({ start: { x: x, y: margin }, end: { x: x, y: height - margin - 40 }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
@@ -2972,10 +3376,10 @@ export async function renderPdfViewer({ params, query }) {
             }
             // 8. 会议纪要纸
             else if (style === 'meeting') {
-                page.drawText('会议纪要', { x: margin, y: height - margin - 20, size: 18, font, color: rgb(0.2, 0.4, 0.6) });
-                page.drawText('时间:', { x: margin, y: height - margin - 50, size: 12, font });
-                page.drawText('地点:', { x: width / 2, y: height - margin - 50, size: 12, font });
-                page.drawText('参会人:', { x: margin, y: height - margin - 80, size: 12, font });
+                page.drawText('MEETING NOTES', { x: margin, y: height - margin - 20, size: 18, font, color: rgb(0.2, 0.4, 0.6) });
+                page.drawText('Time:', { x: margin, y: height - margin - 50, size: 12, font });
+                page.drawText('Place:', { x: width / 2, y: height - margin - 50, size: 12, font });
+                page.drawText('People:', { x: margin, y: height - margin - 80, size: 12, font });
                 page.drawLine({ start: { x: margin, y: height - margin - 100 }, end: { x: width - margin, y: height - margin - 100 }, thickness: 1, color: rgb(0.5, 0.5, 0.5) });
             }
             // 9. 待办清单
@@ -3006,27 +3410,236 @@ export async function renderPdfViewer({ params, query }) {
             pdfRecord.blob = newBlob;
             await dbPut('pdfs', pdfRecord);
 
-            // 记录插入后的目标页码
-            const targetPageAfterInsert = targetIndex === 0 ? 1 : targetIndex + 1;
+            // 刚插入的页在「插入位置 + 1」（1 基，且不能超过新的总页数）
+            const newTotal = pdfDoc.getPageCount();
+            const targetPageAfterInsert = Math.max(1, Math.min(newTotal, targetIndex + 1));
             localStorage.setItem(`kg_pdf_progress_${pdfId}`, targetPageAfterInsert);
 
-            toastSuccess('页面插入成功！');
+            // 文件夹列表 / 卡片里也记着页数，一起同步，免得回头还显示旧页数
+            syncPageCount(newTotal, targetPageAfterInsert);
 
-            setTimeout(() => {
-                // 更改 Hash 强制刷新
-                window.location.hash = `#/pdf-viewer/${pdfId}?pointId=${pointId || ''}&page=${targetPageAfterInsert}`;
-            }, 300);
+            // 已标注过的页是按「页码」缓存的合成图。插页会把后面的页整体往后挤一位，
+            // 不跟着顺延的话，新页会显示成原来那一页的旧合成图 —— 看起来就是「插了但没变」。
+            await shiftAnnotatedPages(targetPageAfterInsert, 1);
+
+            toastSuccess(`已插入新页：第 ${targetPageAfterInsert} 页（共 ${newTotal} 页）`);
+
+            // 不靠改 hash 刷新：文件夹入口 + 同一位置连插两次时 hash 会完全一样，
+            // hashchange 不触发 → 页面不重建 → 表现就是「插进去了但看不到」。
+            // 这里改成直接重读库、原地重渲染，再把地址栏页码同步掉。
+            await refreshAfterSave(targetPageAfterInsert, newTotal);
 
         } catch (error) {
             console.error('插入页面失败:', error);
-            toastError('插入失败: ' + error.message);
+            const raw = error && error.message ? error.message : String(error);
+            const quota = error && (error.name === 'QuotaExceededError' || /quota|storage/i.test(raw));
+            toastError('插入失败: ' + (quota
+                ? '浏览器存储空间不足，写不进新页面。先删掉一些不用的 PDF / 图片再试。'
+                : raw));
         }
+    }
+
+    // 把新的页数同步到「文件夹里挂的 PDF」和「卡片里的 PDF」
+    function syncPageCount(pages, lastPage) {
+        try {
+            const folderPdfs = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]');
+            let changed = false;
+            folderPdfs.forEach(fp => {
+                if (fp.pdfId === pdfId) {
+                    if (fp.pages !== pages) { fp.pages = pages; changed = true; }
+                    if (lastPage && fp.lastPage !== lastPage) { fp.lastPage = lastPage; changed = true; }
+                    if (changed) fp.updatedAt = new Date().toISOString();
+                }
+            });
+            if (changed) {
+                localStorage.setItem('kg_folder_pdfs', JSON.stringify(folderPdfs));
+                if (typeof window.renderSidebar === 'function') window.renderSidebar();
+            }
+        } catch (e) { console.warn('同步文件夹页数失败', e); }
+
+        try {
+            const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
+            let changed = false;
+            allPoints.forEach(p => {
+                if (Array.isArray(p.pdfFiles)) p.pdfFiles.forEach(pdf => {
+                    if (pdf && pdf.id === pdfId && pdf.pages !== pages) { pdf.pages = pages; changed = true; }
+                });
+            });
+            if (changed) localStorage.setItem('kg_points', JSON.stringify(allPoints));
+        } catch (e) { }
+    }
+
+    // 已标注页的缓存是「pdf_<id>_page_<页码>」，插页之后页码整体后移，缓存也要跟着搬，
+    // 否则新插入的那一页会画出原来那一页的旧合成图，看起来就像没插进去。
+    async function shiftAnnotatedPages(fromPageNo, delta) {
+        try {
+            const prefix = `pdf_${pdfId}_page_`;
+            const db = await openDB();
+            const keys = await new Promise((res, rej) => {
+                const tx = db.transaction('images', 'readonly');
+                const rq = tx.objectStore('images').getAllKeys();
+                rq.onsuccess = () => res(rq.result || []);
+                rq.onerror = () => rej(rq.error);
+            });
+            // 从大到小搬：先挪最后一页，目标 key 不会撞到还没搬走的源 key
+            const moves = keys
+                .filter(k => typeof k === 'string' && k.startsWith(prefix))
+                .map(k => ({ k, n: parseInt(k.slice(prefix.length), 10) }))
+                .filter(x => Number.isFinite(x.n) && x.n >= fromPageNo)
+                .sort((a, b) => b.n - a.n)
+                .map(x => ({ from: x.k, to: prefix + (x.n + delta), page: x.n + delta }));
+            if (!moves.length) return;
+
+            // 【插页提速】原来每个标注页 dbGet + dbPut + dbDelete 三个串行事务；
+            // 现在一个只读事务批量取，再一个读写事务批量删+写。
+            const recMap = await new Promise((res, rej) => {
+                const tx = db.transaction('images', 'readonly');
+                const st = tx.objectStore('images');
+                const out = new Map();
+                for (const m of moves) {
+                    const rq = st.get(m.from);
+                    rq.onsuccess = () => { if (rq.result) out.set(m.from, rq.result); };
+                }
+                tx.oncomplete = () => res(out);
+                tx.onerror = () => rej(tx.error);
+            });
+            await new Promise((res, rej) => {
+                const tx = db.transaction('images', 'readwrite');
+                const st = tx.objectStore('images');
+                for (const m of moves) {
+                    const rec = recMap.get(m.from);
+                    if (!rec) continue;
+                    st.delete(m.from);
+                    st.put({ ...rec, id: m.to, page: m.page });
+                }
+                tx.oncomplete = () => res();
+                tx.onerror = () => rej(tx.error);
+            });
+        } catch (e) { console.warn('标注页顺延失败', e); }
+    }
+
+    // 删页后的连带数据修正：标注缓存、书签、内部链接、当前进度、文件夹页数。
+    // 必须「先读出全部旧记录 → 再统一删旧 key → 最后写新 key」，
+    // 否则往下搬页时后面的缓存会被前面的新 key 覆盖掉。
+    async function remapAfterDelete(deleted, newTotal) {
+        const delSet = new Set(deleted);
+        const shiftOf = (n) => deleted.filter(d => d < n).length;
+
+        try {
+            const prefix = `pdf_${pdfId}_page_`;
+            const db = await openDB();
+            const keys = await new Promise((res, rej) => {
+                const tx = db.transaction('images', 'readonly');
+                const rq = tx.objectStore('images').getAllKeys();
+                rq.onsuccess = () => res(rq.result || []);
+                rq.onerror = () => rej(rq.error);
+            });
+            const parsed = keys
+                .filter(k => typeof k === 'string' && k.startsWith(prefix))
+                .map(k => ({ k, n: parseInt(k.slice(prefix.length), 10) }))
+                .filter(x => Number.isFinite(x.n));
+
+            const drops = [];
+            const moves = [];
+            for (const { k, n } of parsed) {
+                if (delSet.has(n)) { drops.push(k); continue; }
+                const nn = n - shiftOf(n);
+                if (nn !== n) moves.push({ from: k, to: prefix + nn, page: nn });
+            }
+
+            // 【删页提速】原来每个标注页要 dbGet + dbDelete + dbPut 三个独立事务（串行），
+            // 几十个标注页就是上百次往返。改成：一个只读事务批量取记录 → 一个读写事务批量删+写。
+            let recMap = new Map();
+            if (moves.length) {
+                recMap = await new Promise((res, rej) => {
+                    const tx = db.transaction('images', 'readonly');
+                    const st = tx.objectStore('images');
+                    const out = new Map();
+                    for (const m of moves) {
+                        const rq = st.get(m.from);
+                        rq.onsuccess = () => { if (rq.result) out.set(m.from, rq.result); };
+                    }
+                    tx.oncomplete = () => res(out);
+                    tx.onerror = () => rej(tx.error);
+                });
+            }
+            if (drops.length || moves.length) {
+                await new Promise((res, rej) => {
+                    const tx = db.transaction('images', 'readwrite');
+                    const st = tx.objectStore('images');
+                    for (const k of drops) st.delete(k);
+                    for (const m of moves) {
+                        const rec = recMap.get(m.from);
+                        if (!rec) continue;
+                        st.delete(m.from);
+                        st.put({ ...rec, id: m.to, page: m.page });
+                    }
+                    tx.oncomplete = () => res();
+                    tx.onerror = () => rej(tx.error);
+                });
+            }
+        } catch (e) { console.warn('删页后标注缓存修正失败', e); }
+
+        try {
+            const key = `kg_pdf_bookmarks_${pdfId}`;
+            const arr = JSON.parse(localStorage.getItem(key) || '[]');
+            const out = [];
+            arr.forEach(b => {
+                const n = typeof b === 'number' ? b : (b && b.page);
+                if (!Number.isFinite(n)) { out.push(b); return; }
+                if (delSet.has(n)) return;
+                const nn = n - shiftOf(n);
+                out.push(typeof b === 'number' ? nn : { ...b, page: nn });
+            });
+            localStorage.setItem(key, JSON.stringify(out));
+        } catch (e) { }
+
+        try {
+            const key = `kg_pdf_links_${pdfId}`;
+            const links = JSON.parse(localStorage.getItem(key) || '[]');
+            const out = links
+                .filter(l => l && !delSet.has(l.sourcePage))
+                .map(l => Number.isFinite(l.sourcePage)
+                    ? { ...l, sourcePage: l.sourcePage - shiftOf(l.sourcePage) }
+                    : l);
+            localStorage.setItem(key, JSON.stringify(out));
+        } catch (e) { }
+
+        const removedBefore = deleted.filter(n => n < currentPage).length;
+        const newPage = Math.max(1, Math.min(newTotal, currentPage - removedBefore));
+        localStorage.setItem(`kg_pdf_progress_${pdfId}`, String(newPage));
+        syncPageCount(newTotal, newPage);
+        return newPage;
+    }
+
+    // 存盘之后原地刷新：同步地址里的页码 → 重读 DB 重渲染 → 滚到新插入的那一页
+    async function refreshAfterSave(targetPage, expectTotal) {
+        try {
+            const q = new URLSearchParams(window.location.hash.split('?')[1] || '');
+            q.set('page', String(targetPage));
+            if (!q.get('pointId') && pointId) q.set('pointId', pointId);
+            if (!q.get('folderId') && queryFolderId) q.set('folderId', queryFolderId);
+            const nextHash = `#/pdf-viewer/${pdfId}?${q.toString()}`;
+            // replaceState 不触发 hashchange，不会把整页重挂一遍（重挂反而更慢、还会丢滚动位置）
+            if (window.location.hash !== nextHash) window.history.replaceState(null, '', nextHash);
+        } catch (e) { }
+
+        // 插页/合并后只换 pdf.js 文档并重画，不再 initPdf() 全量重建顶栏/抽屉/占位记录
+        await reloadDocumentOnly(targetPage, true);
+
+        // 写进去了但重新读出来还是旧页数，就明确告诉用户（否则只会觉得「插入没生效」）
+        if (expectTotal && total !== expectTotal) {
+            toastError(`已写入 ${expectTotal} 页，但重新读取仍是 ${total} 页。请按 Ctrl+Shift+R 强制刷新后再看。`);
+            return;
+        }
+        scrollToPageReady(targetPage);
     }
 
     // ============ 处理插入外部文件（图片/PDF）的辅助函数 ============
     async function processExternalFile(file, type, mainPdfDoc, insertIndex) {
         try {
             const bytes = await file.arrayBuffer();
+            const preTotal = mainPdfDoc.getPageCount();
 
             if (type === 'image') {
                 // 把图片转成 PDF 页面插入
@@ -3057,8 +3670,16 @@ export async function renderPdfViewer({ params, query }) {
             pdfRecord.blob = new Blob([pdfBytes], { type: 'application/pdf' });
             await dbPut('pdfs', pdfRecord);
 
+            // 新插入的页接在 insertIndex 后面（1 基），页数也要同步出去
+            const newTotal = mainPdfDoc.getPageCount();
+            const targetPage = Math.max(1, Math.min(newTotal, insertIndex + 1));
+            const added = type === 'pdf' ? Math.max(0, newTotal - preTotal) : 1;
+            localStorage.setItem(`kg_pdf_progress_${pdfId}`, targetPage);
+            syncPageCount(newTotal, targetPage);
+            if (added > 0) await shiftAnnotatedPages(targetPage, added);
+
             toastSuccess('文件已作为新页插入！');
-            setTimeout(() => initPdf(pdfId), 300);
+            await refreshAfterSave(targetPage, newTotal);
 
         } catch (err) {
             console.error('导入文件失败:', err);
@@ -3067,7 +3688,7 @@ export async function renderPdfViewer({ params, query }) {
     }
 
     function renderRecentFilesInto(content) {
-        content.appendChild(el('h3', { text: '📂 切换文档', style: { padding: '16px 16px 8px' } }));
+        content.appendChild(el('h3', { text: '📂 切换文档', style: { padding: '10px 14px 4px', margin: '0', fontSize: '15px' } }));
 
         const list = el('div', { style: { padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '8px' } });
         content.appendChild(list);
@@ -3105,7 +3726,7 @@ export async function renderPdfViewer({ params, query }) {
                     onClick: () => {
                         window.__pdfCloseDrawer();
                         if (!isCurrent) {
-                            window.location.hash = `#/pdf-viewer/${p.id}?pointId=${pointId}`;
+                            window.location.hash = `#/pdf-viewer/${p.id}?pointId=${pointId || ''}&folderId=${queryFolderId}`;
                         }
                     },
                 }, [
@@ -3125,18 +3746,29 @@ export async function renderPdfViewer({ params, query }) {
             if (files.length === 0) return;
 
             toastSuccess(`正在导入 ${files.length} 个文件…`);
+            const fid = resolveFolderId();
             for (const file of files) {
                 const newPdfId = uuid();
                 await dbPut('pdfs', { id: newPdfId, blob: file, name: file.name, createdAt: new Date().toISOString() });
 
-                const fakeImgId = uuid();
-                await dbPut('images', {
-                    id: fakeImgId, type: 'pdf_placeholder',
-                    originalBlob: new Blob([], { type: 'text/plain' }), annotatedBlob: new Blob([], { type: 'text/plain' }), width: 0, height: 0, dpr: 1,
-                    pdfId: newPdfId, pdfName: file.name, pdfPages: '?', createdAt: new Date().toISOString()
-                });
-
-                store.addImageToPoint(pointId, fakeImgId);
+                if (pointId) {
+                    // 卡片入口：挂成卡片附件
+                    const fakeImgId = uuid();
+                    await dbPut('images', {
+                        id: fakeImgId, type: 'pdf_placeholder',
+                        originalBlob: new Blob([], { type: 'text/plain' }), annotatedBlob: new Blob([], { type: 'text/plain' }), width: 0, height: 0, dpr: 1,
+                        pdfId: newPdfId, pdfName: file.name, pdfPages: '?', createdAt: new Date().toISOString()
+                    });
+                    store.addImageToPoint(pointId, fakeImgId);
+                } else if (fid) {
+                    // 文件夹入口：挂到当前文件夹（跟悬浮球导入同一条路）
+                    let pages = 0;
+                    try {
+                        const doc = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+                        pages = doc.numPages || 0;
+                    } catch (e) { console.warn('读取页数失败', e); }
+                    store.addFolderPdf({ pdfId: newPdfId, folderId: fid, name: file.name.replace(/\.pdf$/i, ''), pages });
+                }
             }
             toastSuccess('导入完成，刷新列表');
             setTimeout(() => window.location.reload(), 500);

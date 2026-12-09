@@ -804,8 +804,8 @@ input[type="color"] {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.6);
-  border-radius: 14px;
-  padding: 4px 6px;
+  border-radius: 10px;
+  padding: 2px 4px;
   display: flex;
   gap: 2px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
@@ -819,12 +819,12 @@ input[type="color"] {
 }
 
 .tool-btn {
-  width: 38px;
-  height: 38px;
+  width: 24px;
+  height: 24px;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: #F0F2F5;
-  font-size: 18px;
+  font-size: 14px;
   cursor: pointer;
   flex-shrink: 0;
   color: #2B2D42;
@@ -832,6 +832,8 @@ input[type="color"] {
   align-items: center;
   justify-content: center;
   transition: all .15s;
+  padding: 0;
+  line-height: 1;
 }
 
 .tool-btn.active {
@@ -882,8 +884,8 @@ input[type="color"] {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 8px 8px calc(8px + var(--safe-b));
+  gap: 6px;
+  padding: 6px 8px calc(6px + var(--safe-b));
   pointer-events: none;
 }
 

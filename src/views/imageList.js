@@ -506,12 +506,10 @@ export function renderImageList(point, onRefresh) {
             // 1. 获取卡片名称，如果为空则显示“未命名卡片”
             const pointName = (pt.name || '').replace(/<[^>]+>/g, '') || '未命名卡片';
 
-            // 2. 尝试获取所属文件夹/章节名称（假设 store 有 getChapter 方法，请根据实际调整）
+            // 2. 获取所属文件夹名称（章节层已废弃，直接按 taskId 反查）
             let folderName = '未知文件夹';
-            if (pt.chapterId && store.getChapter) {
-              const ch = store.getChapter(pt.chapterId);
-              if (ch) folderName = (ch.name || '').replace(/<[^>]+>/g, '') || '未命名文件夹';
-            }
+            const folder = store.getTask(pt.taskId || pt.chapterId);
+            if (folder) folderName = (folder.name || '').replace(/<[^>]+>/g, '') || '未命名文件夹';
 
             // 3. 逐个推入回收站，带上完整的层级信息
             selected.forEach(id => {
@@ -1474,7 +1472,7 @@ async function pickPdfImport(point, onRefresh) {
         mask.innerHTML = `<div class="confirm-box" style="max-width:400px; padding: 20px;">
             <h3 style="margin-top:0; margin-bottom:12px;">导入设置</h3>
             <p style="font-size:13px; color:var(--text-2); margin-bottom:12px;">📄 ${finalName}</p>
-            <p style="font-size:11px; color:var(--text-3); margin-bottom:12px;">* 提示：选择越低的清晰度，阅读器初始渲染越流畅，但原文件体积不变。</p>
+            <p style="font-size:11px; color:var(--text-3); margin-bottom:12px;">* 这个清晰度决定你在阅读器里能看多清楚（也能事后在阅读器「🔎 渲染清晰度」里改）。选「自动」最锐利，卡片缩略图也会更清楚。</p>
             <div id="quality-wrap"></div>
             <div class="confirm-actions" style="margin-top:16px;">
                 <button id="btn-cancel" class="btn btn-ghost">取消</button>
@@ -1488,6 +1486,7 @@ async function pickPdfImport(point, onRefresh) {
         // 确认导入：保留原文件！
         mask.querySelector('#btn-import').onclick = async () => {
           const scale = picker.getScale();
+          const level = picker.getLevel();
           mask.remove();
 
           try {
@@ -1495,19 +1494,19 @@ async function pickPdfImport(point, onRefresh) {
             const pdfId = uuid();
             await dbPut('pdfs', { id: pdfId, blob: file, name: finalName, createdAt: new Date().toISOString() });
 
-            // 2. 按照你选择的清晰度，生成封面图
+            // 2. 按所选档位生成封面图（封面固定 0.4 倍基础尺寸，档位只放大不缩小，别把缩略图做虚）
             let coverUrl = '';
             try {
               const page1 = await pdf.getPage(1);
-              // 这里使用你选的 scale 来渲染封面
-              const vp = page1.getViewport({ scale: scale * 0.4 });
+              const coverScale = Math.min(2, Math.max(0.8, scale)) * 0.4;
+              const vp = page1.getViewport({ scale: coverScale });
               const c = document.createElement('canvas');
               c.width = vp.width; c.height = vp.height;
               await page1.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-              coverUrl = c.toDataURL('image/jpeg', 0.8);
+              coverUrl = c.toDataURL('image/jpeg', 0.85);
             } catch (err) { }
 
-            // 3. 存入占位图，记录你选择的清晰度到 pdfQuality
+            // 3. 存入占位记录：renderLevel 才是阅读器真正读的档位
             const fakeImageId = uuid();
             await putImageCached({
               id: fakeImageId, type: 'pdf_placeholder',
@@ -1518,7 +1517,8 @@ async function pickPdfImport(point, onRefresh) {
               pdfId: pdfId,
               pdfName: finalName,
               pdfPages: pdf.numPages,
-              pdfQuality: scale, // 记录选择的清晰度，供阅读器读取
+              pdfQuality: scale,   // 兼容老代码：按倍数
+              renderLevel: level,  // 阅读器真正读的档位：auto / 1 / 1.5 / 2 / 3
               coverUrl: coverUrl,
               createdAt: new Date().toISOString()
             });

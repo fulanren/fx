@@ -78,9 +78,9 @@ export function initShortcuts() {
   });
   registerShortcut(['N'], '新建文件夹/卡片', () => {
     const hash = location.hash;
-    if (hash.startsWith('#/chapter/')) {
-      const chapterId = hash.split('/')[2];
-      navigate(`#/edit-point/new?chapterId=${chapterId}`);
+    if (hash.startsWith('#/folder/')) {
+      const folderId = hash.split('/')[2].split('?')[0];
+      navigate(`#/edit-point/new?taskId=${folderId}`);
     } else if (hash === '#/' || hash === '') {
       navigate('#/edit-task/new');
     }

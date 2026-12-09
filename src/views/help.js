@@ -151,7 +151,7 @@ export function renderHelp() {
     </details>
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 怎么导出、怎么批量多选？</summary>
-      <div style="padding: 10px 14px; line-height: 1.8;">顶部提供 <b>JSON / CSV 一键导出</b>（会弹出路径选择），并有 <b>「☑ 多选」</b> 批量操作。导出表里保留了「任务 / 章节」等溯源列，仅用于表格溯源，不影响界面分组展示。</div>
+      <div style="padding: 10px 14px; line-height: 1.8;">顶部提供 <b>JSON / CSV 一键导出</b>（会弹出路径选择），并有 <b>「☑ 多选」</b> 批量操作。导出表里保留了「文件夹」等溯源列，仅用于表格溯源，不影响界面分组展示。</div>
     </details>
   `));
 
@@ -197,9 +197,10 @@ export function renderHelp() {
 
   container.appendChild(createSection('🖼️ 4. 附件、PDF 与多模态录入', `
     <div style="margin-bottom: 8px;"><b>👉 多源极速录入：</b><br>点击输入框右侧的 <code>📷</code>，支持<b>拍照识别</b>、<b>选相册图</b>、或<b>从 PDF 选页提取</b>。系统自动 OCR 提取文字并插入输入框。<br><span style="color:var(--danger)">⚠️ 离线注意：OCR 的语言包和识别引擎体积较大，不随页面预缓存。<b>第一次使用 OCR 前必须先联网用一次</b>，让它下载并落盘，之后断网才能识别（详见第 10 节「离线使用说明」）。</span></div>
-    <div style="margin-bottom: 8px;"><b>👉 画质自由选择：</b><br>导入 PDF 时可以自由选择清晰度（超清/高清/标准/流畅），流畅模式能大幅减少平板卡顿。</div>
+    <div style="margin-bottom: 8px;"><b>👉 画质自由选择：</b><br>导入 PDF 时可以选清晰度，共 14 档：<b>自动（默认，最锐利）/ 0.7x / 0.8x / 0.9x / 1.0x / 1.1x / 1.2x / 1.3x / 1.5x / 2.0x / 2.2x / 2.3x / 2.5x / 3.0x</b>；选完记在这份 PDF 上，阅读器里点 <code>🔎</code> 可随时改（第 11 节有全表）。</div>
     <div style="margin-bottom: 8px;"><b>👉 图文附件管理：</b><br>支持批量上传、重名自动加后缀、图片自动压缩、视图切换、批量移动、导出 ZIP、批量删除。</div>
     <div style="margin-bottom: 8px;"><b>👉 PDF 高级阅读：</b><br>支持双指缩放、单双页、全屏。支持大纲与书签自动顺延页码。支持框选截图、划词提取、插入新页面（横线/方格/答题卡）。</div>
+    <div style="margin-bottom: 8px;"><b>👉 文件夹里的 PDF 批量标注、删除与还原：</b><br>勾选多份 PDF 可「🎨 批量标注」依次开工；点「🗑」删除会先进回收站，30 天内可还原，只有彻底删除才清文件本体。<b>详细步骤见第 22 节「文件夹里的 PDF」。</b></div>
   `));
 
   container.appendChild(createSection('❗ 5. 错题本与沉浸式重练', `
@@ -218,6 +219,23 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 一键瘦身：</b><br>去设置页点击「🧹 一键清理废弃图片」，系统会物理删除无关联的孤儿图片和 PDF。</div>
     <div style="margin-bottom: 8px;"><b>👉 WebDAV 云同步：</b><br>设置页最下方填入坚果云账号。上传前自动生成“安全快照”，下载前支持恢复。</div>
     <div style="margin-bottom: 8px;"><b>👉 多标签页防冲突：</b><br>多标签页打开系统会亮红条警告，防止数据覆盖。每日首次打开会自动生成快照。</div>
+    <div style="margin-bottom: 8px;"><b>👉 「导出数据」ZIP 里到底装了什么（v12 起）：</b><br>
+      数据：文件夹结构、卡片、<b>自定义大纲层级</b>、PDF 大纲与书签、标签、速记、系统设置；<br>
+      文件：图片与笔迹（<code>images/</code>）、<b>PDF 本体（<code>pdfs/</code>）</b>、其他附件（<code>files/</code>）；<br>
+      <b>PDF 按归属归档</b>：<code>pdfs/文件夹名/…</code>，卡片里导入的 PDF 落在 <code>pdfs/文件夹名/卡片摘要/…</code>；文件名就是 PDF 原名，<b>不带 id 后缀</b>，同一目录重名自动加 <code> (1)</code>。<br>
+      <b>文件夹里的 PDF（📕）也会一起备份</b>——包括名字、页数、排序和状态标签，恢复后文件夹里照原样列出来。<br>
+      <b>自定义大纲（📋）</b>会连同父子层级、包含的卡片一起搬过去：恢复时大纲 id、父级 id、卡片 id 全部换成新的，同文件夹同名的自动跳过，不会重复生成。<br>
+      恢复时一律安全合并：同文件夹里重名就自动改成 <code>名字 (1)</code>、<code>名字 (2)</code>；同一份文件已经挂过就不重复挂。旧版备份包（PDF 放在 <code>files/</code>、名字只带 4 位 id）也能识别，会自动还原成真正的 PDF，而不是当成附件。</div>
+    <div style="margin-bottom: 8px;"><b>👉 导出时 PDF 勾在哪：</b><br>
+      「导出数据」弹窗里先选「📦 ZIP 完整包」，再看 <b>第 2 块「数据模块」</b>（两列小方块）。PDF 对应两项：<br>
+      · <b>📕 文件夹里的 PDF（含文件本体）</b> —— 用悬浮球导入到文件夹的 PDF；<br>
+      · <b>🖼️ 图片（含笔迹/卡片内 PDF）</b> —— 卡片里「+ 加 PDF」导入的 PDF 跟着这一项走。<br>
+      两项都要勾，恢复后 PDF 才点得开。数据模块被折叠时点标题前的 ▸ 展开即可。<br>
+      同在这块里的 <b>📋 自定义大纲（层级）</b> 勾上才会备份大纲结构；不勾只搬卡片，大纲会散。</div>
+    <div style="margin-bottom: 8px;"><b>👉 范围树怎么用：</b><br>
+      每个文件夹后面显示 <code>n 张卡片 · n 个 PDF</code>；展开后有 <b>大纲 / 💡 游离卡片 / 📕 PDF</b> 三组，点组标题的 ▸ 就能收起/展开。<br>
+      大纲组里按层级列出大纲，<b>大纲下的卡片直接显示在它下面</b>；没归入任何大纲的卡片落在「游离卡片」组。<br>
+      卡片与 PDF 都能单独取消勾选（PDF 取消后名字变灰划线，本体也不进包）。</div>
   `));
 
   container.appendChild(createSection('🎨 8. 沉浸式标注画板', `
@@ -281,29 +299,30 @@ export function renderHelp() {
       <b>👉 离线使用说明（重要，请先看一遍）：</b><br>
       系统用 Service Worker（SW）把<b>页面、代码、样式</b>缓存到本地，联网打开过一次后，断网也能正常打开、录卡片、做标注、导入导出。<br>
       1. <b>首次必须联网打开一次并刷新一次</b>，SW 才完成安装和预缓存；F12 → Application → Service Workers 显示 <code>Activated</code> 即成功。<br>
-      2. <b>⚠️ OCR 是唯一例外：</b>拍照识别用的<b>语言包和 wasm 引擎体积很大（20–40MB）</b>，为避免安装失败和设备存储吃紧，SW <b>故意不预缓存</b>它们。所以<b>联网状态下先成功用一次 OCR</b>（拍一张图识别一次），让它下载并存入本地缓存，之后断网才能正常识别。换设备或清理站点缓存后，同样需要重新联网用一次。<br>
+      2. <b>⚠️ OCR 是唯一例外：</b>拍照识别用的<b>识别引擎与中英文语言包不预缓存</b>（引擎约 3.9MB、中文包约 2MB、英文包约 3MB），为避免安装失败和设备存储吃紧，SW <b>故意不预缓存</b>它们。所以<b>联网状态下先成功用一次 OCR</b>（拍一张图识别一次），让它下载并存入本地缓存，之后断网才能正常识别。换设备或清理站点缓存后，同样需要重新联网用一次。<br>
+      <span style="color:var(--text-2)">这些资源已固定到国内可直连的源（引擎脚本走 cdnjs、wasm 走 npmmirror、语言包走 jsdelivr 的 gcore 节点），不需要翻墙。若仍提示「识别引擎没有返回错误信息」，基本就是这个网络连不上上述域名，换个网络再试即可。</span><br>
       3. <b>数据按域名隔离：</b>换网址（例如从 <code>localhost</code> 换到 <code>github.io</code>）等于全新空库，旧数据不会自动跟过去，请用「设置 → 导出数据 ZIP / 导入」搬家。<br>
       4. 手机/平板断网识别失败时，先检查是不是第 2 点没做——这是最常见的原因，不是功能坏了。
     </div>
   `));
 
-  container.appendChild(createSection('⚙️ 11. PDF 高级设置与加载优化（含全部 8 档画质）', `
-    <div style="margin-bottom: 8px;"><b>👉 导入 PDF 时的画质选择（重要）：</b><br>当你点击「加 PDF」或「导入 PDF」时，选页框顶部会出现完整画质选择按钮，共 <b>8 档</b>。系统会按对应比例（scale）渲染 Canvas 并存入 IndexedDB，画质越高越清晰、占用存储和内存也越大：</div>
+  container.appendChild(createSection('⚙️ 11. PDF 清晰度怎么选（含 14 档画质）', `
+    <div style="margin-bottom: 8px;"><b>👉 导入时的清晰度选择：</b><br>点「加 PDF」时会弹出「阅读清晰度」面板，共 <b>14 档</b>：自动 + 0.7 / 0.8 / 0.9 / 1.0 / 1.1 / 1.2 / 1.3 / 1.5 / 2.0 / 2.2 / 2.3 / 2.5 / 3.0。选完记在这份 PDF 上，阅读器点 <code>🔎</code> 可随时改，只影响当前这份。</div>
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px;">
-      <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">档位</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">缩放比</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">说明</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">体积</th></tr></thead>
+      <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">档位</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">缩放比</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">说明</th></tr></thead>
       <tbody>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>超清 2.0x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">2.0</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">打印级清晰度，文字锐利可放大查看</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积最大</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>高清 1.5x（默认推荐）</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.5</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">推荐日常使用，清晰度与体积平衡</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积适中</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>很清 1.4x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.4</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">接近超清，比 2.0x 省约 30% 空间</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积适中</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>清晰 1.3x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.3</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">与阅读端默认清晰度一致，性价比高</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积较小</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>清晰 1.2x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.2</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">屏幕阅读足够清晰</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积较小</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>轻清 1.1x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.1</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">轻微压缩，肉眼几乎无差别</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积小</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>标准 1.0x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.0</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">原始比例，适合纯预览</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积小</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b style="color:var(--danger)">流畅 0.8x（平板强烈推荐）</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">0.8</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">大幅节省空间，适合页数很多的文档</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">体积最小</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>自动（跟随屏幕，默认推荐）</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">按屏幕算</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">位图宽 = 页面显示宽 × 屏幕像素比，位图与屏幕 1:1，不再被拉伸，文字最锐利</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>极速 0.7x / 流畅 0.8x / 轻快 0.9x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">0.7 / 0.8 / 0.9</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">最省内存、滚动最快，字较糊，只适合超长文档快速找内容</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>标准 1.0x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.0</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">最省内存、滚动最顺，字会偏软，适合页数特别多的文档</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>标准 1.1x / 舒适 1.2x / 舒适 1.3x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.1 / 1.2 / 1.3</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">低倍区间细分，按设备性能挑一档，日常阅读推荐 1.2x</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>高清 1.5x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">1.5</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">清晰度与内存平衡</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>超清 2.0x / 2.2x / 2.3x / 2.5x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">2.0 / 2.2 / 2.3 / 2.5</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">小字、表格、公式建议用这档；倍数越高越清楚，内存也越高</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;"><b>极清 3.0x</b></td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: center;">3.0</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px;">打印级，占内存最多，页数多会卡</td></tr>
       </tbody>
     </table>
-    <div style="margin-bottom: 8px;"><b>👉 默认档位：</b><br>不手动选择时，系统默认落在 <b>「高清 1.5x」</b>，兼顾清晰度与体积。</div>
-    <div style="margin-bottom: 8px;"><b>👉 导入 PDF 提取文字的加速技巧：</b><br>如果你的 PDF 是为了直接提取文字生成知识点（模板导入），而不是为了原样保留页面截图，系统会使用 <code>0.8</code> 的低比例来渲染画布，仅提取纯文本，实现极速导入，不占多余空间。</div>
+    <div style="margin-bottom: 8px;"><b>👉 默认档位：</b><br>不手动选就是 <b>「自动」</b>，也就是最清晰的那档；从文件夹悬浮球「导入 PDF」进来的文件同样走自动。</div>
+    <div style="margin-bottom: 8px;"><b>👉 老文件为什么现在变清楚了：</b><br>以往存在 <code>pdfQuality</code> 里的 1.0～1.3 低倍档位会让文字发虚，新版改为按配置档位精确匹配；想省内存可手动降到 0.7～0.9x。</div>
+    <div style="margin-bottom: 8px;"><b>👉 顺手看一眼当前位图：</b><br>打开阅读器顶部 <code>🔎</code> 面板，底部会显示「当前页面位图 W × H px，显示宽度约 X px（屏幕像素比 n）」，位图宽 ≥ 显示宽 就不会虚。</div>
   `));
 
   container.appendChild(createSection('✍️ 12. 富文本编辑器与高级工具', `
@@ -347,7 +366,7 @@ export function renderHelp() {
   `));
 
   container.appendChild(createSection('🔄 14. 如何安全更新至最新版本（保证数据不丢失）', `
-    <div style="margin-bottom: 10px;"><b>核心结论：</b><br>你的任务树、章节、卡片全部存在浏览器的 <b>localStorage</b>（<code>kg_tasks</code>、<code>kg_chapters</code> 等键）里；而 <code>resourceOverview.js</code>、<code>help.js</code> 只是逻辑代码。<b>换代码 = 只换“怎么读数据”，不动“数据本身”</b>，所以正常更新不会丢数据。</div>
+    <div style="margin-bottom: 10px;"><b>核心结论：</b><br>你的文件夹树和卡片全部存在浏览器的 <b>localStorage</b>（<code>kg_tasks</code>、<code>kg_points</code> 等键）里；而 <code>resourceOverview.js</code>、<code>help.js</code> 只是逻辑代码。<b>换代码 = 只换“怎么读数据”，不动“数据本身”</b>，所以正常更新不会丢数据。</div>
     <div style="margin-bottom: 8px; color: var(--danger);"><b>⚠️ 真正会丢数据的是这几件事，更新时务必绕开：</b></div>
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px;">
       <thead><tr style="background: rgba(239,71,111,.08);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">危险操作</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">为什么危险</th></tr></thead>
@@ -408,11 +427,11 @@ export function renderHelp() {
       <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「🗑 回收站」进入。<br>② 找内容：可用顶部搜索框按名称过滤，或点「⇅ 排序」按删除时间 / 名称 / 大小排列。<br>③ 恢复单个：点该条右侧「恢复」，内容回到原位。<br>④ 恢复文件夹里的部分卡片：点该文件夹的「▸ 内容(N)」展开 → 勾选要恢复的子项（点行或勾选框）→ 点「批量恢复」；只恢复一张就直接点它右侧的「恢复」。<br>⑤ 批量处理：点「☑ 批量」→「全选 / 非全选」→「批量恢复」或「批量删除」→ 结束点「完成」。<br>⑥ 彻底删除：点「彻底删除」→ 弹窗里点「删除」确认（不可撤销）。<br>⑦ 全部清空：点底部「清空回收站」→ 确认框点「清空」。</div>
     </div>
 
-    <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏点击「🗑 回收站」进入。所有被删除的文件夹、章节、卡片都会先进这里，<b>默认保留 30 天</b>，过期后由系统自动清理。刚删错的东西第一时间来这里找回来。</div>
+    <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏点击「🗑 回收站」进入。所有被删除的文件夹、卡片都会先进这里，<b>默认保留 30 天</b>，过期后由系统自动清理。刚删错的东西第一时间来这里找回来。</div>
 
     <div style="margin-bottom: 8px;"><b>👉 逐项恢复 / 彻底删除：</b><br>每条记录右侧都有「恢复」和「彻底删除」两个按钮。<b>恢复</b>会把内容放回原来的位置；<b>彻底删除</b>不可撤销，会弹二次确认框，确认后从本机永久移除。</div>
 
-    <div style="margin-bottom: 8px;"><b>👉 删除文件夹时，里面的内容怎么办？</b><br>删除文件夹会连带把它内部的子文件夹、章节、卡片一起收进回收站，但<b>不会在列表里铺满一整屏</b>，而是收在该文件夹那一条里。点条目右侧的「▸ 内容(N)」即可展开，看到里面被删的每一张卡片和子文件夹。</div>
+    <div style="margin-bottom: 8px;"><b>👉 删除文件夹时，里面的内容怎么办？</b><br>删除文件夹会连带把它内部的子文件夹、卡片一起收进回收站，但<b>不会在列表里铺满一整屏</b>，而是收在该文件夹那一条里。点条目右侧的「▸ 内容(N)」即可展开，看到里面被删的每一张卡片和子文件夹。</div>
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
       <b>📂 展开文件夹内容后，支持整套批量操作：</b><br>
@@ -429,6 +448,14 @@ export function renderHelp() {
     </div>
 
     <div style="margin-bottom: 8px; color: var(--danger);"><b>👉 清空回收站：</b><br>列表底部的「清空回收站」会永久删除全部内容，务必先确认没有需要找回的东西。清空后，展开状态和勾选记录也会一并重置。</div>
+
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(123,201,111,.10); border-radius: 8px;">
+      <b>📕 回收站里的 PDF 是单独一类：</b><br>
+      - 被删除的 PDF 会单独成组，标题显示「PDF（n）」，图标是 📕，和文件夹、卡片互不混淆。<br>
+      - 点「恢复」回到原文件夹；<b>如果原文件夹已经被彻底删除</b>，会自动落到「未分类恢复的任务」，不会找不到主人。<br>
+      - 删除文件夹时里面跟着一起删掉的 PDF，在该文件夹条目的「▸ 内容(N)」里也会以 📕 列出，可单独恢复或单独彻底删除。<br>
+      - PDF 的<b>文件本体只在这三种情况下才真正清掉</b>：回收站里点「彻底删除」、点「清空回收站」、或满 30 天被系统自动清理。在此之前随时可还原。
+    </div>
 
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 为什么我新删的文件夹，展开后子项不全？</summary>
@@ -478,7 +505,7 @@ export function renderHelp() {
       <b>⁂ 一键批量解析文本</b>：从 Excel / Word 复制两列文字直接粘贴，按行拆成卡片，最常用。<br>
       <b>📑 智能解析大纲</b>：导入文件，按标题层级自动生成大纲结构。<br>
       <b>📊 Excel/Word 直导入（保留颜色字号）</b>：直接选 .xlsx / .docx 文件读取，不依赖剪贴板。<br>
-      <b>📄 全部作为纯知识点</b>：导入到现有章节，每行当一张独立卡片。
+      <b>📄 全部作为纯知识点</b>：导入到当前文件夹，每行当一张独立卡片。
     </div>
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(46,196,182,.08); border-left:3px solid var(--primary); border-radius: 8px;">
@@ -521,7 +548,7 @@ export function renderHelp() {
   container.appendChild(createSection('📬 20. 速记收件箱与资料模板', `
     <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
       <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
-      <div style="margin-top:6px;line-height:1.95;">① 速记：点顶栏「🌩️ 速记 / 📬 速记收件箱」。<br>② 在顶部输入框写一句话 → 按回车即存入，不打断当前操作；进去后可用「全选 / 全不选」批量整理。<br>③ 模板：点顶栏「📑 资料模板」→「➕ 新建模板」。<br>④ 填名称、分类、卡片正文、文字解释 → 点「保存模板」。<br>⑤ 正文用标记自动成结构：<code>## 章节：</code> 建章节、<code>### 知识点：</code> 建卡片、<code>解释：</code> 写解析、空行分隔。<br>⑥ 列表里可搜索、<b>全选 / 全不选 / 批量删除</b>，单条可「✏️ 编辑」或删除。</div>
+      <div style="margin-top:6px;line-height:1.95;">① 速记：点顶栏「🌩️ 速记 / 📬 速记收件箱」。<br>② 在顶部输入框写一句话 → 按回车即存入，不打断当前操作；进去后可用「全选 / 全不选」批量整理。<br>③ 模板：点顶栏「📑 资料模板」→「➕ 新建模板」。<br>④ 填名称、分类、卡片正文、文字解释 → 点「保存模板」。<br>⑤ 正文用标记自动成结构：<code>## 文件夹：</code> 建子文件夹、<code>### 知识点：</code> 建卡片、<code>解释：</code> 写解析、空行分隔。<br>⑥ 列表里可搜索、<b>全选 / 全不选 / 批量删除</b>，单条可「✏️ 编辑」或删除。</div>
     </div>
 
     <div style="margin-bottom: 8px;"><b>👉 📬 速记收件箱：</b><br>入口在顶栏「🌩️ 速记 / 📬 速记收件箱」，顶部输入框随时记一句话，回车即存，不会打断当前操作。适合先把零散想法扔进来，之后再统一整理成卡片。进入后可「全选 / 全不选」，批量处理。</div>
@@ -530,7 +557,7 @@ export function renderHelp() {
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
       <b>模板内容用简单标记自动生成结构：</b><br>
-      <code>## 章节：</code> 开头的是章节名，每个章节自动创建一个章节。<br>
+      <code>## 文件夹：</code> 开头的是文件夹名，每个自动创建一个子文件夹（旧写法「## 章节：」仍然兼容）。<br>
       <code>### 知识点：</code> 开头的是知识点内容，每行生成一个知识点。<br>
       <code>解释：</code> 开头的是知识点的解释，可以省略。<br>
       <b>空行</b>用于分隔不同知识点。
@@ -547,6 +574,55 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 选择参与合并的文件：</b><br>点击图片 / PDF 缩略图即可切换选中状态，右上角可「从选择区移除」。支持「☑ 全选 / 全部取消」，也能「从本地选择图片加入合并」或「从本地选择 PDF 加入合并」，导入的文件可选择模式。</div>
     <div style="margin-bottom: 8px;"><b>👉 排版参数：</b><br>可设置合并后的<b>宽度</b>、图片之间的<b>间距</b>，以及在「样式」里调整胶带风格。点「重置为知识点原有文件」可清空外部导入，恢复原状。</div>
     <div style="margin-bottom: 8px;"><b>👉 生成：</b><br>调整满意后点「生成并保存」，完成后可选择后续操作。若某张图片的文件已丢失，缩略图会显示「已丢失」，需要先恢复原文件再合并。</div>
+  `));
+
+  container.appendChild(createSection('📕 22. 文件夹里的 PDF：批量标注与删除还原', `
+    <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
+      <b style="color:var(--primary-dark);">🛠️ 批量标注：具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 打开放着 PDF 的那个文件夹页。<br>② 点顶部「☑ 批量」进入批量模式，PDF 行左侧会出现复选框。<br>③ <b>至少勾选两份</b> PDF（点整行即勾选，选中行会变蓝）。<br>④ 点顶部「🎨 批量标注 (n)」——括号里的 n 就是<b>已勾选的份数</b>。<br>⑤ 系统立即打开第一份，并且<b>从它上次停留的页码</b>开始，不是死板跳第 1 页。<br>⑥ 标完点左上角返回「‹」，顶部提示「批量标注：还剩 n 份」，自动跳到下一份。<br>⑦ 队列走完，自动回到你原来那个文件夹。</div>
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 按钮上的数字是什么意思：</b><br>「🎨 批量标注 (n)」里的 n 完全等于<b>你勾了几份 PDF</b>。只勾一份，它自然只打开一份，这是正常的，不是功能坏了。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 队列寿命：</b><br>待标注的队列只存在<b>当前标签页</b>里。刷新页面、关掉标签页、开新窗口，队列就没了；已经标完的笔迹是保存好的，不会丢。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 想中途退出批量：</b><br>连点几次返回把队列走完，或直接刷新页面（已标的都不会丢）。</div>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 我点了批量标注，怎么只有一个文件？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">看按钮上的数字：如果显示「批量标注 (1)」，说明你只勾选了 1 份 PDF。回到文件夹页，把要一起标的 PDF 都勾上（勾完数字会变成 2、3…），再点一次即可。</div>
+    </details>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 标完第一份后没有自动跳下一份？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">要<b>点标注页左上角的返回「‹」</b>才会进入下一份——直接关窗口或刷新页面会丢队列。跳转时会提示「批量标注：还剩 n 份」，看到这句就说明队列还在正常工作。</div>
+    </details>
+
+    <div style="margin-bottom:12px;margin-top:14px;padding:10px 14px;background:rgba(239,71,111,.08);border-left:3px solid var(--danger);border-radius:6px;">
+      <b style="color:var(--danger);">🛠️ 删除 PDF：具体操作步骤（跟着做）</b>
+      <div style="margin-top:6px;line-height:1.95;">① 在文件夹页找到 PDF 行，点右侧「⋮」展开操作。<br>② 点最后的「🗑」→ 弹窗提示「删除 PDF」→ 点「删除」确认。<br>③ 该 PDF 从文件夹消失，同时进入侧边栏「🗑 回收站」，单独成组「PDF（n）」。<br>④ 想还原：回收站里点它右侧「恢复」，就回到原文件夹。<br>⑤ 想彻底清掉：回收站点「彻底删除」→ 再确认一次「删除」。<br>⑥ <b>批量删除（卡片和 PDF 已合并成一个按钮）</b>：点顶部「☑ 批量」→ 勾选若干张卡片和/或若干份 PDF → 点右侧「🗑 删除 (n)」。n 是<b>卡片数 + PDF 数</b>的总和，一次把它们全部送进回收站，不用分开删两次。</div>
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 删除 vs 彻底删除的区别（重点）：</b><br>点「🗑 删除」只是<b>移到回收站</b>，文件本体还留在本机，<b>30 天内随时能还原</b>。真正从本机删除，要再进回收站点「彻底删除」（或「清空回收站」，或满 30 天被自动清理）。</div>
+
+    <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
+      <b>🧹 彻底删除一份 PDF 时会连带清掉：</b><br>
+      - 文件本体（IndexedDB 里的 PDF 原始数据）<br>
+      - 这份 PDF 每一页的笔迹图，以及页上贴的文字、胶带、纸张<br>
+      - 它的书签、自定义大纲与大纲书签、阅读进度、页内链接、缩放与搜索历史、连读缓存<br>
+      - 卡片里指向这份 PDF 的关联与占位记录，避免留下「已丢失」的空条目
+    </div>
+
+    <div style="margin-bottom: 8px;"><b>👉 同一份 PDF 挂在多个文件夹怎么办：</b><br>用「📄 复制到」把一份 PDF 复制到多个文件夹时，这些只是同一文件的多个入口。<b>只有最后一个入口也被彻底删除，才会动文件本体</b>；只要还有一处挂载（或还在回收站里），文件就不会被删掉。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 两个入口打开阅读器，功能一致：</b><br>不管是从卡片「+ 加 PDF」还是文件夹「导入 PDF」进去，工具栏（重命名 / 书签 / 划词提取 / 插入页 / 多选 / 缩略图 / 大纲 / 搜索）都一样可用。<br>唯一差别是「要落到某张卡片」的动作（PDF 标注、截图存卡、划词提取存知识点、再导入 PDF）：卡片入口直接挂到那张卡；<b>文件夹入口会在当前文件夹里自动建一张「📕 文件名」承接卡</b>，同一份 PDF 只建一次，后续操作都挂在它下面。再导入的 PDF 会直接挂进当前文件夹，不用回文件夹页操作。</div>
+
+    <div style="margin-bottom: 8px;"><b>👉 删除整个文件夹会怎样：</b><br>文件夹连同里面的子文件夹、卡片、PDF 一起进回收站。恢复到文件夹时，<b>里面的 PDF 会一起回来</b>；彻底删除文件夹时，里面的 PDF 本体也会一起清掉。</div>
+
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 我只想让它不在这个文件夹，不想进回收站？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">那应该用「🚚 移动」把它挪到别的文件夹，或用「📄 复制到」多放一份再删掉这处。删除＝进回收站，这是设计如此，避免手滑丢文件。</div>
+    </details>
   `));
 
   container.appendChild(el('div', { style: { textAlign: 'center', color: 'var(--text-2)', fontSize: '12px', marginTop: '20px', marginBottom: '40px' }, text: '资料复习' }));

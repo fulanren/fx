@@ -46,7 +46,7 @@ export function batchImportModal(chapterId = null) {
                 el('input', { type: 'radio', checked: targetMode === 'current', style: { width: '18px', height: '18px' }, readOnly: true }),
                 el('div', { style: { display: 'flex', flexDirection: 'column' } }, [
                     el('span', { style: { fontWeight: '600', fontSize: '14px' }, text: '📁 导入到当前所在文件夹' }),
-                    targetMode === 'current' ? el('span', { style: { fontSize: '11px', color: 'var(--primary-dark)' }, text: '✅ 将直接存入你刚才浏览的章节' }) : null
+                    targetMode === 'current' ? el('span', { style: { fontSize: '11px', color: 'var(--primary-dark)' }, text: '✅ 将直接存入你刚才浏览的文件夹' }) : null
                 ])
             ]));
         }
@@ -82,16 +82,8 @@ export function batchImportModal(chapterId = null) {
                             style: { fontWeight: '600', fontSize: '13px', padding: '8px 12px', background: 'rgba(142,202,230,.1)', borderRadius: '6px', cursor: 'pointer', marginTop: '4px' },
                             text: `📁 ${t.name}`,
                             onClick: () => {
-                                const chapters = store.getChapters(t.id);
-                                // 自动找它的“默认”章节，或者第一个章节
-                                const defChap = chapters.find(c => c.name === '默认' || c.name === '默认子模块') || chapters[0];
-
-                                if (defChap) {
-                                    selectedOtherChapterId = defChap.id;
-                                } else {
-                                    // 如果文件夹里面一个章节都没，直接给它建一个隐形默认章节
-                                    selectedOtherChapterId = store.createChapter({ taskId: t.id, name: '默认' }).id;
-                                }
+                                // 章节层已废弃：直接归入选中的文件夹
+                                selectedOtherChapterId = t.id;
                                 selectedOtherTaskId = t.id;
                                 selectedOtherTaskName = t.name;
                                 targetMode = 'other';
@@ -154,8 +146,7 @@ export function batchImportModal(chapterId = null) {
                 importBtn.style.opacity = '0.7';
 
                 const newTask = store.createTask({ name: newName });
-                const newChap = store.createChapter({ taskId: newTask.id, name: newName });
-                finalChapterId = newChap.id;
+                finalChapterId = newTask.id;
                 finalTargetName = newName;
             }
 
@@ -179,10 +170,10 @@ export function batchImportModal(chapterId = null) {
             try {
                 await new Promise(r => setTimeout(r, 100));
                 for (const content of items) {
-                    store.createPoint({ chapterId: finalChapterId, content, explanation: '' });
+                    store.createPoint({ taskId: finalChapterId, content, explanation: '' });
                 }
                 toastSuccess(`成功导入 ${items.length} 个知识点！`);
-                if (finalChapterId) navigate(`#/chapter/${finalChapterId}`);
+                if (finalChapterId) navigate(`#/folder/${finalChapterId}`);
                 else navigate(`#/`);
             } catch (err) {
                 console.error(err);

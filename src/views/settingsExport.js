@@ -26,11 +26,13 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   const selectedTaskIds = new Set(defaultTaskId ? [defaultTaskId] : []);
   const selectedChapterIds = new Set(defaultChapterId ? [defaultChapterId] : []);
   const selectedPointIds = new Set();
+  // 范围树里被单独取消勾选的 PDF（空集合 = 全部导出，和卡片的选择约定一致）
+  const excludedPdfIds = new Set();
 
   const tasks = store.getTasks();
-  const taskListEl = el('div', { style: { maxHeight: '200px', overflowY: 'auto' } });
-  const imgCheckboxWrap = el('label', { style: { display: 'none', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginBottom: '12px', padding: '8px', background: 'rgba(142,202,230,.08)', borderRadius: '6px' } }, [
-    el('input', { type: 'checkbox', checked: includeImagesInDoc, onChange: (e) => { includeImagesInDoc = e.target.checked; } }),
+  const taskListEl = el('div', { style: { maxHeight: '240px', overflowY: 'auto', paddingRight: '2px' } });
+  const imgCheckboxWrap = el('label', { style: { display: 'none', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11px', marginBottom: '5px', padding: '3px 6px', background: 'rgba(142,202,230,.08)', borderRadius: '5px' } }, [
+    el('input', { type: 'checkbox', checked: includeImagesInDoc, onChange: (e) => { includeImagesInDoc = e.target.checked; }, style: { margin: 0, width: '12px', height: '12px' } }),
     el('span', { text: '📸 在文档中嵌入解释图片', style: { color: 'var(--primary-dark)', fontWeight: '600' } })
   ]);
 
@@ -46,17 +48,17 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   imgCheckboxWrap.appendChild(sizeWarningEl);
 
   // 选择导出图片的版本
-  const imgVersionWrap = el('div', { style: { display: 'none', marginBottom: '8px', padding: '8px', background: 'var(--bg)', borderRadius: '6px' } }, [
-    el('div', { style: { fontSize: '12px', fontWeight: '600', marginBottom: '6px' }, text: '图片导出格式' }),
-    el('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } }, [
+  const imgVersionWrap = el('div', { style: { display: 'none', marginBottom: '5px', padding: '5px 6px', background: 'var(--bg)', borderRadius: '6px' } }, [
+    el('div', { style: { fontSize: '11px', fontWeight: '600', marginBottom: '3px' }, text: '图片导出格式' }),
+    el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, [
       ...[
         { val: 'all', label: '全部保留' },
         { val: 'annotated', label: '仅笔迹图' },
         { val: 'original', label: '仅原图' }
-      ].map(opt => el('label', { style: { display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', cursor: 'pointer', color: 'var(--text-2)' } }, [
+      ].map(opt => el('label', { style: { display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', cursor: 'pointer', color: 'var(--text-2)' } }, [
         el('input', {
           type: 'radio', name: 'imgVersion', value: opt.val, checked: imageExportVersion === opt.val,
-          style: { margin: 0, width: '14px', height: '14px' },
+          style: { margin: 0, width: '12px', height: '12px' },
           onChange: () => { imageExportVersion = opt.val; }
         }),
         el('span', { text: opt.label })
@@ -102,7 +104,9 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   let dataModulesExpanded = true; // 数据模块列表折叠状态（默认展开）
 
   // 临时记录哪些文件夹被展开了
-  const expandedFolders = new Set();
+  const expandedFolders = new Set(store.getTasks().map(f => f.id)); // 默认全展开，卡片与 PDF 直接可见
+  // 每个文件夹里的「大纲 / 卡片 / PDF」三组是否展开：key = `${folderId}:outline|card|pdf`
+  const groupOpen = new Set();
   let allCardsCache = [];
 
   // 联动勾选函数（选父级自动全选子级和卡片）
@@ -138,6 +142,19 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     const allTasks = store.getTasks ? store.getTasks() : [];
     const allPoints = store.getPoints ? store.getPoints() : [];
 
+    // 每个文件夹挂了多少个 PDF（跟文件夹页「PDF（n）」同口径）
+    const pdfCountOf = {};
+    let folderPdfsAll = [];
+    try {
+      folderPdfsAll = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]')
+        .filter(x => !x.deletedAt && x.folderId);
+      folderPdfsAll.forEach(x => { pdfCountOf[x.folderId] = (pdfCountOf[x.folderId] || 0) + 1; });
+    } catch (e) { }
+
+    // 自定义大纲（分组展示用）
+    let allOutlines = [];
+    try { allOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]') || []; } catch (e) { }
+
     if (allTasks.length === 0) {
       taskListEl.appendChild(el('div', { text: '暂无文件夹', style: { fontSize: '12px', color: '#999', padding: '8px' } }));
       return;
@@ -150,32 +167,39 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
 
       const childCards = allPoints.filter(p => (p.taskId === node.id || p.chapterId === node.id) && !p.deletedAt);
       const subTasks = allTasks.filter(t => t.parentId === node.id);
-      const hasChildren = childCards.length > 0 || subTasks.length > 0;
+      const nodePdfs = folderPdfsAll.filter(x => x.folderId === node.id);
+      // 本文件夹的大纲（kg_custom_outlines：优先看 taskId，老数据没有 taskId 就按所属卡片推断）
+      const cardIdSet = new Set(childCards.map(c => c.id));
+      const nodeOutlines = allOutlines.filter(o => {
+        if (o.taskId) return o.taskId === node.id;
+        return (o.links || []).some(l => (l.cardIds || []).some(id => cardIdSet.has(id)));
+      });
+      const hasChildren = childCards.length > 0 || subTasks.length > 0 || nodePdfs.length > 0;
 
       // 目录树的每一层缩进用 paddingLeft + 虚线边框实现
       const wrap = el('div', {
         style: {
           position: 'relative',
-          paddingLeft: level > 0 ? '16px' : '0',
-          marginBottom: '2px'
+          paddingLeft: level > 0 ? '10px' : '0',
+          marginBottom: '1px'
         }
       });
 
       // 如果处于子级，画一根向下的虚线引导线
       if (level > 0) {
-        wrap.style.borderLeft = '1px dashed rgba(0,0,0,0.15)';
-        wrap.style.marginLeft = '8px';
+        wrap.style.borderLeft = '1px dashed rgba(0,0,0,0.12)';
+        wrap.style.marginLeft = '2px';
       }
 
       // 1. 文件夹行
       const headRow = el('div', {
         style: {
-          display: 'flex', alignItems: 'center', padding: '4px 0', gap: '6px',
+          display: 'flex', alignItems: 'center', padding: '1px 0', gap: '5px',
           position: 'relative'
         }
       }, [
         // 如果处于子级，在左侧画一根短的横向连接线
-        level > 0 ? el('div', { style: { position: 'absolute', left: '-16px', top: '50%', width: '16px', height: '1px', borderTop: '1px dashed rgba(0,0,0,0.15)' } }) : null,
+        level > 0 ? el('div', { style: { position: 'absolute', left: '-10px', top: '50%', width: '10px', height: '1px', borderTop: '1px dashed rgba(0,0,0,0.15)' } }) : null,
 
         // 展开/收起箭头
         el('span', {
@@ -205,7 +229,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
         // 文件夹名称
         el('span', {
           text: `📁 ${node.name || '未命名'}`,
-          style: { fontSize: '13px', fontWeight: '600', cursor: 'pointer', flex: '1', userSelect: 'none' },
+          style: { fontSize: '11.5px', lineHeight: '1.5', fontWeight: '600', cursor: 'pointer', flex: '1', userSelect: 'none' },
           onClick: () => {
             if (hasChildren) {
               if (isExpanded) expandedFolders.delete(node.id);
@@ -214,36 +238,53 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
             }
           }
         }),
-        // 卡片数量统计
-        el('span', { text: `${childCards.length} 张卡片`, style: { fontSize: '11px', color: '#999', flexShrink: 0 } })
+        // 卡片 / PDF 数量统计
+        el('span', {
+          text: `${childCards.length} 张卡片${(pdfCountOf[node.id] || 0) > 0 ? ` · ${pdfCountOf[node.id]} 个 PDF` : ''}`,
+          style: { fontSize: '10px', color: (pdfCountOf[node.id] || 0) > 0 ? '#2f9e56' : '#999', flexShrink: 0 }
+        })
       ]);
       wrap.appendChild(headRow);
 
-      // 2. 展开后的子文件夹和卡片
+      // 2. 展开后的内容：子文件夹 + 大纲 / 卡片 / PDF 三个可折叠分组
       if (isExpanded) {
         // 渲染子文件夹
         subTasks.forEach((sub, idx) => {
           wrap.appendChild(renderNode(sub, level + 1, idx === subTasks.length - 1 && childCards.length === 0));
         });
 
-        // 渲染卡片（带缩进和勾选框）
-        childCards.forEach((card, idx) => {
-          const cardChecked = selectedPointIds.has(card.id);
-          const cardPlainText = card.content ? card.content.replace(/<[^>]+>/g, '').trim().substring(0, 30) : '无内容';
-
-          wrap.appendChild(el('div', {
+        // ---- 分组外壳：一行标题 + 可收起的列表 ----
+        const makeGroup = (kind, title, rows) => {
+          if (rows.length === 0) return null;
+          const key = `${node.id}:${kind}`;
+          const open = groupOpen.has(key);
+          const head = el('div', {
             style: {
-              display: 'flex', alignItems: 'center', gap: '6px',
-              padding: '4px 0',
-              position: 'relative',
-              borderLeft: '1px dashed rgba(0,0,0,0.15)', // 继续往下画虚线
-              marginLeft: '8px',
-              paddingLeft: '16px'
+              display: 'flex', alignItems: 'center', gap: '4px', padding: '1px 0',
+              cursor: 'pointer', userSelect: 'none', fontSize: '11px', fontWeight: '600', color: 'var(--text-2)'
+            },
+            onClick: (e) => {
+              e.stopPropagation();
+              if (open) groupOpen.delete(key); else groupOpen.add(key);
+              renderTaskTree();
             }
           }, [
-            // 卡片左侧的横向连接线
-            el('div', { style: { position: 'absolute', left: 0, top: '50%', width: '16px', height: '1px', borderTop: '1px dashed rgba(0,0,0,0.15)' } }),
+            el('span', { text: open ? '▾' : '▸', style: { fontSize: '10px', color: '#999', width: '10px', textAlign: 'center' } }),
+            el('span', { text: title })
+          ]);
+          const body = el('div', {
+            style: { display: open ? 'block' : 'none', marginLeft: '8px', paddingLeft: '4px', borderLeft: '1px dashed rgba(0,0,0,0.12)' }
+          }, rows);
+          return el('div', { style: { marginLeft: '12px' } }, [head, body]);
+        };
 
+        // ---- 行构造：卡片（depth 控制大纲里的层级缩进）----
+        const cardRow = (card, depth = 0) => {
+          const cardChecked = selectedPointIds.has(card.id);
+          const cardPlainText = card.content ? card.content.replace(/<[^>]+>/g, '').trim().substring(0, 15) : '无内容';
+          return el('div', {
+            style: { display: 'flex', alignItems: 'center', gap: '5px', padding: '1px 0', paddingLeft: `${depth * 8}px` }
+          }, [
             el('input', {
               type: 'checkbox',
               checked: cardChecked,
@@ -256,10 +297,74 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
             }),
             el('span', {
               text: `💡 ${cardPlainText}`,
-              style: { fontSize: '12px', color: 'var(--text-2)', flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+              style: { fontSize: '11px', lineHeight: '1.5', color: 'var(--text-2)', flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
             })
+          ]);
+        };
+
+        // ---- 行构造：PDF ----
+        const pdfRow = (pdf) => {
+          const pdfChecked = !excludedPdfIds.has(pdf.id);
+          return el('div', {
+            style: { display: 'flex', alignItems: 'center', gap: '5px', padding: '1px 0' }
+          }, [
+            el('input', {
+              type: 'checkbox',
+              checked: pdfChecked,
+              style: { margin: 0, cursor: 'pointer' },
+              onChange: (e) => {
+                e.stopPropagation();
+                if (e.target.checked) excludedPdfIds.delete(pdf.id);
+                else excludedPdfIds.add(pdf.id);
+              }
+            }),
+            el('span', {
+              text: `📕 ${(pdf.name || '未命名')}.pdf`.replace(/\.pdf\.pdf$/i, '.pdf'),
+              style: { fontSize: '11px', lineHeight: '1.5', color: pdfChecked ? 'var(--text-2)' : '#bbb', flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textDecoration: pdfChecked ? 'none' : 'line-through' }
+            }),
+            el('span', { text: pdf.pages ? `${pdf.pages} 页` : '', style: { fontSize: '10px', color: '#aaa', flexShrink: 0 } })
+          ]);
+        };
+
+        // ---- 大纲组：大纲 → 它包含的卡片 → 子大纲（跟文件夹页一致）----
+        // kg_custom_outlines 结构：{ id, text, parentId, taskId, links:[{cardIds:[...]}] }
+        const cardById = new Map(childCards.map(c => [c.id, c]));
+        const nodeOutlineIds = new Set(nodeOutlines.map(o => o.id));
+        const cardsOfOutline = (o) => {
+          const out = [];
+          (o.links || []).forEach(l => (l.cardIds || []).forEach(id => {
+            const c = cardById.get(id);
+            if (c && !out.includes(c)) out.push(c);
+          }));
+          return out;
+        };
+
+        const outlineRows = [];
+        const inOutlineCardIds = new Set();
+        const pushOutline = (o, depth) => {
+          const own = cardsOfOutline(o);
+          outlineRows.push(el('div', {
+            style: { display: 'flex', alignItems: 'center', gap: '5px', padding: '1px 0', paddingLeft: `${depth * 8}px` }
+          }, [
+            el('span', { text: `${o.text || '未命名大纲'}`, style: { fontSize: '11px', lineHeight: '1.5', fontWeight: '600', color: 'var(--text-2)', flex: '1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }),
+            el('span', { text: `${own.length} 张`, style: { fontSize: '10px', color: '#aaa', flexShrink: 0 } })
           ]));
-        });
+          own.forEach(c => { inOutlineCardIds.add(c.id); outlineRows.push(cardRow(c, depth + 1)); });
+          nodeOutlines.filter(x => x.parentId === o.id).forEach(x => pushOutline(x, depth + 1));
+        };
+        nodeOutlines.filter(o => !o.parentId || !nodeOutlineIds.has(o.parentId))
+          .forEach(o => pushOutline(o, 0));
+
+        // 没进任何大纲的卡片单独一组
+        const freeCards = childCards.filter(c => !inOutlineCardIds.has(c.id));
+
+        const outlineGroup = nodeOutlines.length > 0
+          ? makeGroup('outline', `大纲（${nodeOutlines.length}）`, outlineRows)
+          : null;
+        const cardGroup = makeGroup('card', `${nodeOutlines.length > 0 ? '💡 游离卡片' : '💡 卡片'}（${freeCards.length}）`, freeCards.map(c => cardRow(c)));
+        const pdfGroup = makeGroup('pdf', `📕 PDF（${nodePdfs.length}）`, nodePdfs.map(pdfRow));
+
+        [outlineGroup, cardGroup, pdfGroup].forEach(g => { if (g) wrap.appendChild(g); });
       }
 
       return wrap;
@@ -353,7 +458,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     MODULES.forEach(m => {
       const cb = moduleCheckboxes[m.key];
       if (!cb) return;
-      if (!isZip && (m.key === 'images' || m.key === 'pdfs' || m.key === 'kg_settings' || m.key === 'kg_inbox')) {
+      if (!isZip && (m.key === 'images' || m.key === 'pdfs' || m.key === 'kg_settings' || m.key === 'kg_inbox' || m.key === 'kg_folder_pdfs' || m.key === 'kg_custom_outlines')) {
         cb.disabled = true;
         cb.checked = false;
         selectedModules.delete(m.key);
@@ -384,7 +489,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
       exportTip.innerHTML = `💡 <b>JSON 数据</b> 仅包含纯文本结构与复习进度，<b>不包含图片和 PDF</b>。适用于轻量备份。`;
     } else if (currentFormat === 'markdown') {
       exportTip.style.display = 'block';
-      exportTip.innerHTML = `💡 <b>Markdown</b> 将按章节生成带文字的 .md 文件，<b>不包含图片和 PDF</b>。适合导入 Obsidian 等软件。`;
+      exportTip.innerHTML = `💡 <b>Markdown</b> 将按文件夹生成带文字的 .md 文件，<b>不包含图片和 PDF</b>。适合导入 Obsidian 等软件。`;
     } else if (currentFormat === 'txt') {
       exportTip.style.display = 'block';
       exportTip.innerHTML = `💡 <b>纯文本 TXT</b> 仅包含文字内容，没有任何格式和图片。`;
@@ -651,7 +756,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
 
         // 2. 数据模块（标题可点击折叠/展开模块列表）
         (() => {
-          const listWrap = el('div', { style: { display: dataModulesExpanded ? 'flex' : 'none', flexDirection: 'column', gap: '4px' } },
+          const listWrap = el('div', { style: { display: dataModulesExpanded ? 'grid' : 'none', gridTemplateColumns: '1fr 1fr', gap: '4px' } },
             MODULES.map(m => {
               const cb = el('input', {
                 type: 'checkbox', checked: selectedModules.has(m.key), onChange: (e) => {
@@ -662,11 +767,11 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
               moduleCheckboxes[m.key] = cb;
               return el('label', {
                 style: {
-                  display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px',
+                  display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '11.5px', lineHeight: '1.25',
                   border: '1px solid rgba(0,0,0,0.08)', borderRadius: '6px',
-                  background: 'var(--card)', padding: '4px 8px'
+                  background: 'var(--card)', padding: '4px 6px'
                 }
-              }, [cb, el('span', { text: m.label })]);
+              }, [cb, el('span', { text: m.label, style: { whiteSpace: 'normal' } })]);
             })
           );
 
@@ -678,7 +783,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
           const toggleData = (e) => {
             if (e) { e.preventDefault(); e.stopPropagation(); }
             dataModulesExpanded = !dataModulesExpanded;
-            listWrap.style.display = dataModulesExpanded ? 'flex' : 'none';
+            listWrap.style.display = dataModulesExpanded ? 'grid' : 'none';
             arrow.textContent = dataModulesExpanded ? '▾' : '▸';
           };
 
@@ -704,66 +809,40 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
                 }
               })
             ]),
-            listWrap
+            listWrap,
+            el('div', {
+              style: { fontSize: '11px', color: 'var(--text-3)', marginTop: '6px', lineHeight: '1.4' },
+              text: '💡 PDF 本体跟着「📕 文件夹里的 PDF」「🖼️ 图片」一起打包；只有勾上它们，恢复后 PDF 才能点开。'
+            })
           ]);
         })(),
         // 3. 范围与过滤
         el('div', { style: { border: '1px solid rgba(0,0,0,.1)', borderRadius: '6px', padding: '8px' } }, [
-          el('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '6px' }, text: '3. 范围与过滤' }),
+          // 标题与「错题本」勾选同一行
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '5px' } }, [
+            el('div', { style: { fontWeight: '600', fontSize: '12px', flex: '1' }, text: '3. 范围与过滤' }),
+            el('label', {
+              style: { display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: '600', color: 'var(--danger)', background: 'rgba(239,71,111,.08)', borderRadius: '5px', padding: '2px 6px', flexShrink: 0 }
+            }, [
+              el('input', {
+                type: 'checkbox', checked: onlyError,
+                style: { margin: 0, width: '12px', height: '12px' },
+                onChange: (e) => { onlyError = e.target.checked; }
+              }),
+              el('span', { text: '🔥 仅易错/难记度≥7（错题本）' })
+            ])
+          ]),
 
           // 1. 把说明文字提到最前面
-          el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px' }, text: '指定要导出的文件夹（不选则代表全部；勾选父文件夹会自动包含其下所有子文件夹）：' }),
+          el('div', { style: { fontSize: '11.5px', color: 'var(--text-2)', marginBottom: '5px' }, text: '选择要导出的文件夹（不选 = 全部；勾父级自动含子级）：' }),
+          el('div', { style: { fontSize: '10.5px', color: 'var(--text-3)', marginBottom: '5px' }, text: '点组标题的 ▸ 收起/展开；取消勾选就不导出。' }),
 
           // 2. 紧跟任务列表容器
           taskListEl,
 
           // 下面的内容依次排开
           imgCheckboxWrap,
-          imgVersionWrap,
-
-          // 错题过滤
-          el('label', {
-            style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', margin: '8px 0', padding: '6px 8px', background: 'rgba(239,71,111,.08)', borderRadius: '6px' }
-          }, [
-            el('input', {
-              type: 'checkbox', checked: onlyError,
-              style: { margin: 0, width: '14px', height: '14px' },
-              onChange: (e) => { onlyError = e.target.checked; }
-            }),
-            el('span', { text: '🔥 仅导出易错/难记度≥7 的知识点（错题本）', style: { color: 'var(--danger)', fontWeight: '600' } })
-          ]),
-
-          // 全选/反选按钮平铺
-          el('div', { style: { display: 'flex', gap: '8px', marginBottom: '8px' } }, [
-            el('button', {
-              type: 'button',
-              class: 'btn btn-sm btn-ghost',
-              text: '☑️ 全选文件夹',
-              style: { flex: '1', padding: '4px', minHeight: '28px', fontSize: '12px', background: 'rgba(95,168,199,.1)', color: 'var(--primary-dark)' },
-              onClick: (e) => {
-                e.preventDefault(); e.stopPropagation();
-                const roots = tasks.filter(f => !f.parentId || !tasks.some(x => x.id === f.parentId));
-                const allRootSelected = roots.length > 0 && roots.every(r => selectedTaskIds.has(r.id));
-                selectedTaskIds.clear();
-                selectedPointIds.clear();
-                if (!allRootSelected) roots.forEach(r => selectedTaskIds.add(r.id));
-                renderTaskTree();
-              }
-            }),
-            el('button', {
-              type: 'button',
-              class: 'btn btn-sm btn-ghost',
-              text: '⬜ 全不选',
-              style: { flex: '1', padding: '4px', minHeight: '28px', fontSize: '12px', background: 'rgba(0,0,0,.03)', color: 'var(--text-2)' },
-              onClick: (e) => {
-                e.preventDefault(); e.stopPropagation();
-                selectedTaskIds.clear();
-                selectedChapterIds.clear();
-                selectedPointIds.clear();
-                renderTaskTree();
-              }
-            })
-          ])
+          imgVersionWrap
         ])
 
       ]),
@@ -791,7 +870,8 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
               includeImagesInDoc,
               imageExportVersion,
               Array.from(selectedPointIds),
-              exportStylesState // 传入我们在弹窗顶部定义好的新变量
+              exportStylesState, // 传入我们在弹窗顶部定义好的新变量
+              Array.from(excludedPdfIds) // 范围树里被取消勾选的 PDF
             );
           }
         })
@@ -800,6 +880,16 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
   ]);
   document.body.appendChild(mask);
   updateModuleStatus();
+
+  // 打开时把主滚动区复位到顶部：上次滚动到底部会把「1. 导出格式 / 2. 数据模块」顶出视野，
+  // 让人误以为没有 PDF 勾选项
+  try {
+    const scroller = Array.from(mask.querySelectorAll('div')).find(d => {
+      const cs = getComputedStyle(d);
+      return cs.overflowY === 'auto' && d.scrollHeight > d.clientHeight + 4;
+    });
+    if (scroller) scroller.scrollTop = 0;
+  } catch (e) { }
 }
 
 // ================= 实时预览与编辑弹窗（多排版 + 完美兼容 Word 复制粘贴） =================
@@ -1544,7 +1634,10 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
   }, 100);
 }
 
-export async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all', targetPointIds = [], exportStyles = {}) {
+export async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all', targetPointIds = [], exportStyles = {}, excludePdfIds = []) {
+
+  // 范围树里被单独取消勾选的文件夹 PDF（空数组 = 全部导出）
+  const excludedPdfIds = new Set(Array.isArray(excludePdfIds) ? excludePdfIds : []);
 
   // 解析用户上传的 Word 模板样式
   let templateStyles = {};
@@ -1627,7 +1720,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 
       exportPoints = filtered.map(p => ({ ...p, chapterId: folderOf(p) }));
 
-      // 自动反向补全它们所属的文件夹，防止导出时没有章节标题
+      // 自动反向补全它们所属的文件夹，防止导出时没有文件夹标题
       const neededTaskIds = new Set(filtered.map(p => folderOf(p)));
       exportTasks = allTasks.filter(t => neededTaskIds.has(t.id));
       exportChapters = exportTasks.map(f => ({ id: f.id, taskId: f.id, name: f.name, order: f.order || 0 }));
@@ -2007,6 +2100,35 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
       localData.kg_pdf_outlines = localData.kg_outlines; // 兼容旧导入器
     }
 
+    // 4.5 文件夹里挂载的 PDF（不建卡片的那套记录：名字、页数、排序、状态标签）
+    if (keysToExport.includes('kg_folder_pdfs')) {
+      try {
+        const allFolderPdfs = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]').filter(x => !x.deletedAt);
+        const scoped = hasScope ? allFolderPdfs.filter(f => scopeFolderIds.has(f.folderId)) : allFolderPdfs;
+        localData.kg_folder_pdfs = scoped
+          .filter(f => !excludedPdfIds.has(f.id))
+          .map(f => ({ ...f }));
+      } catch (e) {
+        localData.kg_folder_pdfs = [];
+      }
+    }
+
+    // 4.6 自定义大纲（层级结构：文件夹 → 大纲 → 卡片引用）
+    if (keysToExport.includes('kg_custom_outlines')) {
+      try {
+        const allOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+        const exportedPointIds = new Set(exportPoints.map(p => p.id));
+        const scopedOutlines = allOutlines.filter(o => {
+          if (o.taskId) return !hasScope || scopeFolderIds.has(o.taskId);
+          // 老数据没有 taskId：只要它引用的卡片在导出范围里就带上
+          return (o.links || []).some(l => (l.cardIds || []).some(id => exportedPointIds.has(id)));
+        });
+        localData.kg_custom_outlines = scopedOutlines.map(o => ({ ...o }));
+      } catch (e) {
+        localData.kg_custom_outlines = [];
+      }
+    }
+
     // 5. 导出标签（统一结构，便于导入还原）
     if (keysToExport.includes('kg_tags')) {
       // 标签可能是 {text, html} 对象，也可能是纯字符串；统一成 { name, html } 结构
@@ -2085,6 +2207,20 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     let finalImgCount = 0;
     let finalPdfCount = 0;
 
+    // 文件夹里挂载的 PDF（不建卡片的那种）：文件本体也要打进包，
+    // 否则恢复后「文件夹里的 PDF」只是一条空记录，点开显示"文件丢失"
+    if (keysToExport.includes('kg_folder_pdfs') || keysToExport.includes('pdfs') || keysToExport.includes('files')) {
+      try {
+        JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]')
+          .filter(x => !x.deletedAt && x.pdfId)
+          // 范围过滤：只打选定文件夹下的 PDF，别把别处的也塞进包里
+          .filter(x => !hasScope || scopeFolderIds.has(x.folderId))
+          // 范围树里被单独取消勾选的 PDF 也不打包
+          .filter(x => !excludedPdfIds.has(x.id))
+          .forEach(x => pdfIds.add(x.pdfId));
+      } catch (e) { }
+    }
+
     if (keysToExport.includes('images') && imgIds.size > 0) {
       for (const id of imgIds) {
         try {
@@ -2123,30 +2259,85 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     const filesMap = {};
     let finalFileCount = 0;
 
-    if (keysToExport.includes('files') && (pdfIds.size > 0 || otherFileIds.size > 0)) {
-      const filesFolder = zip.folder('files');
+    // ---- PDF 本体：按「文件夹名 / 卡片名」归档到 pdfs/ 子目录，文件名不带 id 后缀 ----
+    if (pdfIds.size > 0) {
+      const safeName = (s, fallback) => {
+        const t = String(s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
+        return t || fallback;
+      };
+      const taskById = {};
+      allTasks.forEach(t => { taskById[t.id] = t; });
 
-      // 1. PDF（沿用 pdfs 表）
+      // 文件夹 → 从根到自身的目录片段
+      const folderPathOf = (taskId) => {
+        const parts = [];
+        let cur = taskById[taskId];
+        let guard = 0;
+        while (cur && guard++ < 12) {
+          parts.unshift(safeName(cur.name, '未命名文件夹'));
+          cur = cur.parentId ? taskById[cur.parentId] : null;
+        }
+        return parts;
+      };
+
+      // 这份 PDF 归属：先看挂在哪个文件夹，再看被哪张卡片引用
+      let mountRecords = [];
+      try {
+        mountRecords = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]')
+          .filter(x => !x.deletedAt && x.pdfId && !excludedPdfIds.has(x.id))
+          .filter(x => !hasScope || scopeFolderIds.has(x.folderId));
+      } catch (e) { }
+      const mountOf = {};
+      mountRecords.forEach(m => { if (!mountOf[m.pdfId]) mountOf[m.pdfId] = m; });
+      const cardOf = {};
+      exportPoints.forEach(p => (p.pdfFiles || []).forEach(pdf => {
+        if (pdf && pdf.id && !cardOf[pdf.id]) cardOf[pdf.id] = p;
+      }));
+
+      let pdfFileCount = 0;
       for (const fileId of pdfIds) {
         try {
           const rec = await dbGet('pdfs', fileId);
           if (!rec || !rec.blob) continue;
-          let baseName = (rec.name || `文档_${fileId.slice(0, 6)}`).replace(/\.pdf$/i, '');
-          let fileName = `${baseName}_${fileId.slice(0, 4)}.pdf`;
-          filesMap[fileId] = {
-            kind: 'pdf',
-            name: rec.name || '未命名.pdf',
+          const baseName = safeName(String(rec.name || '').replace(/\.pdf$/i, ''), `文档_${fileId.slice(0, 6)}`);
+
+          // 目录：文件夹挂载 → 该文件夹路径；卡片附件 → 所在文件夹 + 卡片摘要
+          let dirParts = ['未归类'];
+          const mount = mountOf[fileId];
+          const card = cardOf[fileId];
+          if (mount) {
+            const p = folderPathOf(mount.folderId);
+            if (p.length) dirParts = p;
+          } else if (card) {
+            const p = folderPathOf(card.taskId || card.chapterId);
+            const cardName = safeName(String(card.content || '').replace(/<[^>]+>/g, '').trim().slice(0, 15), '未命名卡片');
+            dirParts = p.length ? [...p, cardName] : ['未归类', cardName];
+          }
+
+          const dir = pdfFolder.folder(dirParts.join('/'));
+          let fileName = `${baseName}.pdf`;
+          let counter = 1;
+          while (dir.file(fileName)) { fileName = `${baseName} (${counter}).pdf`; counter++; }
+          dir.file(fileName, rec.blob);
+
+          const relPath = `${dirParts.join('/')}/${fileName}`;
+          // 文件名不再带 id，导入端靠 meta.pdfsMap[*].path 反查
+          pdfsMap[fileId] = {
+            name: rec.name || `${baseName}.pdf`,
             createdAt: rec.createdAt || new Date().toISOString(),
-            outline: await (async () => {
-              try { const m = await import('../utils/outlineStore.js'); return m.getOutline(fileId); } catch { return null; }
-            })(),
+            path: relPath,
           };
-          filesFolder.file(fileName, rec.blob);
-          finalFileCount++;
+          pdfFileCount++;
+          finalPdfCount++;
         } catch (e) { console.warn('跳过损坏PDF', fileId); }
       }
+      console.log(`📕 PDF 导出：${pdfFileCount} 个，按文件夹/卡片归档`);
+    }
 
-      // 2. DOC / ZIP / 其他（走 files 表，若你还没建 files 表，这段先注释掉）
+    if (keysToExport.includes('files') && otherFileIds.size > 0) {
+      const filesFolder = zip.folder('files');
+
+      // DOC / ZIP / 其他（PDF 已在上面的 pdfs/ 里导出，这里不重复占空间）
       for (const fileId of otherFileIds) {
         try {
           const rec = await dbGet('files', fileId);
@@ -2181,7 +2372,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     }
 
     const meta = {
-      version: 9,
+      version: 12,   // 12：PDF 按文件夹/卡片归档到 pdfs/ 子目录，文件名不再带 id（靠 pdfsMap[*].path 反查）；11：kg_custom_outlines；10：PDF 改放 pdfs/ + kg_folder_pdfs
       schemaVersion: Number(localStorage.getItem('kg_schema_version') || 1),
       exportedAt: new Date().toISOString(),
       modules: keysToExport,

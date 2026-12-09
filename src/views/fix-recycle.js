@@ -11,7 +11,7 @@ export function fixRecycleData() {
   }
 
   const allPoints = store.getPoints ? store.getPoints() : (store.getAllPoints ? store.getAllPoints() : []);
-  const allFolders = store.getChapters ? store.getChapters() : (store.getFolders ? store.getFolders() : (store.getAllFolders ? store.getAllFolders() : []));
+  const allFolders = (store.getTasks ? store.getTasks() : []);
 
   // 如果连卡片数据都没有，直接结束
   if (!allPoints || allPoints.length === 0) {

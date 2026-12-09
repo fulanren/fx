@@ -8,36 +8,36 @@ import { toastSuccess, toastError } from '../ui/toast.js';
  * 格式：正面<TAB>背面<TAB>标签
  * 正面：知识点内容
  * 背面：解释 + 图片（HTML）
- * 标签：章节名、难度
+ * 标签：文件夹名、难度
  */
 export async function exportToAnki(scope, id) {
     let points = [];
     let tagPrefix = '';
 
-    if (scope === 'chapter') {
-        const ch = store.getChapter(id);
-        if (!ch) throw new Error('章节不存在');
-        points = store.getPoints(id);
-        tagPrefix = ch.name;
-    } else if (scope === 'task') {
-        const task = store.getTask(id);
-        if (!task) throw new Error('任务不存在');
-        const chapters = store.getChapters(id);
-        chapters.forEach(c => {
-            store.getPoints(c.id).forEach(p => {
-                points.push({ ...p, _chapterName: c.name });
-            });
+    // 章节层已废弃：'chapter' 与 'task' 都按「文件夹（含全部子文件夹）」导出
+    if (scope === 'chapter' || scope === 'task') {
+        const folder = store.getTask(id);
+        if (!folder) throw new Error('文件夹不存在');
+        const all = store.getTasks();
+        const ids = new Set([folder.id]);
+        let changed = true;
+        while (changed) {
+            changed = false;
+            all.forEach(t => { if (t.parentId && ids.has(t.parentId) && !ids.has(t.id)) { ids.add(t.id); changed = true; } });
+        }
+        all.filter(t => ids.has(t.id)).forEach(f => {
+            (store.getPoints(f.id) || []).forEach(p => points.push({ ...p, _chapterName: f.name }));
         });
-        tagPrefix = task.name;
+        tagPrefix = folder.name;
     } else if (scope === 'point') {
         const p = store.getPoint(id);
-        if (!p) throw new Error('知识点不存在');
+        if (!p) throw new Error('卡片不存在');
         points = [p];
-        const ch = store.getChapter(p.chapterId);
-        tagPrefix = ch ? ch.name : '';
+        const folder = store.getTask(p.taskId || p.chapterId);
+        tagPrefix = folder ? folder.name : '';
     }
 
-    if (points.length === 0) throw new Error('没有可导出的知识点');
+    if (points.length === 0) throw new Error('没有可导出的卡片');
 
     const lines = [];
     // Anki 导入需要表头

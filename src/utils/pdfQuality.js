@@ -1,36 +1,40 @@
 /**
- * PDF 转图清晰度档位
- * - 供 views/pdfImport.js 的选页框内嵌使用：buildQualityPicker({el, collapsed}) -> { box, getScale }
- * - 同时导出档位表 / 默认档 / 查找函数
+ * 导入 PDF 时的清晰度选择器
+ *
+ * 这里的档位和阅读器（utils/pdfRender.js）是同一套，选完会存进
+ * images 记录的 renderLevel，阅读器打开这份 PDF 就按这个档位渲染。
+ *  - auto：阅读时按屏幕像素密度渲染（最锐利，推荐）；
+ *          若用于「把页面转成图片保存」，按 2.0x 出图
+ *  - 1 / 1.5 / 2 / 3：固定倍数
  */
 
-export const QUALITY_LEVELS = [
-  { scale: 2.0, name: '超清 2.0x', desc: '打印级清晰度，文字锐利可放大查看', size: '体积最大' },
-  { scale: 1.5, name: '高清 1.5x', desc: '推荐日常使用，清晰度与体积平衡', size: '体积适中', def: true },
-  { scale: 1.4, name: '很清 1.4x', desc: '接近超清，比 2.0x 省约 30% 空间', size: '体积适中' },
-  { scale: 1.3, name: '清晰 1.3x', desc: '与阅读端默认清晰度一致，性价比高', size: '体积较小' },
-  { scale: 1.2, name: '清晰 1.2x', desc: '屏幕阅读足够清晰', size: '体积较小' },
-  { scale: 1.1, name: '轻清 1.1x', desc: '轻微压缩，肉眼几乎无差别', size: '体积小' },
-  { scale: 1.0, name: '标准 1.0x', desc: '原始比例，适合纯预览', size: '体积小' },
-  { scale: 0.8, name: '流畅 0.8x', desc: '大幅节省空间，适合页数很多的文档', size: '体积最小' }
-];
+import { RENDER_LEVELS, numericScaleForLevel } from './pdfRender.js';
 
-export const DEFAULT_SCALE = 1.5;
+// 兼容老代码：仍可按倍数查询
+export const QUALITY_LEVELS = RENDER_LEVELS.map(lv => ({
+  level: lv.id,
+  scale: numericScaleForLevel(lv.id),
+  name: lv.name,
+  desc: lv.desc,
+  def: lv.id === 'auto'
+}));
+
+export const DEFAULT_SCALE = 2;
 
 export function getQuality(scale) {
   const n = Number(scale);
-  return QUALITY_LEVELS.find(q => q.scale === n) ||
-    QUALITY_LEVELS.find(q => q.def) ||
-    QUALITY_LEVELS[1];
+  const exact = QUALITY_LEVELS.find(q => q.scale === n && q.level !== 'auto');
+  return exact || QUALITY_LEVELS.find(q => q.def) || QUALITY_LEVELS[0];
 }
 
 /**
  * 构建内嵌式清晰度选择器
- * @param {{el?:Function, collapsed?:boolean}} [opts]
- * @returns {{box: HTMLElement, getScale: () => number}}
+ * @param {{collapsed?:boolean, title?:string}} [opts]
+ * @returns {{box: HTMLElement, getScale: () => number, getLevel: () => string}}
  */
 export function buildQualityPicker(opts = {}) {
   const collapsed = !!opts.collapsed;
+  const titleText = opts.title || '阅读清晰度';
 
   const box = document.createElement('div');
   box.className = 'pq-quality';
@@ -39,7 +43,7 @@ export function buildQualityPicker(opts = {}) {
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;';
   const title = document.createElement('span');
-  title.textContent = '导出清晰度';
+  title.textContent = titleText;
   title.style.cssText = 'font-size:13px;font-weight:600;color:var(--text-1,#243447);';
   const cur = document.createElement('span');
   cur.style.cssText = 'flex:1;font-size:12px;color:var(--text-2,#64748b);';
@@ -52,7 +56,7 @@ export function buildQualityPicker(opts = {}) {
   list.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:8px;';
   if (collapsed) list.style.display = 'none';
 
-  let checkedScale = DEFAULT_SCALE;
+  let checkedLevel = 'auto';
 
   QUALITY_LEVELS.forEach(q => {
     const row = document.createElement('label');
@@ -61,11 +65,11 @@ export function buildQualityPicker(opts = {}) {
     const radio = document.createElement('input');
     radio.type = 'radio';
     radio.name = 'pqScale';
-    radio.value = String(q.scale);
+    radio.value = q.level;
     radio.style.accentColor = '#3d9bbd';
     if (q.def) radio.checked = true;
     radio.addEventListener('change', () => {
-      if (radio.checked) { checkedScale = Number(radio.value); cur.textContent = q.name; }
+      if (radio.checked) { checkedLevel = q.level; cur.textContent = q.name; }
     });
 
     const nameEl = document.createElement('span');
@@ -76,7 +80,7 @@ export function buildQualityPicker(opts = {}) {
     nameEl.innerHTML = q.name + defTag;
 
     const sizeEl = document.createElement('span');
-    sizeEl.textContent = q.size;
+    sizeEl.textContent = q.level === 'auto' ? '最清晰' : `约 ${q.scale}x`;
     sizeEl.style.cssText = 'font-size:11px;color:#94a3b8;white-space:nowrap;';
 
     const descEl = document.createElement('span');
@@ -88,7 +92,7 @@ export function buildQualityPicker(opts = {}) {
     list.append(row);
   });
 
-  cur.textContent = getQuality(checkedScale).name;
+  cur.textContent = (QUALITY_LEVELS.find(q => q.level === checkedLevel) || QUALITY_LEVELS[0]).name;
 
   head.addEventListener('click', () => {
     const open = list.style.display !== 'none';
@@ -97,5 +101,9 @@ export function buildQualityPicker(opts = {}) {
   });
 
   box.append(head, list);
-  return { box, getScale: () => checkedScale };
+  return {
+    box,
+    getLevel: () => checkedLevel,
+    getScale: () => numericScaleForLevel(checkedLevel)
+  };
 }

@@ -3,8 +3,48 @@ import * as store from '../store.js';
 import { dbPut } from '../db.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { uuid } from '../utils/id.js';
-import { checkLib, ocrRecognize } from '../utils/deps.js';
+import { checkLib, ocrRecognize, ocrErrText } from '../utils/deps.js';
 import { downloadFileWithPath } from './pdfViewerActions.js';
+
+/**
+ * 把框选出来的 blob 洗成「白底、放大过的 JPEG base64」再交给引擎。
+ * 1) 白底：PDF 选区可能是透明 PNG，透明区会被当成黑底，字就读不出来；
+ * 2) 放大：框小了只有几十像素，tesseract 基本认不出，长边不足 900px 时等比放大（最多 3 倍）；
+ * 3) base64：比 Blob 更稳，绕开 blobURL 被回收 / 解码失败的情况。
+ */
+async function prepareOcrImage(imageBlob) {
+    if (!imageBlob) throw new Error('没有拿到选区图片（选区太大或画布被浏览器限制），请重新框选');
+
+    const url = URL.createObjectURL(imageBlob);
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const i = new Image();
+            i.onload = () => resolve(i);
+            i.onerror = () => reject(new Error('选区图片解码失败，请重新框选'));
+            i.src = url;
+        });
+
+        const w0 = img.naturalWidth || img.width;
+        const h0 = img.naturalHeight || img.height;
+        if (!w0 || !h0) throw new Error('选区图片尺寸为 0，请重新框选');
+
+        const scale = w0 < 900 ? Math.min(3, 900 / w0) : 1;
+        const w = Math.round(w0 * scale);
+        const h = Math.round(h0 * scale);
+
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, w, h);
+
+        return cv.toDataURL('image/jpeg', 0.95);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
 
 async function runOcrForPdf(imageBlob) {
     const c = checkLib('Tesseract');
@@ -14,8 +54,9 @@ async function runOcrForPdf(imageBlob) {
     const progressText = document.getElementById('ocr-text-result');
 
     try {
+        const input = await prepareOcrImage(imageBlob);
         const result = await ocrRecognize(
-            imageBlob,
+            input,
             'chi_sim+eng',
             {
                 logger: m => {
@@ -29,43 +70,88 @@ async function runOcrForPdf(imageBlob) {
                 }
             }
         );
-        return result.data.text;
+        return ((result && result.data && result.data.text) || '').trim();
     } catch (err) {
         console.error('OCR识别崩溃:', err);
-        throw new Error('识别引擎报错: ' + err.message);
+        // 注意：tesseract 的 worker 出错时 reject 的是字符串，err.message 会是 undefined，
+        // 以前这里拼出来就是「识别引擎报错: undefined」，等于把真正原因吞掉了。
+        throw new Error(ocrErrText(err));
     }
 }
 
 // ============ OCR 识别结果弹窗 ============
-async function openOcrResultPanel(imageBlob, pointId, store, dbPut, uuid, toastSuccess, toastError) {
+async function openOcrResultPanel(imageBlob, pointId, store, dbPut, uuid, toastSuccess, toastError, folderId = '') {
     // 1. 创建带加载动画的弹窗
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
+    const LOADING = '🔍 正在识别文字，首次识别需要下载语言包（中文约 2MB）…';
     const resultBox = el('div', {
         id: 'ocr-text-result',
-        text: '🔍 正在识别文字，首次识别可能需要下载语言包，请耐心等待…'
+        text: LOADING,
+        style: {
+            maxHeight: '190px', overflowY: 'auto', overflowX: 'auto',
+            padding: '10px 12px', borderRadius: '8px',
+            background: 'var(--bg)', border: '1px solid rgba(0,0,0,.06)',
+            fontSize: '12.5px', lineHeight: '1.6', color: 'var(--text)',
+            whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+        }
+    });
+    const countEl = el('span', { style: { fontSize: '11px', color: 'var(--text-2)' }, text: '' });
+
+    // 结果还没出来 / 失败了，就不能复制或建卡
+    const notReady = () => {
+        const t = resultBox.textContent || '';
+        return !t || t.includes('正在识别') || t.includes('正在加载') || t.startsWith('❌') || t.includes('未识别到文字');
+    };
+    const miniBtn = (cls, text, onClick, extra = {}) => el('button', {
+        class: `btn btn-sm ${cls}`, text,
+        style: { height: '28px', minHeight: '28px', fontSize: '12px', padding: '0 10px', borderRadius: '7px', ...extra },
+        onClick
     });
 
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', display: 'flex', flexDirection: 'column' } }, [
-        el('h3', { text: '🔤 文字提取结果' }),
-        resultBox,
-        el('div', { class: 'confirm-actions', style: { flexWrap: 'wrap' } }, [
+    const retryBtn = miniBtn('btn-ghost', '🔄 重试', () => runOnce(), { display: 'none' });
+
+    const box = el('div', {
+        class: 'confirm-box',
+        style: { maxWidth: '380px', padding: '14px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }
+    }, [
+        // 紧凑标题栏：图标 + 标题 + 关闭
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+            el('div', {
+                text: '文',
+                style: {
+                    width: '26px', height: '26px', flexShrink: '0', borderRadius: '6px',
+                    background: 'rgba(142,202,230,.22)', color: 'var(--primary-dark)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontWeight: '700', fontSize: '13px'
+                }
+            }),
+            el('div', { style: { flex: '1', minWidth: '0' } }, [
+                el('div', { text: '文字提取结果', style: { fontSize: '14px', fontWeight: '700', lineHeight: '1.25' } }),
+                el('div', { text: '识别后可复制或存为知识点', style: { fontSize: '11px', color: 'var(--text-2)', lineHeight: '1.3', marginTop: '2px' } }),
+            ]),
             el('button', {
-                class: 'btn btn-ghost', text: '📋 复制文字',
-                onClick: async () => {
-                    const text = resultBox.textContent;
-                    if (!text || text.includes('正在识别')) return;
+                text: '✕', title: '关闭',
+                style: { border: 'none', background: 'transparent', color: 'var(--text-2)', fontSize: '16px', cursor: 'pointer', padding: '0 2px' },
+                onClick: () => mask.remove()
+            }),
+        ]),
+
+        resultBox,
+
+        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } }, [
+            countEl,
+            el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' } }, [
+                miniBtn('btn-ghost', '📋 复制', async () => {
+                    if (notReady()) return;
                     try {
-                        await navigator.clipboard.writeText(text);
+                        await navigator.clipboard.writeText(resultBox.textContent);
                         toastSuccess('已复制到剪贴板');
                         mask.remove();
                     } catch { toastError('复制失败'); }
-                }
-            }),
-            el('button', {
-                class: 'btn btn-primary', text: '📥 存为新知识点',
-                onClick: async () => {
+                }),
+                miniBtn('btn-primary', '📥 存为知识点', async () => {
+                    if (notReady()) { toastError('请等待识别完成'); return; }
                     const text = resultBox.textContent;
-                    if (!text || text.includes('正在识别')) { toastError('请等待识别完成'); return; }
 
                     const imgId = uuid();
                     await dbPut('images', {
@@ -76,35 +162,55 @@ async function openOcrResultPanel(imageBlob, pointId, store, dbPut, uuid, toastS
                         createdAt: new Date().toISOString()
                     });
 
-                    const pt = store.getPoint(pointId);
-                    if (pt) {
+                    const pt = pointId ? store.getPoint(pointId) : null;
+                    // 卡片入口：落到卡片所在文件夹；文件夹入口：直接落到这个文件夹
+                    const targetFolder = pt ? (pt.taskId || pt.chapterId) : (folderId || '');
+                    if (targetFolder) {
                         store.createPoint({
-                            chapterId: pt.chapterId,
+                            chapterId: targetFolder,
+                            taskId: targetFolder,
                             content: text,
                             imageIds: [imgId]
                         });
                         toastSuccess('已保存为新知识点');
                         mask.remove();
                     } else {
-                        toastError('无法定位章节');
+                        toastError('无法定位所属文件夹');
                     }
-                }
-            }),
-            el('button', { class: 'btn btn-ghost', text: '关闭', onClick: () => mask.remove() }),
+                }),
+                retryBtn,
+            ])
         ])
     ]);
 
     mask.appendChild(box);
     document.body.appendChild(mask);
 
-    // 2. 调用底层识别函数
-    try {
-        const text = await runOcrForPdf(imageBlob);
-        resultBox.textContent = text.trim() || '（未识别到文字，请重试）';
-    } catch (err) {
-        resultBox.textContent = '❌ 识别失败：' + err.message;
-        console.error(err);
+    // 2. 调用底层识别函数（失败时把真正的错误原因显示出来，并露出「重试」）
+    let running = false;
+    async function runOnce() {
+        if (running) return;
+        running = true;
+        retryBtn.style.display = 'none';
+        resultBox.textContent = LOADING;
+        resultBox.style.fontFamily = '';
+        countEl.textContent = '';
+        try {
+            const text = await runOcrForPdf(imageBlob);
+            resultBox.textContent = text || '（未识别到文字，可框选更小、更清晰的范围后重试）';
+            // 识别出来的多半是代码/公式，等宽字体更好读
+            resultBox.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+            countEl.textContent = text ? `${text.length} 字` : '0 字';
+        } catch (err) {
+            resultBox.textContent = '❌ 识别失败：' + ocrErrText(err);
+            countEl.textContent = '识别失败';
+            retryBtn.style.display = '';
+            console.error(err);
+        } finally {
+            running = false;
+        }
     }
+    runOnce();
 }
 
 // ============ 截图预览与操作弹窗 ============

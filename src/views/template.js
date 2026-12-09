@@ -249,9 +249,9 @@ export function renderTemplate() {
   wrap.appendChild(el('div', { class: 'card', style: { cursor: 'default', marginTop: '16px' } }, [
     el('div', { class: 'card-title', text: '📋 批量导入整理模板' }),
     el('div', { style: { fontSize: '14px', color: 'var(--text-2)', lineHeight: '1.8', marginTop: '8px' } }, [
-      '按以下格式整理资料，导入时网页能 100% 识别章节和知识点。',
+      '按以下格式整理资料，导入时网页能 100% 识别文件夹和卡片。',
       el('br'),
-      '整理好后，在任务页点「📄 模板导入」，选文件即可自动创建章节和知识点。',
+      '整理好后，在文件夹页点「📄 模板导入」，选文件即可自动创建子文件夹和卡片。',
     ]),
   ]));
 
@@ -267,8 +267,8 @@ export function renderTemplate() {
     el('div', { class: 'card-title', text: '📌 格式规则' }),
     el('div', { style: { fontSize: '14px', lineHeight: '1.8', marginTop: '8px' } }, [
       el('div', { style: { marginBottom: '6px' } }, [
-        el('span', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '## 章节：' }),
-        el('span', { text: ' 开头的是章节名，每个章节自动创建一个章节。' }),
+        el('span', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '## 文件夹：' }),
+        el('span', { text: ' 开头的是文件夹名，每个自动创建一个子文件夹（旧写法「## 章节：」仍然兼容）。' }),
       ]),
       el('div', { style: { marginBottom: '6px' } }, [
         el('span', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '### 知识点：' }),
@@ -386,7 +386,7 @@ export function renderTemplate() {
 }
 
 function templateText() {
-  return `## 章节：法律常识
+  return `## 文件夹：法律常识
 
 ### 知识点：宪法是国家的根本法
 解释：宪法规定国家根本制度和根本任务，具有最高法律效力。
@@ -394,7 +394,7 @@ function templateText() {
 ### 知识点：全国人民代表大会是最高权力机关
 解释：全国人民代表大会行使国家立法权、决定权、任免权、监督权。
 
-## 章节：行政法
+## 文件夹：行政法
 
 ### 知识点：行政许可的定义
 解释：行政许可是指行政机关根据公民、法人或者其他组织的申请，经依法审查，准予其从事特定活动的行为。

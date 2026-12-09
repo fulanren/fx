@@ -1208,6 +1208,9 @@ export function openSortManager(currentFolderId) {
         document.body.appendChild(mask);
     };
 
+    // 暴露同一套「文件夹树选择器」，让 PDF 的移动/复制也用这个弹窗（与文件夹完全一致）
+    window.__showFolderPicker = showFolderPicker;
+
     // 挂载：复制到...
     window.copyTaskTo = (taskId) => {
         const task = store.getTask(taskId);
@@ -1225,8 +1228,7 @@ export function openSortManager(currentFolderId) {
     };
 
     // 挂载：移动到...
-    window.moveTaskTo = (taskId) => {
-        const task = store.getTask(taskId);
+    window.moveTaskTo = (taskId) => {        const task = store.getTask(taskId);
         if (!task) return;
         showFolderPicker('move', (targetParentId) => {
             if (targetParentId === taskId) return toastError('不能移动到自己下面');

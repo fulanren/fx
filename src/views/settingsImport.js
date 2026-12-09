@@ -4,6 +4,7 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
+import { ocrRecognize } from '../utils/deps.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
 import { MODULES } from './settings.js';
 
@@ -68,7 +69,9 @@ async function doImportParse(file, mask) {
     const availableModules = MODULES.filter(m => {
       if (m.key === 'images') return Object.keys(meta.imagesMap || {}).length > 0;
       if (m.key === 'pdfs') return Object.keys(meta.pdfsMap || {}).length > 0;
-      return meta.localData && meta.localData[m.key];
+      const v = meta.localData && meta.localData[m.key];
+      if (Array.isArray(v)) return v.length > 0;   // 空数组（如没有大纲）就不给勾选项
+      return !!v;
     });
 
     const selected = new Set(availableModules.map(m => m.key));
@@ -120,6 +123,7 @@ async function doImportApply(zip, meta, selectedModules) {
 
     const taskIdMap = {};
     const chapterIdMap = {};
+    const pointIdMap = {};   // 卡片旧 id → 新 id（自定义大纲的 links.cardIds 要用）
 
     // ============ 工具函数 ============
     function getUniqueName(baseName, existingNames, suffix = '') {
@@ -319,14 +323,17 @@ async function doImportApply(zip, meta, selectedModules) {
             explanationFormat: p.explanationFormat || (String(p.explanation || '').trim().startsWith('<') ? 'html' : (p.explanation ? 'text' : 'html')),
             updatedAt: new Date().toISOString()
           });
+          pointIdMap[p.id] = existing.id;
           continue;
         }
       }
 
       // 附名 / 新文件夹 / 忽略之外的正常新建
+      const newPointId = crypto.randomUUID();
+      pointIdMap[p.id] = newPointId;
       currentPoints.push({
         ...p,
-        id: crypto.randomUUID(),
+        id: newPointId,
         taskId: finalTaskId,
         chapterId: finalTaskId,
         content: finalContent,
@@ -335,46 +342,142 @@ async function doImportApply(zip, meta, selectedModules) {
       });
     }
 
+    // ============ 4b. 自定义大纲（层级 + 卡片引用全部换成新 id） ============
+    if (selectedModules.includes('kg_custom_outlines')) {
+      try {
+        const importOutlines = meta.localData?.kg_custom_outlines || [];
+        if (importOutlines.length > 0) {
+          const currentOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+
+          // 老包里的 outline.taskId 可能没有：从它包含的卡片反推归属文件夹
+          const deriveTask = (o) => {
+            const ids = [];
+            (o.links || []).forEach(l => (l.cardIds || []).forEach(id => { const n = pointIdMap[id]; if (n) ids.push(n); }));
+            const hit = currentPoints.find(p => ids.includes(p.id));
+            return hit ? (hit.taskId || hit.chapterId || null) : null;
+          };
+          const mapTask = (tid) => {
+            if (!tid) return null;
+            if (taskIdMap[tid] === null) return null;          // 该文件夹被用户忽略
+            if (taskIdMap[tid]) return taskIdMap[tid];
+            return currentTasks.some(t => t.id === tid) ? tid : null;
+          };
+
+          const resolvedTask = new Map();
+          importOutlines.forEach(o => {
+            resolvedTask.set(o.id, o.taskId ? mapTask(o.taskId) : deriveTask(o));
+          });
+
+          // 同名去重（同一个包重复导入不会变两份）
+          const existKey = new Set(currentOutlines.map(o => `${o.taskId || ''}|${o.text || ''}`));
+
+          const kept = importOutlines.filter(o => {
+            const tid = resolvedTask.get(o.id);
+            if (!tid) return false;                             // 找不到归属文件夹，丢掉
+            if (existKey.has(`${tid}|${o.text || ''}`)) return false;
+            existKey.add(`${tid}|${o.text || ''}`);
+            return true;
+          });
+
+          // 先统一分配新 id，再挂父子关系
+          const outlineIdMap = {};
+          kept.forEach((o, idx) => {
+            outlineIdMap[o.id] = 'ol_' + Date.now() + '_' + (idx + 1) + Math.random().toString(36).slice(2, 5);
+          });
+
+          const newOutlines = kept.map(o => ({
+            ...o,
+            id: outlineIdMap[o.id],
+            taskId: resolvedTask.get(o.id),
+            parentId: (o.parentId && outlineIdMap[o.parentId]) || null,
+            collapsed: !!o.collapsed,
+            links: (o.links || []).map(l => ({
+              ...l,
+              cardIds: (l.cardIds || []).map(id => pointIdMap[id]).filter(Boolean),
+              startId: pointIdMap[l.startId] || null,
+              endId: pointIdMap[l.endId] || null
+            })).filter(l => (l.cardIds || []).length > 0 || l.startId || l.endId)
+          }));
+
+          localStorage.setItem('kg_custom_outlines', JSON.stringify([...currentOutlines, ...newOutlines]));
+          console.log(`✅ 恢复自定义大纲 ${newOutlines.length} 个（原 ${importOutlines.length} 个）`);
+        }
+      } catch (e) {
+        console.warn('恢复自定义大纲失败', e);
+      }
+    }
+
     // ============ 5a. 先导 PDF ============
     const pdfIdMap = {};
-    if (selectedModules.includes('pdfs') || selectedModules.includes('images')) {
+    if (selectedModules.includes('pdfs') || selectedModules.includes('images') || selectedModules.includes('kg_folder_pdfs')) {
       const pdfFolder = zip.folder('pdfs');
       if (pdfFolder) {
         const pdfFiles = [];
-        pdfFolder.forEach((path, f) => { if (!f.dir) pdfFiles.push(f); });
+        pdfFolder.forEach((path, f) => { if (!f.dir) pdfFiles.push({ path, file: f }); });
         const { dbAll } = await import('../db.js');
         const existingPdfs = await dbAll('pdfs');
         const existingNames = existingPdfs.map(p => p.name);
 
-        for (const file of pdfFiles) {
-          const match = file.name.match(/_([a-zA-Z0-9]{4})\.pdf$/);
-          if (!match) continue;
-          const oldPdfId = match[1];
+        // 新包（v12 起）文件名不带 id，靠 meta.pdfsMap[*].path 反查；旧包仍是 名字_id.pdf
+        const pathToId = {};
+        Object.keys(meta.pdfsMap || {}).forEach(id => {
+          const p = meta.pdfsMap[id] && meta.pdfsMap[id].path;
+          if (p) pathToId[p] = id;
+        });
+
+        for (const { path, file } of pdfFiles) {
+          let oldPdfId = pathToId[path] || null;
+          let pdfMeta = oldPdfId ? (meta.pdfsMap?.[oldPdfId] || null) : null;
+
+          if (!oldPdfId) {
+            // 旧包兜底：文件名尾部带 4 位或完整 uuid
+            const match = file.name.match(/_([A-Za-z0-9-]{4,36})\.pdf$/i);
+            if (!match) {
+              // Windows 下包内分隔符可能是 \，再按 filename 匹配一次 manifest
+              const byName = Object.keys(pathToId).find(k => k.replace(/\\/g, '/').endsWith('/' + file.name) || k === file.name);
+              if (byName) { oldPdfId = pathToId[byName]; pdfMeta = meta.pdfsMap?.[oldPdfId] || null; }
+            } else {
+              const raw = match[1];
+              if (raw.length <= 6) {
+                const fullKey = Object.keys(meta.pdfsMap || {}).find(k => k.slice(0, 4) === raw);
+                if (fullKey) { oldPdfId = fullKey; pdfMeta = meta.pdfsMap[fullKey]; }
+              } else if (meta.pdfsMap?.[raw]) {
+                oldPdfId = raw; pdfMeta = meta.pdfsMap[raw];
+              }
+            }
+          }
+          if (!oldPdfId) { console.warn('跳过无法识别归属的 PDF', path); continue; }
+
           const newPdfId = crypto.randomUUID();
           pdfIdMap[oldPdfId] = newPdfId;
 
           const pdfBlob = await file.async('blob');
-          const pdfMeta = meta.pdfsMap[oldPdfId] || {};
 
-          let finalName = pdfMeta.name || '导入的文档.pdf';
+          let finalName = (pdfMeta && pdfMeta.name)
+            || file.name.replace(/_[A-Za-z0-9-]{4,36}\.pdf$/i, '') + '.pdf'
+            || '导入的文档.pdf';
+          if (!/\.pdf$/i.test(finalName)) finalName += '.pdf';
           if (existingNames.includes(finalName)) {
             const extIdx = finalName.lastIndexOf('.');
             const base = extIdx > -1 ? finalName.slice(0, extIdx) : finalName;
             const ext = extIdx > -1 ? finalName.slice(extIdx) : '.pdf';
             let counter = 1;
-            while (existingNames.includes(`${base}(${counter})${ext}`)) { counter++; }
-            finalName = `${base}(${counter})${ext}`;
+            while (existingNames.includes(`${base} (${counter})${ext}`)) { counter++; }
+            finalName = `${base} (${counter})${ext}`;
           }
           existingNames.push(finalName);
 
-          await dbPut('pdfs', { id: newPdfId, blob: pdfBlob, name: finalName, createdAt: pdfMeta.createdAt || new Date().toISOString() });
+          await dbPut('pdfs', { id: newPdfId, blob: pdfBlob, name: finalName, createdAt: (pdfMeta && pdfMeta.createdAt) || new Date().toISOString() });
         }
       }
     }
 
     // ============ 5a-2. 导入 DOC/ZIP/其他附件 ============
+    // 旧备份包把 PDF 也放在 files/ 里（名字只有 4 位 id）。这里识别出来直接还原成
+    // pdfs 表记录，并补进 pdfIdMap —— 不然恢复后卡片附件/文件夹 PDF 都指不到文件。
     const otherFileIdMap = {};
-    if (selectedModules.includes('files')) {
+    const needPdf = selectedModules.includes('pdfs') || selectedModules.includes('images') || selectedModules.includes('kg_folder_pdfs');
+    if (selectedModules.includes('files') || needPdf) {
       const filesFolder = zip.folder('files');
       if (filesFolder) {
         const files = [];
@@ -382,31 +485,61 @@ async function doImportApply(zip, meta, selectedModules) {
         const { dbAll } = await import('../db.js');
         const existingFiles = await dbAll('attachments');
         const existingNames = new Set(existingFiles.map(f => f.name || ''));
+        const existingPdfs = await dbAll('pdfs');
+        const existingPdfNames = existingPdfs.map(p => p.name || '');
 
         for (const file of files) {
-          const match = file.name.match(/_([a-zA-Z0-9]{4})(\.[^.]+)?$/);
+          const match = file.name.match(/_([a-zA-Z0-9-]{4,36})(\.[^.]+)?$/i);
           if (!match) continue;
-          const oldFileId = match[1];
-          const newFileId = crypto.randomUUID();
-          otherFileIdMap[oldFileId] = newFileId;
+          let oldFileId = match[1];
+          const ext = match[2] || '';
+          let fileMeta = meta.filesMap?.[oldFileId] || null;
+          if (!fileMeta && oldFileId.length <= 6) {
+            const fullKey = Object.keys(meta.filesMap || {}).find(k => k.slice(0, 4) === oldFileId);
+            if (fullKey) { oldFileId = fullKey; fileMeta = meta.filesMap[fullKey]; }
+          }
+          const metaName = String((fileMeta && fileMeta.name) || '');
+          const isPdf = ext.toLowerCase() === '.pdf' || (fileMeta && fileMeta.kind === 'pdf') || /\.pdf$/i.test(metaName);
 
           const blob = await file.async('blob');
-          const fileMeta = meta.filesMap?.[oldFileId] || {};
-          let finalName = fileMeta.name || `导入附件${match[2] || ''}`;
+
+          if (isPdf) {
+            if (!needPdf) continue;   // 用户没勾任何跟 PDF 有关的模块
+            const newPdfId = crypto.randomUUID();
+            pdfIdMap[oldFileId] = newPdfId;
+
+            let finalName = metaName || (file.name.replace(/_[A-Za-z0-9-]{4,36}(\.pdf)?$/i, '') + '.pdf') || '导入的文档.pdf';
+            if (!/\.pdf$/i.test(finalName)) finalName += '.pdf';
+            if (existingPdfNames.includes(finalName)) {
+              const b = finalName.replace(/\.pdf$/i, '');
+              let counter = 1;
+              while (existingPdfNames.includes(`${b} (${counter}).pdf`)) { counter++; }
+              finalName = `${b} (${counter}).pdf`;
+            }
+            existingPdfNames.push(finalName);
+            await dbPut('pdfs', { id: newPdfId, blob, name: finalName, createdAt: (fileMeta && fileMeta.createdAt) || new Date().toISOString() });
+            continue;
+          }
+
+          if (!selectedModules.includes('files')) continue;
+
+          const newFileId = crypto.randomUUID();
+          otherFileIdMap[oldFileId] = newFileId;
+          let finalName = metaName || `导入附件${ext}`;
           if (existingNames.has(finalName)) {
             const extIdx = finalName.lastIndexOf('.');
             const base = extIdx > -1 ? finalName.slice(0, extIdx) : finalName;
-            const ext = extIdx > -1 ? finalName.slice(extIdx) : '';
+            const ext2 = extIdx > -1 ? finalName.slice(extIdx) : '';
             let counter = 1;
-            while (existingNames.has(`${base}(${counter})${ext}`)) { counter++; }
-            finalName = `${base}(${counter})${ext}`;
+            while (existingNames.has(`${base} (${counter})${ext2}`)) { counter++; }
+            finalName = `${base} (${counter})${ext2}`;
           }
           existingNames.add(finalName);
 
           await dbPut('attachments', {
             id: newFileId, blob, name: finalName,
-            kind: fileMeta.kind || 'file', ext: fileMeta.ext || match[2] || '',
-            createdAt: fileMeta.createdAt || new Date().toISOString(),
+            kind: (fileMeta && fileMeta.kind) || 'file', ext: (fileMeta && fileMeta.ext) || ext,
+            createdAt: (fileMeta && fileMeta.createdAt) || new Date().toISOString(),
           });
         }
       }
@@ -466,6 +599,63 @@ async function doImportApply(zip, meta, selectedModules) {
           p.attachments = p.attachments.map(a => ({ ...a, storedFileId: otherFileIdMap[a.storedFileId] || a.storedFileId }));
         }
       });
+    }
+
+    // ============ 5c-2. 文件夹里的 PDF（挂载记录、页数、状态标签）============
+    if (selectedModules.includes('kg_folder_pdfs')) {
+      const incoming = Array.isArray(meta.localData && meta.localData.kg_folder_pdfs) ? meta.localData.kg_folder_pdfs : [];
+      if (incoming.length) {
+        let currentFp = [];
+        try { currentFp = JSON.parse(localStorage.getItem('kg_folder_pdfs') || '[]'); } catch (e) { currentFp = []; }
+
+        const foldersAlsoImported = selectedModules.includes('kg_tasks');
+        const namesByFolder = new Map();
+        const namesIn = (folderId) => {
+          const k = String(folderId || '');
+          if (!namesByFolder.has(k)) {
+            namesByFolder.set(k, currentFp.filter(x => !x.deletedAt && String(x.folderId || '') === k).map(x => String(x.name || '')));
+          }
+          return namesByFolder.get(k);
+        };
+
+        for (const f of incoming) {
+          if (!f || !f.pdfId) continue;
+
+          let newFolderId = f.folderId || null;
+          if (foldersAlsoImported) {
+            if (f.folderId && taskIdMap[f.folderId] === null) continue;  // 目标文件夹被忽略了
+            newFolderId = (f.folderId && taskIdMap[f.folderId]) || newFolderId;
+          }
+
+          const newPdfId = pdfIdMap[f.pdfId] || f.pdfId;
+          // 同一文件夹里已经挂着同一份文件：跳过，别恢复出重复行
+          if (currentFp.some(x => !x.deletedAt && (x.folderId || null) === newFolderId && x.pdfId === newPdfId)) continue;
+
+          const names = namesIn(newFolderId);
+          const base = String(f.name || '未命名 PDF');
+          let finalName = base;
+          let counter = 1;
+          while (names.some(n => n.toLowerCase() === finalName.toLowerCase())) {
+            finalName = `${base} (${counter})`;
+            counter++;
+          }
+          names.push(finalName);
+
+          currentFp.push({
+            id: crypto.randomUUID(),
+            pdfId: newPdfId,
+            folderId: newFolderId,
+            name: finalName,
+            pages: f.pages || 0,
+            order: typeof f.order === 'number' ? f.order : names.length - 1,
+            statusTags: Array.isArray(f.statusTags) ? f.statusTags : [],
+            createdAt: f.createdAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          });
+        }
+
+        localStorage.setItem('kg_folder_pdfs', JSON.stringify(currentFp));
+      }
     }
 
     // ============ 6. 还原大纲 / 书签 / 胶带 / 纸张 / 文字 ============
@@ -608,7 +798,7 @@ async function doImportFile(file, mask) {
         // 3. 如果没文字，用 OCR 提取
         if (pageText.length < 10) {
           statusEl.textContent = `第 ${i} / ${total} 页无原生文字，正在进行 OCR 识别...`;
-          const result = await window.Tesseract.recognize(imgBlob, 'chi_sim+eng', {
+          const result = await ocrRecognize(imgBlob, 'chi_sim+eng', {
             logger: m => {
               if (m.status === 'recognizing text') {
                 statusEl.textContent = `第 ${i} / ${total} 页 OCR 识别中... ${Math.round(m.progress * 100)}%`;
@@ -665,8 +855,8 @@ async function parseMarkdownOrText(text, filename, images = []) {
 
   if (pointsToAdd.length === 0) { toastError('未找到有效文本'); return; }
 
+  // 章节层已废弃：卡片直接落在新建的「导入_文件名」文件夹下
   const task = store.createTask({ name: `导入_${filename}` });
-  const chapter = store.createChapter({ taskId: task.id, name: '导入内容' });
 
   //遍历生成知识点，并分配图片
   for (let i = 0; i < pointsToAdd.length; i++) {
@@ -688,7 +878,7 @@ async function parseMarkdownOrText(text, filename, images = []) {
     }
 
     store.createPoint({
-      chapterId: chapter.id,
+      taskId: task.id,
       content: content,
       imageIds: imageIds //存入图文附件
     });
@@ -751,7 +941,7 @@ async function mergeImportedData(tasks, chapters, points) {
     chapterNameMap.set(`${c.taskId}::${c.name}`, c);
   });
   chapters.forEach(c => {
-    const key = `${c.taskId}::${c.name || '未命名章节'}`;
+    const key = `${c.taskId}::${c.name || '未命名文件夹'}`;
     if (chapterNameMap.has(key)) conflicts.chapters.push({ incoming: c, existing: chapterNameMap.get(key), type: 'chapter' });
   });
 
@@ -817,6 +1007,13 @@ async function mergeImportedData(tasks, chapters, points) {
     newTasks.push({ ...t, id: newId, name: finalName, createdAt: t.createdAt || new Date().toISOString() });
   });
 
+  // 父子关系重映射：嵌套文件夹导入后 parentId 必须指向「新 id」，否则层级会断
+  const remapParent = (obj) => {
+    if (obj && obj.parentId && taskIdMap[obj.parentId] !== undefined) obj.parentId = taskIdMap[obj.parentId];
+  };
+  newTasks.forEach(remapParent);
+  existingTasks.forEach(remapParent);
+
   // ============ 3. 处理章节 ============
   const existingChapterIds = new Set(existingChapters.map(c => c.id));
   const newChapters = [];
@@ -850,7 +1047,7 @@ async function mergeImportedData(tasks, chapters, points) {
 
     // 附名模式
     const customName = customNames?.get(c.id);
-    const finalName = customName || getUniqueName(c.name || '未命名章节', nameSet);
+    const finalName = customName || getUniqueName(c.name || '未命名文件夹', nameSet);
     nameSet.add(finalName);
 
     const newId = existingChapterIds.has(c.id) ? crypto.randomUUID() : c.id;
@@ -951,7 +1148,7 @@ async function mergeImportedData(tasks, chapters, points) {
   localStorage.setItem('kg_chapters', JSON.stringify([...existingChapters, ...newChapters]));
   localStorage.setItem('kg_points', JSON.stringify([...existingPoints, ...newPoints]));
 
-  toastSuccess(`成功导入 ${newTasks.length} 任务, ${newChapters.length} 章节, ${newPoints.length} 知识点！`);
+  toastSuccess(`成功导入 ${newTasks.length} 个文件夹, ${newChapters.length} 个子文件夹, ${newPoints.length} 张卡片！`);
   setTimeout(() => window.location.reload(), 1000);
 }
 
@@ -1108,7 +1305,7 @@ function showConflictResolver(conflicts, footerButtons = []) {
       listWrap.innerHTML = '';
       const gt = renderGroup('📁 文件夹', 'tasks', conflicts.tasks);
       if (gt) listWrap.appendChild(gt);
-      const gc = renderGroup('📖 章节', 'chapters', conflicts.chapters);
+      const gc = renderGroup('📁 子文件夹', 'chapters', conflicts.chapters);
       if (gc) listWrap.appendChild(gc);
       const gp = renderGroup('💡 知识点', 'points', conflicts.points);
       if (gp) listWrap.appendChild(gp);

@@ -821,7 +821,7 @@ export function renderEditPoint({ params, query }) {
     const placeholder = linkEl.getAttribute('data-link');
     const idMatch = placeholder.match(/:([a-zA-Z0-9-]+):/);
     const id = idMatch ? idMatch[1] : null;
-    const route = placeholder.includes('folder') ? `#/chapter/${id}` : `#/edit-point/${id}`;
+    const route = placeholder.includes('folder') ? `#/folder/${id}` : `#/edit-point/${id}`;
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1224,7 +1224,7 @@ export function renderEditPoint({ params, query }) {
       const placeholder = linkEl.getAttribute('data-link');
       const idMatch = placeholder.match(/:([a-zA-Z0-9-]+):/);
       const id = idMatch ? idMatch[1] : null;
-      const route = placeholder.includes('folder') ? `#/chapter/${id}` : `#/edit-point/${id}`;
+      const route = placeholder.includes('folder') ? `#/folder/${id}` : `#/edit-point/${id}`;
       window.location.hash = route;
     }
   });
@@ -3184,11 +3184,17 @@ export function renderEditPoint({ params, query }) {
       }
     }
 
-    // 动态获取归属文件夹：多源解析（保留稳定版语义——解析不到时为 null，代表未归类，仍可保存）
+    // 动态获取归属文件夹：多源解析（解析不到时为 null，代表未归类，仍可保存）
     let finalTaskId = currentTaskId || params.taskId || params.chapterId || null;
     if (!finalTaskId && original) finalTaskId = original.taskId || original.chapterId || null;
+    // 关键：如果 finalTaskId 本身已是有效文件夹，必须原样保留，绝不能转成章节 ID。
+    // 否则卡片会被写到「默认章节」下，store.getPoints(文件夹ID) 查不到 → 卡片建成了却从列表消失，
+    // 且每次新建都会凭空多出一个"默认"章节。只有它不是有效文件夹（旧数据里的章节 ID）时才兜底修正。
     if (finalTaskId && store.getValidChapterId) {
-      finalTaskId = store.getValidChapterId(finalTaskId) || finalTaskId;
+      const isRealFolder = !!(store.getTask && store.getTask(finalTaskId));
+      if (!isRealFolder) {
+        finalTaskId = store.getValidChapterId(finalTaskId) || finalTaskId;
+      }
     }
 
     // 重名自动重命名保护网（仅新建时触发；前面的重名确认弹窗流程保持不变，这里是弹窗后的双重保险）
@@ -3609,7 +3615,7 @@ export function renderEditPoint({ params, query }) {
                 }
               }
             }),
-            el('button', { class: 'btn btn-sm btn-ghost', text: '前往', style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onMouseDown: (e) => { e.preventDefault(); mask.remove(); window.location.hash = l.type === 'folder' ? `#/chapter/${l.id}` : `#/edit-point/${l.id}`; } })
+            el('button', { class: 'btn btn-sm btn-ghost', text: '前往', style: { padding: '0 6px', height: '20px', minHeight: 'auto', fontSize: '11px' }, onMouseDown: (e) => { e.preventDefault(); mask.remove(); window.location.hash = l.type === 'folder' ? `#/folder/${l.id}` : `#/edit-point/${l.id}`; } })
           ])
         ]));
       });

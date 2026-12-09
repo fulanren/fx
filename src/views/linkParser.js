@@ -5,7 +5,7 @@ export function parseLinks(html) {
   const regex = /\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]/g;
   
   return html.replace(regex, (match, type, id, name) => {
-    const route = type === 'folder' ? `#/chapter/${id}` : `#/edit-point/${id}`;
+    const route = type === 'folder' ? `#/folder/${id}` : `#/edit-point/${id}`;
     const icon = type === 'folder' ? '📁' : '📄';
     const color = type === 'folder' ? '#8ECAE6' : '#FFB5A7';
     

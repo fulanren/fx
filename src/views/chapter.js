@@ -11,9 +11,18 @@ import { getImageCached } from '../db.js';
 import { globalImportDocModal } from './importDoc.js';
 import { showPasteOptionsModal } from './importDoc.js';
 import { renderFAB } from '../main.js';
-import { pointCard, taskCard } from './chapterCard.js';
+import { pointCard, taskCard, showStatusTagManager } from './chapterCard.js';
 import { startReviewMode, startFocusListMode, openSortManager } from './chapterReview.js';
 import { openFolderSearch } from './search.js';
+
+// 文件夹内 PDF 的可用状态标签（与卡片标签同风格，只做轻量预设）
+const PDF_TAG_PRESETS = [
+  { text: '未读', color: '#8D99AE' },
+  { text: '在读', color: '#3A86FF' },
+  { text: '已读', color: '#2A9D8F' },
+  { text: '重点', color: '#EF476F' },
+  { text: '待复习', color: '#F4A261' },
+];
 
 // 终极防跳盾牌
 let __lastValidFolderId = null;
@@ -69,14 +78,14 @@ export function parseLinks(html) {
 
     if (!displayName || !displayName.trim()) return name; // 如果洗出来是空的，兜底用 name
 
-    const route = type === 'folder' ? `#/chapter/${id}` : `#/edit-point/${id}`;
+    const route = type === 'folder' ? `#/folder/${id}` : `#/edit-point/${id}`;
     return `<span class="knowledge-link" data-link-url="${route}" data-link-id="${id}" style="color: #5C6BC0; cursor: pointer; font-size: inherit; font-weight: inherit; border-bottom: none;">${displayName}</span>`;
   });
 
   // 2. 处理纯文本的 [[folder:xxx:名字]] （用来兜底还没变成 span 的纯文本链接）
   const rawRegex = /\[\[(folder|point):([a-zA-Z0-9-]+):([^\]]+)\]\]/g;
   resultHtml = resultHtml.replace(rawRegex, (match, type, id, name) => {
-    const route = type === 'folder' ? `#/chapter/${id}` : `#/edit-point/${id}`;
+    const route = type === 'folder' ? `#/folder/${id}` : `#/edit-point/${id}`;
     return `<span class="knowledge-link" data-link-url="${route}" data-link-id="${id}" style="color: #5C6BC0; cursor: pointer; font-size: inherit; font-weight: inherit; border-bottom: none;">${name}</span>`;
   });
 
@@ -138,6 +147,12 @@ function showExportMenu(scope, id) {
 // ============ 文件夹详情（子文件夹 + 卡片 + 全功能批量） ============
 export let ptMulti = false;
 export const ptSelected = new Set();
+// 记录「批量模式是侧栏勾选自动打开的」，用于进文件夹时把空选择一并收掉
+let ptMultiFromSidebar = false;
+// 侧边栏勾选卡片需要把批量模式一并打开（imported binding 不能在外部直接赋值）
+export function setPtMulti(v) { ptMulti = !!v; ptMultiFromSidebar = !!v; }
+// PDF 的批量选择与卡片分开存，避免两种 id 混在一起被误删
+export const ptSelectedPdfs = new Set();
 export let globalUndoStack = JSON.parse(localStorage.getItem('kg_undo_stack') || '[]'); //  多步撤销历史记录
 
 try {
@@ -545,6 +560,24 @@ export function renderFolderDetail({ params, query }) {
   // 加上这一行，记录当前正在浏览的合法文件夹
   __lastValidFolderId = folderId;
 
+  // 【选择过滤】批量选择只保留本文件夹的卡片与 PDF：
+  // 在别处勾选的东西绝不能跟着本站的「批量删除/移动」一起被处理。
+  {
+    const validPointIds = new Set((store.getPoints(folderId) || []).filter(p => p && !p.deletedAt).map(p => p.id));
+    const validPdfRowIds = new Set((store.getFolderPdfs ? store.getFolderPdfs(folderId) : []).map(x => x.id));
+    let dropped = 0;
+    [...ptSelected].forEach(id => { if (!validPointIds.has(id)) { ptSelected.delete(id); dropped++; } });
+    [...ptSelectedPdfs].forEach(id => { if (!validPdfRowIds.has(id)) { ptSelectedPdfs.delete(id); dropped++; } });
+    // 侧栏勾选带进来的批量模式：过滤后一个都不剩就自动退出，免得进来是空的「批量选择」页
+    if (ptMultiFromSidebar && ptSelected.size === 0 && ptSelectedPdfs.size === 0) {
+      ptMulti = false;
+      ptMultiFromSidebar = false;
+    }
+    if (dropped > 0 && typeof window.renderSidebar === 'function') {
+      try { window.renderSidebar(); } catch (e) { }
+    }
+  }
+
   const view = document.getElementById('view');
   clear(view);
 
@@ -555,7 +588,7 @@ export function renderFolderDetail({ params, query }) {
   document.getElementById('btn-back').onclick = () => {
     if (ptMulti) {
       ptMulti = false;
-      ptSelected.clear();
+      ptSelected.clear(); ptSelectedPdfs.clear();
       renderFolderDetail({ params, query });
     } else {
       if (currentFolder.parentId) {
@@ -566,31 +599,27 @@ export function renderFolderDetail({ params, query }) {
     }
   };
 
-  // 主查询与稳定版一致：按文件夹取卡片
+  // 主查询：按文件夹取卡片
   let points = store.getPoints(folderId) || [];
 
-  // 兜底查询（只有主查询为空时才走）：兼容卡片挂在 chapterId 下的历史存法
+  // 章节层已废弃：卡片直接归属文件夹，无需再合并「章节里的卡片」。
+
+  // 仍然为空时，再按 taskId/chapterId === 当前文件夹 从全局捞一次（最后一道保险）
   if (points.length === 0) {
     const collected = [];
-    try {
-      if (typeof store.getChapters === 'function') {
-        (store.getChapters(folderId) || []).forEach(c => {
-          (store.getPoints(c.id) || []).forEach(p => collected.push(p));
-        });
-      }
-    } catch (err) { }
-    if (collected.length === 0) {
-      (store.getPoints() || []).forEach(p => {
-        if (p && (p.taskId === folderId || p.chapterId === folderId)) collected.push(p);
-      });
-    }
+    (store.getPoints() || []).forEach(p => {
+      if (p && (p.taskId === folderId || p.chapterId === folderId)) collected.push(p);
+    });
     const uniqueMap = new Map();
     collected.forEach(p => uniqueMap.set(p.id, p));
     points = Array.from(uniqueMap.values()).filter(p => !p.parentId);
   }
-  points = points.filter(p => p && !p.deletedAt);
+  points = points.filter(p => p && !p.deletedAt).sort((a, b) => (a.order || 0) - (b.order || 0));
 
   const subFolders = store.getTasks().filter(t => t.parentId === folderId);
+
+  // 本文件夹挂载的 PDF（只挂文件夹，不建卡片）；提前取，批量栏也要用
+  const folderPdfList = (store.getFolderPdfs ? store.getFolderPdfs(folderId) : []) || [];
 
   // ================= 顶部操作区 =================
   if (ptMulti) {
@@ -660,6 +689,24 @@ export function renderFolderDetail({ params, query }) {
       // 2. 排序按钮
       el('button', { class: 'btn btn-sm btn-primary', text: '🔢 排序', style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' }, onClick: () => openSortManager() }),
 
+      // 2. PDF 批量标注（按顺序逐个打开标注页，标完自动进下一份）
+      ptSelectedPdfs.size > 0 ? el('button', {
+        class: 'btn btn-sm btn-primary',
+        text: `🎨 批量标注 (${ptSelectedPdfs.size})`,
+        style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
+        onClick: () => {
+          const items = [...ptSelectedPdfs].map(id => store.getFolderPdf(id)).filter(Boolean);
+          if (!items.length) return;
+          const queue = items.map(x => ({ pdfId: x.pdfId, name: x.name || '未命名 PDF', page: x.lastPage || 1 }));
+          const first = queue.shift();
+          sessionStorage.setItem('kg_pdf_annotate_queue', JSON.stringify(queue));
+          const back = encodeURIComponent('#/folder/' + folderId);
+          ptSelectedPdfs.clear();
+          ptMulti = false;
+          navigate(`#/annotate/pdf_${first.pdfId}_page_${first.page}?pdfId=${first.pdfId}&page=${first.page}&returnUrl=${back}&isPdf=true&queue=1`);
+        }
+      }) : null,
+
       // 自定义大纲：卡片排版中心（大纲树拖拽排序）
       el('button', {
         class: 'btn btn-sm btn-primary',
@@ -679,7 +726,7 @@ export function renderFolderDetail({ params, query }) {
           if (typeof mergeModal === 'function') {
             await mergeModal({
               title: '合并知识点', items, targetId, onConfirm: (sourceIds, dedupe, newName, sortMode, mergeMode, saveMode, customExplanation) => {
-                store.mergePoints(sourceIds, targetId, dedupe, newName, sortMode, mergeMode, saveMode, customExplanation); toastSuccess('合并成功！'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query });
+                store.mergePoints(sourceIds, targetId, dedupe, newName, sortMode, mergeMode, saveMode, customExplanation); toastSuccess('合并成功！'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query });
               }
             });
           }
@@ -942,7 +989,7 @@ export function renderFolderDetail({ params, query }) {
                     });
                   }
                   toastSuccess(`已成功替换 ${count} 张卡片的内容`);
-                  mask.remove(); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query });
+                  mask.remove(); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query });
                 }
               })
             ])
@@ -1082,7 +1129,7 @@ export function renderFolderDetail({ params, query }) {
                 });
               });
               toastSuccess('粘贴成功');
-              ptMulti = false; ptSelected.clear();
+              ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear();
               if (targetTaskId !== folderId) navigate(`#/folder/${targetTaskId}`);
               else renderFolderDetail({ params, query });
             },
@@ -1107,7 +1154,7 @@ export function renderFolderDetail({ params, query }) {
                 });
               });
               toastSuccess('移动成功');
-              ptMulti = false; ptSelected.clear();
+              ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear();
               renderFolderDetail({ params, query });
               const kgSb = window.renderSidebar || window.renderSidebarGlobal;
               if (typeof kgSb === 'function') kgSb();
@@ -1145,12 +1192,12 @@ export function renderFolderDetail({ params, query }) {
                 display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '120px'
               }
             }, [
-              el('button', { class: 'btn btn-sm btn-ghost', text: '✅ 记得', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'remember'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
-              el('button', { class: 'btn btn-sm btn-ghost', text: '🤔 模糊', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'vague'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
-              el('button', { class: 'btn btn-sm btn-ghost', text: '❌ 忘了', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'forgot'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
+              el('button', { class: 'btn btn-sm btn-ghost', text: '✅ 记得', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'remember'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
+              el('button', { class: 'btn btn-sm btn-ghost', text: '🤔 模糊', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'vague'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
+              el('button', { class: 'btn btn-sm btn-ghost', text: '❌ 忘了', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchRatePoints([...ptSelected], 'forgot'); toastSuccess('已标记'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } }),
               el('div', { style: { height: '1px', background: 'rgba(0,0,0,0.05)', margin: '4px 0' } }),
-              el('button', { class: 'btn btn-sm btn-ghost', text: '📊 设置难度', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { const d = prompt('输入难记度 1-10', '5'); if (d && Number(d) >= 1 && Number(d) <= 10) { store.batchUpdatePoints([...ptSelected], { difficulty: Number(d) }); toastSuccess('已更新难度'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); } menu.remove(); arrow.textContent = '▼'; } }),
-              el('button', { class: 'btn btn-sm btn-ghost', text: '📅 今天复习', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchUpdatePoints([...ptSelected], { nextReviewAt: new Date().toISOString() }); toastSuccess('已设为今天复习'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } })
+              el('button', { class: 'btn btn-sm btn-ghost', text: '📊 设置难度', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { const d = prompt('输入难记度 1-10', '5'); if (d && Number(d) >= 1 && Number(d) <= 10) { store.batchUpdatePoints([...ptSelected], { difficulty: Number(d) }); toastSuccess('已更新难度'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); } menu.remove(); arrow.textContent = '▼'; } }),
+              el('button', { class: 'btn btn-sm btn-ghost', text: '📅 今天复习', style: { justifyContent: 'flex-start', padding: '6px 12px', fontSize: '13px' }, onClick: () => { store.batchUpdatePoints([...ptSelected], { nextReviewAt: new Date().toISOString() }); toastSuccess('已设为今天复习'); ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); menu.remove(); arrow.textContent = '▼'; } })
             ]);
 
             document.body.appendChild(menu);
@@ -1169,11 +1216,45 @@ export function renderFolderDetail({ params, query }) {
         })
       ]),
 
-      // 删除按钮
-      el('button', {
-        class: 'btn btn-sm btn-danger', text: '删除', style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
-        onClick: async () => { if (ptSelected.size === 0) return; if (await confirmBox({ title: '删除', message: `删除 ${ptSelected.size} 个知识点？将进入回收站`, danger: true, confirmText: '删除' })) { store.batchDeletePoints([...ptSelected]); toastSuccess('已移入回收站'); ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); } }
-      })
+      // 删除：卡片 + PDF 合并成一个按钮，都进回收站
+      (() => {
+        const delCards = ptSelected.size;
+        const delPdfs = ptSelectedPdfs.size;
+        const delTotal = delCards + delPdfs;
+        const delParts = [];
+        if (delCards) delParts.push(`${delCards} 张卡片`);
+        if (delPdfs) delParts.push(`${delPdfs} 份 PDF`);
+        return el('button', {
+          class: 'btn btn-sm btn-danger',
+          text: delTotal ? `🗑 删除 (${delTotal})` : '删除',
+          title: delTotal ? `将删除：${delParts.join(' + ')}（都会进回收站）` : '没有选中任何内容',
+          style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap', opacity: delTotal ? '1' : '0.5' },
+          onClick: async () => {
+            // 实时取一次，避免按钮渲染后选择又发生变化
+            const cards = ptSelected.size;
+            const pdfs = ptSelectedPdfs.size;
+            if (cards + pdfs === 0) return;
+            const parts = [];
+            if (cards) parts.push(`${cards} 张卡片`);
+            if (pdfs) parts.push(`${pdfs} 份 PDF`);
+            const ok = await confirmBox({
+              title: '批量删除',
+              message: `确定删除选中的 ${parts.join(' + ')} 吗？\n\n都会移到回收站，30 天内可还原；只有回收站里再彻底删除时才会清掉文件本体。`,
+              danger: true,
+              confirmText: '删除'
+            });
+            if (!ok) return;
+            if (cards) store.batchDeletePoints([...ptSelected]);
+            if (pdfs) [...ptSelectedPdfs].forEach(id => store.deleteFolderPdf(id));
+            toastSuccess(`已删除 ${parts.join(' · ')}，可在回收站恢复`);
+            ptMulti = false;
+            ptSelected.clear();
+            ptSelectedPdfs.clear();
+            renderFolderDetail({ params, query });
+            if (typeof window.renderSidebar === 'function') window.renderSidebar();
+          }
+        });
+      })()
     ]);
 
     // 2. 最终组装在一行（极低高度，微灰色背景）
@@ -1198,7 +1279,7 @@ export function renderFolderDetail({ params, query }) {
       // 左侧：已选数量 + 操作按钮
       el('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', flex: '1', minWidth: '0' } }, [
         el('span', {
-          text: `已选 ${ptSelected.size} 项`,
+          text: ptSelectedPdfs.size > 0 ? `已选 ${ptSelected.size} 卡 · ${ptSelectedPdfs.size} PDF` : `已选 ${ptSelected.size} 项`,
           style: {
             fontWeight: '600',
             color: 'var(--primary-dark)',
@@ -1217,18 +1298,21 @@ export function renderFolderDetail({ params, query }) {
         // 全选按钮
         el('button', {
           class: 'btn btn-sm btn-ghost',
-          text: (points.length > 0 && ptSelected.size === points.length) ? '全不选' : '全选',
+          text: ((points.length > 0 && ptSelected.size === points.length) && ptSelectedPdfs.size === folderPdfList.length) ? '全不选' : '全选',
           style: { padding: '0 8px', fontSize: '12px', minHeight: '24px', height: '24px', flexShrink: 0, whiteSpace: 'nowrap' },
           onClick: () => {
-            if (points.length > 0 && ptSelected.size === points.length) {
-              ptSelected.clear();
+            const allCards = points.length > 0 && ptSelected.size === points.length;
+            const allPdfs = ptSelectedPdfs.size === folderPdfList.length;
+            if (allCards && allPdfs) {
+              ptSelected.clear(); ptSelectedPdfs.clear();
             } else {
               points.forEach(p => ptSelected.add(p.id));
+              folderPdfList.forEach(f => ptSelectedPdfs.add(f.id));
             }
             renderFolderDetail({ params, query });
           }
         }),
-        el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { height: '24px', minHeight: '24px', fontSize: '12px', padding: '0 8px' }, onClick: () => { ptMulti = false; ptSelected.clear(); renderFolderDetail({ params, query }); } })
+        el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { height: '24px', minHeight: '24px', fontSize: '12px', padding: '0 8px' }, onClick: () => { ptMulti = false; ptSelected.clear(); ptSelectedPdfs.clear(); renderFolderDetail({ params, query }); } })
       ])
 
     ]));
@@ -1383,7 +1467,7 @@ export function renderFolderDetail({ params, query }) {
         class: 'btn btn-sm btn-ghost',
         text: '☑ 批量',
         style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
-        onClick: () => { ptMulti = true; renderFolderDetail({ params, query }); }
+        onClick: () => { ptMulti = true; ptMultiFromSidebar = false; renderFolderDetail({ params, query }); }
       }),
     ]));
   }
@@ -1399,6 +1483,301 @@ export function renderFolderDetail({ params, query }) {
     view.appendChild(folderList);
   }
 
+  // ================= 渲染本文件夹的 PDF（只挂文件夹，不建卡片） =================
+  if (folderPdfList.length > 0) {
+    const pdfCollapseKey = 'kg_pdf_section_collapsed_' + folderId;
+    let pdfCollapsed = false;
+    try { pdfCollapsed = localStorage.getItem(pdfCollapseKey) === '1'; } catch (e) { }
+
+    const pdfListWrap = el('div', {
+      style: { display: pdfCollapsed ? 'none' : 'flex', flexDirection: 'column', gap: '0' }
+    });
+
+    const pdfCaret = el('span', {
+      text: pdfCollapsed ? '▸' : '▾',
+      style: { fontSize: '9px', color: 'var(--text-2)', width: '10px', display: 'inline-block', flexShrink: '0' }
+    });
+
+    const pdfBox = el('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: '0', marginBottom: '0', marginTop: '0' }
+    }, [
+      el('div', {
+        style: {
+          display: 'flex', alignItems: 'center', gap: '3px',
+          fontSize: '10px', fontWeight: 'bold', color: 'var(--text-2)',
+          padding: '0 4px', lineHeight: '16px', height: '16px',
+          cursor: 'pointer', userSelect: 'none'
+        },
+        title: '点击展开 / 收起 PDF 列表',
+        onClick: () => {
+          const willCollapse = pdfListWrap.style.display !== 'none';
+          pdfListWrap.style.display = willCollapse ? 'none' : 'flex';
+          pdfCaret.textContent = willCollapse ? '▸' : '▾';
+          try { localStorage.setItem(pdfCollapseKey, willCollapse ? '1' : '0'); } catch (e) { }
+        }
+      }, [
+        pdfCaret,
+        el('span', { text: `PDF（${folderPdfList.length}）`, style: { flex: '1', minWidth: '0' } }),
+        // PDF 全选 / 全不选（与卡片共用同一套批量模式）
+        el('span', {
+          text: '全选', title: '选中全部 PDF',
+          style: { fontSize: '10px', fontWeight: '500', color: 'var(--primary)', padding: '0 3px', flexShrink: '0' },
+          onClick: (e) => {
+            e.stopPropagation();
+            folderPdfList.forEach(x => ptSelectedPdfs.add(x.id));
+            ptMulti = true; ptMultiFromSidebar = false;
+            renderFolderDetail({ params, query });
+          }
+        }),
+        el('span', {
+          text: '全不选', title: '取消全部 PDF 的选中',
+          style: { fontSize: '10px', fontWeight: '500', color: 'var(--text-2)', padding: '0 3px', flexShrink: '0' },
+          onClick: (e) => {
+            e.stopPropagation();
+            folderPdfList.forEach(x => ptSelectedPdfs.delete(x.id));
+            if (ptSelected.size === 0 && ptSelectedPdfs.size === 0) { ptMulti = false; ptMultiFromSidebar = false; }
+            renderFolderDetail({ params, query });
+          }
+        })
+      ]),
+      pdfListWrap
+    ]);
+
+    folderPdfList.forEach(pdf => {
+      const openReader = () => navigate(`#/pdf-viewer/${pdf.pdfId}?folderId=${folderId}&returnUrl=${encodeURIComponent('#/folder/' + folderId)}`);
+      const openAnnotate = () => navigate(`#/annotate/pdf_${pdf.pdfId}_page_1?pdfId=${pdf.pdfId}&page=1&returnUrl=${encodeURIComponent('#/folder/' + folderId)}&isPdf=true`);
+      const refresh = () => {
+        try { renderFolderDetail({ params, query }); } catch (e) { }
+        // 侧边栏也列 PDF，改名/移动/移出后要同步刷新
+        try { if (typeof window.renderSidebar === 'function') window.renderSidebar(); } catch (e) { }
+      };
+
+      if (!window.__expandedPdfActions) window.__expandedPdfActions = new Set();
+      const expanded = window.__expandedPdfActions.has(pdf.id);
+      const tags = Array.isArray(pdf.statusTags) ? pdf.statusTags : [];
+
+      // 🏷️ 状态标签（与文件夹完全一致：同一个标签管理器，存档到 folderPdf 记录）
+      const tagBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '🏷️',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: '状态标签',
+        onClick: (e) => {
+          e.stopPropagation();
+          showStatusTagManager(
+            { id: pdf.id, name: pdf.name || '未命名 PDF', statusTags: pdf.statusTags || [] },
+            { onSave: (tags) => { store.updateFolderPdf(pdf.id, { statusTags: tags }); refresh(); } }
+          );
+        }
+      });
+
+      // ✏️ 重命名（同时改 pdfs 表里的名字，阅读器标题才会跟着变）
+      const renameBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '✏️',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: '重命名',
+        onClick: async (e) => {
+          e.stopPropagation();
+          const name = prompt('重命名 PDF：', pdf.name || '');
+          if (!name || !name.trim() || name.trim() === pdf.name) return;
+          const newName = name.trim();
+          store.updateFolderPdf(pdf.id, { name: newName });
+          try {
+            const { dbGet, dbPut } = await import('../db.js');
+            const rec = await dbGet('pdfs', pdf.pdfId);
+            if (rec) await dbPut('pdfs', { ...rec, name: newName });
+          } catch (err) { }
+          toastSuccess('已重命名');
+          refresh();
+        }
+      });
+
+      // 🚚 移动（与文件夹完全一致：同一个文件夹树选择器）
+      const moveBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '🚚',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: '移动到文件夹',
+        onClick: (e) => {
+          e.stopPropagation();
+          if (typeof window.__showFolderPicker !== 'function') return toastError('选择器未就绪，请刷新页面');
+          window.__showFolderPicker('move', (targetFolderId) => {
+            if (!targetFolderId) return toastError('PDF 必须挂在某个文件夹下');
+            if (targetFolderId === folderId) return toastError('已经在这个文件夹里了');
+            store.updateFolderPdf(pdf.id, { folderId: targetFolderId });
+            toastSuccess('已移动');
+            refresh();
+            try { if (typeof window.renderSidebar === 'function') window.renderSidebar(); } catch (err) { }
+          });
+        }
+      });
+
+      // ➕ 向本文件夹导入 PDF
+      const addFileBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '➕',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: '导入 PDF',
+        onClick: (e) => {
+          e.stopPropagation();
+          if (typeof window.__openFolderFileImport === 'function') window.__openFolderFileImport(folderId);
+          else toastError('导入入口未就绪，请刷新页面');
+        }
+      });
+
+      // ℹ️ PDF 详情（图标与文件夹卡片的「详情」保持一致）
+      const infoBtn = el('button', {
+        class: 'btn btn-sm btn-ghost',
+        innerHTML: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`,
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: 'PDF 详情',
+        onClick: async (e) => {
+          e.stopPropagation();
+          let sizeStr = '—';
+          try {
+            const { dbGet } = await import('../db.js');
+            const rec = await dbGet('pdfs', pdf.pdfId);
+            if (rec && rec.blob && typeof rec.blob.size === 'number') sizeStr = (rec.blob.size / 1024 / 1024).toFixed(2) + ' MB';
+          } catch (err) { }
+          const infoRow = (label, val) => el('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: '13px', padding: '3px 0' } }, [
+            el('span', { text: label, style: { color: 'var(--text-2)', flexShrink: '0' } }),
+            el('span', { text: String(val == null ? '—' : val), style: { fontWeight: '600', textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis' } })
+          ]);
+          const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
+          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+            el('h3', { text: '📄 PDF 详情', style: { margin: '0 0 12px', fontSize: '15px' } }),
+            el('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, [
+              infoRow('名称', pdf.name || '未命名 PDF'),
+              infoRow('页数', `${pdf.pages || '?'} 页`),
+              infoRow('上次页码', pdf.lastPage ? `第 ${pdf.lastPage} 页` : '—'),
+              infoRow('文件大小', sizeStr),
+              infoRow('创建时间', pdf.createdAt ? new Date(pdf.createdAt).toLocaleString() : '—'),
+              infoRow('更新时间', pdf.updatedAt ? new Date(pdf.updatedAt).toLocaleString() : '—'),
+            ]),
+            el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '14px' } }, [
+              el('button', { class: 'btn btn-sm btn-primary', text: '知道了', onClick: () => mask.remove() })
+            ])
+          ]);
+          mask.appendChild(box);
+          document.body.appendChild(mask);
+        }
+      });
+
+      // 📄 复制到（与文件夹一致：同一个文件夹树选择器，只复制挂载记录、文件体共用）
+      const copyBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '📄',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        title: '复制到其他文件夹',
+        onClick: (e) => {
+          e.stopPropagation();
+          if (typeof window.__showFolderPicker !== 'function') return toastError('选择器未就绪，请刷新页面');
+          window.__showFolderPicker('copy', (targetFolderId) => {
+            if (!targetFolderId) return toastError('请选择一个文件夹');
+            if (targetFolderId === folderId) return toastError('已经在这个文件夹里了');
+            store.addFolderPdf({ pdfId: pdf.pdfId, folderId: targetFolderId, name: pdf.name, pages: pdf.pages });
+            toastSuccess('已复制到目标文件夹');
+            try { if (typeof window.renderSidebar === 'function') window.renderSidebar(); } catch (err) { }
+          });
+        }
+      });
+
+      // 🗑 删除本文件夹的 PDF（进回收站，30 天内可恢复）
+      const delBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '🗑',
+        style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)' },
+        title: '删除 PDF（移到回收站，30 天内可恢复）',
+        onClick: async (e) => {
+          e.stopPropagation();
+          const ok = await confirmBox({ title: '删除 PDF', message: `确定删除「${pdf.name}」吗？\n\n会移到回收站，30 天内可还原；只有回收站里再彻底删除时才会清掉文件本体。`, confirmText: '删除', danger: true });
+          if (!ok) return;
+          store.deleteFolderPdf(pdf.id);
+          ptSelectedPdfs.delete(pdf.id);
+          toastSuccess('已删除，可在回收站恢复');
+          renderFolderDetail({ params, query });
+          if (typeof window.renderSidebar === 'function') window.renderSidebar();
+        }
+      });
+
+      const isPdfSelected = ptMulti && ptSelectedPdfs.has(pdf.id);
+      const togglePdfSelect = () => {
+        if (ptSelectedPdfs.has(pdf.id)) ptSelectedPdfs.delete(pdf.id);
+        else ptSelectedPdfs.add(pdf.id);
+        renderFolderDetail({ params, query });
+      };
+
+      pdfListWrap.appendChild(el('div', {
+        class: 'card' + (isPdfSelected ? ' selected' : ''),
+        style: {
+          display: 'flex', flexDirection: 'column', gap: '0px', cursor: 'pointer',
+          marginBottom: '0px', padding: '2px 8px',
+          background: isPdfSelected ? 'rgba(142,202,230,0.12)' : 'rgba(142,202,230,0.02)',
+          border: isPdfSelected ? '2px solid var(--primary)' : '1px solid rgba(142,202,230,0.1)',
+          borderTop: '2px solid #7BC96F',
+          borderRadius: '6px',
+          boxSizing: 'border-box'
+        },
+        onClick: () => {
+          if (ptMulti) { togglePdfSelect(); return; }
+          openReader();
+        }
+      }, [
+        el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flex: '1', minWidth: '0', overflow: 'hidden' } }, [
+            ptMulti ? el('div', { style: { display: 'flex', alignItems: 'center', flexShrink: '0' }, onClick: (e) => e.stopPropagation() }, [
+              el('input', { type: 'checkbox', checked: isPdfSelected, style: { marginRight: '6px' }, onChange: () => togglePdfSelect() })
+            ]) : null,
+            ...tags.map(tag => el('span', {
+              style: {
+                color: tag.color || '#8D99AE', fontSize: '11px', padding: '0 4px', borderRadius: '4px',
+                background: 'transparent', border: `1px solid ${tag.borderColor !== undefined ? tag.borderColor : (tag.color || '#8D99AE')}`,
+                flexShrink: '0', lineHeight: 1.2, fontWeight: '500'
+              },
+              text: tag.text || ''
+            })),
+            el('span', {
+              text: pdf.name || '未命名 PDF',
+              style: { fontWeight: '600', fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+            })
+          ]),
+
+          el('div', { class: 'card-actions', style: { display: 'flex', gap: '4px', alignItems: 'center' } }, [
+            el('span', { style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' } }, `${pdf.pages || '?'} 页${pdf.lastPage ? ` · 第 ${pdf.lastPage} 页` : ''}`),
+
+            (!ptMulti && expanded) ? el('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginRight: '6px', animation: 'fadeIn 0.15s ease' } }, [
+              tagBtn, addFileBtn, infoBtn, copyBtn, moveBtn, renameBtn,
+              el('button', {
+                class: 'btn btn-sm btn-ghost', text: '📖',
+                style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+                title: '阅读',
+                onClick: (e) => { e.stopPropagation(); openReader(); }
+              }),
+              el('button', {
+                class: 'btn btn-sm btn-ghost', text: '🎨',
+                style: { padding: '0', height: '20px', minHeight: '20px', width: '24px', minWidth: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+                title: '标注',
+                onClick: (e) => { e.stopPropagation(); openAnnotate(); }
+              }),
+              delBtn
+            ]) : null,
+
+            !ptMulti ? el('button', {
+              class: 'btn btn-sm btn-ghost',
+              style: { width: '24px', minWidth: '24px', height: '24px', minHeight: '24px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: '14px', flexShrink: '0' },
+              text: expanded ? '‹' : '⋮',
+              title: expanded ? '收起操作' : '展开操作',
+              onClick: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (expanded) window.__expandedPdfActions.delete(pdf.id);
+                else window.__expandedPdfActions.add(pdf.id);
+                refresh();
+              }
+            }) : null
+          ])
+        ])
+      ]));
+    });
+
+    view.appendChild(pdfBox);
+  }
+
   // ================= 渲染卡片 =================
   if (points.length === 0 && subFolders.length === 0) {
     view.appendChild(el('div', { class: 'empty' }, [
@@ -1407,6 +1786,60 @@ export function renderFolderDetail({ params, query }) {
       el('div', { text: '点击右下角 + 新建文件夹或卡片', style: { fontSize: '13px', marginTop: '8px' } })
     ]));
   } else if (points.length > 0) {
+    // ===== 卡片分组头：📝 卡片（n） + 全选 / 全不选（收起状态按文件夹记忆） =====
+    const cardFoldKey = 'kg_card_section_collapsed_' + folderId;
+    let cardCollapsed = false;
+    try { cardCollapsed = localStorage.getItem(cardFoldKey) === '1'; } catch (e) { }
+
+    const cardCaret = el('span', {
+      text: cardCollapsed ? '▸' : '▾',
+      style: { fontSize: '9px', color: 'var(--text-2)', width: '10px', display: 'inline-block', flexShrink: '0' }
+    });
+
+    const cardListWrap = el('div', { style: { display: cardCollapsed ? 'none' : 'block' } });
+
+    const cardHead = el('div', {
+      style: {
+        display: 'flex', alignItems: 'center', gap: '3px',
+        fontSize: '10px', fontWeight: 'bold', color: 'var(--text-2)',
+        padding: '0 4px', lineHeight: '16px', height: '16px',
+        cursor: 'pointer', userSelect: 'none'
+      },
+      title: '点击展开 / 收起卡片列表',
+      onClick: () => {
+        const willCollapse = cardListWrap.style.display !== 'none';
+        cardListWrap.style.display = willCollapse ? 'none' : 'block';
+        cardCaret.textContent = willCollapse ? '▸' : '▾';
+        try { localStorage.setItem(cardFoldKey, willCollapse ? '1' : '0'); } catch (e) { }
+      }
+    }, [
+      cardCaret,
+      el('span', { text: `卡片（${points.length}）`, style: { flex: '1', minWidth: '0' } }),
+      el('span', {
+        text: '全选', title: '选中本文件夹全部卡片',
+        style: { fontSize: '10px', fontWeight: '500', color: 'var(--primary)', padding: '0 3px', flexShrink: '0' },
+        onClick: (e) => {
+          e.stopPropagation();
+          points.forEach(p => ptSelected.add(p.id));
+          ptMulti = true; ptMultiFromSidebar = false;
+          renderFolderDetail({ params, query });
+        }
+      }),
+      el('span', {
+        text: '全不选', title: '取消本文件夹卡片的选中',
+        style: { fontSize: '10px', fontWeight: '500', color: 'var(--text-2)', padding: '0 3px', flexShrink: '0' },
+        onClick: (e) => {
+          e.stopPropagation();
+          points.forEach(p => ptSelected.delete(p.id));
+          if (ptSelected.size === 0 && ptSelectedPdfs.size === 0) { ptMulti = false; ptMultiFromSidebar = false; }
+          renderFolderDetail({ params, query });
+        }
+      })
+    ]);
+
+    view.appendChild(cardHead);
+    view.appendChild(cardListWrap);
+
     const list = el('div', {
       id: 'point-list',
       style: {
@@ -1509,6 +1942,70 @@ export function renderFolderDetail({ params, query }) {
       console.error('清洗大纲数据失败', e);
     }
 
+    // 只保留"属于当前文件夹"的大纲：其 links 至少引用了当前文件夹内的一张卡片。
+    // 否则其他文件夹的大纲会全部串到当前文件夹里（这是全局存储 + 全局抓卡片导致的错乱）。
+    // 保留父子链：先判定命中，再带上其祖先/子孙，避免大纲树被拦腰截断。
+    try {
+      const folderCardIds = new Set(points.map(p => p.id));
+      // 收集当前文件夹及其所有子孙文件夹的 ID（用于 folder 类型链接的归属判断）
+      const folderTreeIds = new Set([folderId]);
+      (function collectSub(id, guard) {
+        if (guard > 50) return;
+        store.getTasks().forEach(t => {
+          if (t.parentId === id && !folderTreeIds.has(t.id)) { folderTreeIds.add(t.id); collectSub(t.id, guard + 1); }
+        });
+      })(folderId, 0);
+      const outlineLinkHits = (o) => {
+        if (!o.links || o.links.length === 0) return false;
+        return o.links.some(l => {
+          if (l.cardIds && Array.isArray(l.cardIds)) {
+            return l.cardIds.some(id => folderCardIds.has(id));
+          }
+          if (l.startType === 'point' && l.startId && folderCardIds.has(l.startId)) return true;
+          if (l.endType === 'point' && l.endId && folderCardIds.has(l.endId)) return true;
+          if (l.startType === 'folder' && l.startId && folderTreeIds.has(l.startId)) return true;
+          if (l.endType === 'folder' && l.endId && folderTreeIds.has(l.endId)) return true;
+          return false;
+        });
+      };
+      // 先标记直接命中的大纲
+      const hitIds = new Set();
+      customOutlines.forEach(o => { if (outlineLinkHits(o)) hitIds.add(o.id); });
+      // 命中大纲的所有祖先也保留（否则子大纲会因父级缺失变成孤儿）
+      const byId = new Map(customOutlines.map(o => [o.id, o]));
+      const keepIds = new Set(hitIds);
+      hitIds.forEach(id => {
+        let cur = byId.get(id);
+        let guard = 0;
+        while (cur && guard++ < 200) {
+          const pid = cur.parentId || cur.parentOutlineId;
+          if (!pid) break;
+          keepIds.add(pid);
+          cur = byId.get(pid);
+        }
+      });
+      // 命中大纲的所有子孙也保留（所属的默认卡片可能为空的子级由后续渲染逻辑折叠）
+      const childMap2 = {};
+      customOutlines.forEach(o => {
+        const pid = o.parentId || o.parentOutlineId;
+        (childMap2[pid] = childMap2[pid] || []).push(o);
+      });
+      const addDesc = (id) => {
+        (childMap2[id] || []).forEach(c => {
+          if (!keepIds.has(c.id)) { keepIds.add(c.id); addDesc(c.id); }
+        });
+      };
+      Array.from(hitIds).forEach(addDesc);
+
+      const beforeLen = customOutlines.length;
+      customOutlines = customOutlines.filter(o => keepIds.has(o.id));
+      if (customOutlines.length !== beforeLen) {
+        console.log(`ℹ️ 已按当前文件夹过滤大纲：${beforeLen} → ${customOutlines.length}（剔除 ${beforeLen - customOutlines.length} 条属于其他文件夹的大纲）`);
+      }
+    } catch (e) {
+      console.error('按文件夹过滤大纲失败', e);
+    }
+
     // 预声明清洗过程需要的集合
     const groupedCardIds = new Set();
     const outlineMeta = {};
@@ -1554,18 +2051,11 @@ export function renderFolderDetail({ params, query }) {
 
       const matchedCards = [];
 
-      // 如果有 cardIds，直接按 ID 精准抓取（完全不受终点被删的影响）
-      // 从全局未删卡片池抓取，而不是只从当前文件夹 points 抓。
-      // 之前的归属 bug 可能把本大纲的卡片 taskId 改到别的文件夹，
-      // 只按当前文件夹抓会漏画（表头按 cardIds 统计是 5，实际只画 1~3 张）。
+      // 如果有 cardIds，直接按 ID 精准抓取——但只在「当前文件夹的卡片」里抓。
+      // 绝不能用全局卡片池：否则别的文件夹的大纲会把本文件夹之外的卡片拉进来，
+      // 导致"其他文件夹的大纲串到当前文件夹"。归属修复后卡片不会再被改到别的文件夹，
+      // 这里按当前文件夹抓是安全的，也让每个大纲只属于它卡片所在的文件夹。
       if (allCardIdsInLinks.size > 0) {
-        const globalPoints = store.getPoints() || []; // 全局所有未删卡片
-        globalPoints.forEach(p => {
-          if (allCardIdsInLinks.has(p.id) && !matchedCards.find(m => m.id === p.id)) {
-            matchedCards.push(p);
-          }
-        });
-        // 兜底：极端情况下全局也找不到（如卡片在回收站），再用当前文件夹补
         points.forEach(p => {
           if (allCardIdsInLinks.has(p.id) && !matchedCards.find(m => m.id === p.id)) {
             matchedCards.push(p);
@@ -1901,7 +2391,7 @@ export function renderFolderDetail({ params, query }) {
       }
     });
 
-    view.appendChild(list);
+    cardListWrap.appendChild(list);
 
     // 在列表渲染完毕后，执行自动定位
     const focusId = query?.focusId;

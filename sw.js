@@ -20,7 +20,7 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v5';                  // <- 每次发版手动 +1，这里是唯一要改的地方
+const VERSION = 'v1';                  // 版本号重置为 v1
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清
@@ -47,6 +47,8 @@ const SHELL = [
   './src/utils/id.js',
   './src/utils/date.js',
   './src/utils/platform.js',
+  './src/utils/pdfRender.js',
+  './src/utils/pdfQuality.js',
   './src/ui/toast.js',
   './src/ui/confirm.js',
 
@@ -98,7 +100,6 @@ const SHELL = [
   './src/views/annotatorText.js',
   './src/views/batchImport.js',
   './src/views/countdownPage.js',
-  './src/views/editChapter.js',
   './src/views/errorBook.js',
   './src/views/exporter.js',
   './src/views/help.js',
@@ -115,6 +116,11 @@ const SHELL = [
   /* ==== 拆分后的新模块（缺这些会导致断网进不去标注/设置/编辑页）==== */
   './src/views/annotatorShared.js',
   './src/views/annotatorTextLink.js',
+  './src/views/annotatorPdfPanel.js',
+  './src/views/annotatorPdfScroll.js',
+  './src/views/annotatorEye.js',
+  './src/views/pdfPageOps.js',
+  './src/views/pdfPageSeq.js',
   './src/views/editPointHelpers.js',
   './src/views/pdfViewerActions.js',
   './src/views/pdfViewerTools.js',
@@ -124,9 +130,11 @@ const SHELL = [
   './src/views/textToolbarContent.js',
   './src/views/textToolbarPanels.js',
 
-  /* tesseract 的 core/*.wasm 与 tessdata 中英文包（合计 20-40MB）故意不预缓存：
+  /* tesseract 的 core wasm（约 3.9MB）与中英文语言包（约 4.6MB）故意不预缓存：
    * 它们只在第一次用 OCR 时才需要，交给下面的 CacheFirst 在联网期间自动落盘即可。
-   * 放进来会让 install 变慢、易超配额、失败率上升。 */
+   * 放进来会让 install 变慢、易超配额、失败率上升。
+   * 注意源已换成国内可达镜像（cdnjs / npmmirror / jsdelivr-gcore），
+   * 换源后地址变了，旧缓存不会命中，首次 OCR 会重新下载一次。 */
 
 ];
 

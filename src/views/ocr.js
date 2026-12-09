@@ -2,6 +2,7 @@ import { el } from '../utils/dom.js';
 import * as store from '../store.js';
 import { getImageCached, dbGet, dbPut } from '../db.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
+import { ocrRecognize, ocrErrText } from '../utils/deps.js';
 
 export async function runOCR(imageId) {
   try {
@@ -12,7 +13,7 @@ export async function runOCR(imageId) {
     if (cached && cached.text && cached.text.trim()) return cached;
 
     if (!window.Tesseract) {
-      await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
     }
     if (!window.Tesseract) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
 
@@ -54,21 +55,18 @@ export async function runOCR(imageId) {
     };
 
     let text = '';
-    let worker = null;
 
     try {
-      worker = await window.Tesseract.createWorker('chi_sim+eng');
-      // 使用 try-catch 死死按住 recognize 的异常，不让它抛出
-      const result = await worker.recognize(base64Image).catch(e => {
-        console.warn('Tesseract 内部识别警告（已拦截）', e);
-        return { data: { text: '' } };
-      });
-      text = (result.data.text || '').trim();
+      // 走统一入口：内部固定了 worker / core / 语言包的国内可达镜像，
+      // 直接 createWorker() 会用 jsdelivr 默认地址，国内多半 load 不起来。
+      const result = await ocrRecognize(base64Image, 'chi_sim+eng');
+      text = ((result && result.data && result.data.text) || '').trim();
     } catch (err) {
-      console.error('Worker 创建或运行错误:', err);
+      console.error('OCR 运行错误:', err);
+      toastError('OCR 失败：' + ocrErrText(err));
+      return null;
     } finally {
       console.warn = originalWarn;
-      if (worker) await worker.terminate().catch(() => { });
     }
 
     if (!text) {
@@ -82,8 +80,8 @@ export async function runOCR(imageId) {
     });
     return { id: imageId, text };
   } catch (e) {
-    console.warn('OCR 运行异常:', e.message);
-    toastError('OCR 失败：' + e.message);
+    console.warn('OCR 运行异常:', e);
+    toastError('OCR 失败：' + ocrErrText(e));
     return null;
   }
 }

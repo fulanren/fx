@@ -1329,6 +1329,16 @@ export function taskCard(task, currentFolderId, depth = 0) {
     return count;
   }
   const totalPointCount = countAllPoints(task.id);
+
+  // 递归统计整个子树里挂载的 PDF 数量（含子文件夹），用于「n 个文件」显示
+  function countAllFiles(folderId) {
+    let count = (typeof store.getFolderPdfs === 'function') ? store.getFolderPdfs(folderId).length : 0;
+    store.getTasks().filter(t => t.parentId === folderId && !t.deletedAt).forEach(child => {
+      count += countAllFiles(child.id);
+    });
+    return count;
+  }
+  const totalFileCount = countAllFiles(task.id);
   const indent = depth > 0 ? depth * 10 : 0;
 
   const cardEl = el('div', {
@@ -1459,6 +1469,7 @@ export function taskCard(task, currentFolderId, depth = 0) {
         }, [
           // 子文件夹统计也放进抽屉里，排在最前面
           hasSub ? el('span', { style: { fontSize: '10px', color: 'var(--text-2)', whiteSpace: 'nowrap', marginRight: '2px' } }, `📁 ${subFolders.length} 个文件夹`) : null,
+          totalFileCount > 0 ? el('span', { style: { fontSize: '10px', color: 'var(--text-2)', whiteSpace: 'nowrap', marginRight: '2px' } }, `📄 ${totalFileCount} 个文件`) : null,
 
           el('button', {
             class: 'btn btn-sm btn-ghost', text: '🏷️',
@@ -1637,7 +1648,7 @@ export function taskCard(task, currentFolderId, depth = 0) {
 }
 
 // ================= 🏷️ 状态标签管理面板 =================
-export function showStatusTagManager(task) {
+export function showStatusTagManager(task, opts) {
   // 颜色转换辅助函数
   function hexToRgb(hex) {
     if (!hex || hex === 'transparent') return '';
@@ -1860,6 +1871,14 @@ export function showStatusTagManager(task) {
               const { isCardTag, isSubTag, ...rest } = t;
               return rest;
             });
+
+            // PDF 等非文件夹对象复用这套标签管理器：交给调用方自己保存
+            if (opts && typeof opts.onSave === 'function') {
+              opts.onSave(ownTagsToSave);
+              toastSuccess('标签已更新');
+              mask.remove();
+              return;
+            }
 
             // 判断是保存给文件夹还是保存给卡片
             const taskObj = store.getTask(targetId);

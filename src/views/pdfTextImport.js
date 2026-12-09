@@ -115,14 +115,13 @@ function showTextEditor(text, chapterId, resolve) {
                     onClick: async () => {
                         const items = splitText();
                         if (items.length === 0) { toastError('没有可生成的内容'); return; }
-                        if (!await confirmBox({ title: '确认生成', message: `将生成 ${items.length} 个知识点到当前章节，是否继续？`, confirmText: '生成' })) return;
+                        if (!await confirmBox({ title: '确认生成', message: `将生成 ${items.length} 张卡片到当前文件夹，是否继续？`, confirmText: '生成' })) return;
                         mask.remove();
                         for (const item of items) {
-                            store.createPoint({ chapterId, content: item, explanation: '' });
+                            store.createPoint({ taskId: chapterId, content: item, explanation: '' });
                         }
-                        toastSuccess(`已生成 ${items.length} 个知识点`);
-                        const ch = store.getChapter(chapterId);
-                        if (ch) navigate(`#/chapter/${chapterId}`);
+                        toastSuccess(`已生成 ${items.length} 张卡片`);
+                        if (chapterId) navigate(`#/folder/${chapterId}`);
                         resolve(true);
                     },
                 }),

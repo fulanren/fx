@@ -19,7 +19,8 @@ export function createSearchEngine() {
         return tokens;
     }
 
-    function buildIndex(points, tasks, chapters) {
+    // 章节层已废弃：只索引「卡片 + 文件夹」（文件夹可无限嵌套，本身就是子文件夹）
+    function buildIndex(points, tasks) {
         documents = [];
         invertedIndex.clear();
 
@@ -51,16 +52,6 @@ export function createSearchEngine() {
             });
         });
 
-        // 索引子文件夹
-        chapters.forEach(c => {
-            if (c.deletedAt) return;
-            const doc = { id: c.id, type: 'chapter', title: c.name, raw: c };
-            documents.push(doc);
-            new Set(tokenize(c.name)).forEach(token => {
-                if (!invertedIndex.has(token)) invertedIndex.set(token, new Set());
-                invertedIndex.get(token).add(doc.id);
-            });
-        });
     }
 
     function search(query) {

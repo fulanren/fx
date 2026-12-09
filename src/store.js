@@ -1,5 +1,6 @@
 import { uuid } from './utils/id.js';
 import { now, addDays, todayStart, isDue } from './utils/date.js';
+import { dbAll, dbDelete } from './db.js';
 
 // 回收站自动清理入口，由 main.js 在 boot 阶段调用
 export function autoCleanRecycleBin() {
@@ -11,7 +12,13 @@ export function autoCleanRecycleBin() {
   });
 
   if (keep.length !== bin.length) {
+    // 过期被清掉的 PDF 条目，本体也要跟着删（否则文件永远留在本机）
+    const expiredPdfIds = Array.from(new Set(bin
+      .filter(item => !keep.includes(item) && item.type === 'pdf' && item.payload && item.payload.pdfId)
+      .map(item => item.payload.pdfId)));
+
     write(K.recycle, keep);
+    expiredPdfIds.forEach(pid => purgePdfBlobIfOrphan(pid));
     // 同步清理无引用的孤立图片
     cleanOrphanImages();
   }
@@ -25,6 +32,7 @@ const K = {
   streak: 'kg_streak',
   lastReview: 'kg_last_review_at',
   patterns: 'kg_patterns',
+  folderPdfs: 'kg_folder_pdfs',
 };
 
 function read(key) {
@@ -77,6 +85,67 @@ export function subscribe(fn) {
   };
 }
 
+// ============ PDF 本体清理 ============
+// 只有「没有任何挂载、回收站里也没有条目引用」时才真删，避免误删还在用的文件。
+// 页笔迹（images: pdf_<pdfId>_page_<n>）及其上的文字/胶带/纸张键一并清掉。
+const PDF_SIDE_KEYS = [
+  'kg_pdf_bookmarks_', 'kg_outline_bookmarks_', 'kg_pdf_outline_', 'kg_outline_',
+  'kg_pdf_progress_', 'kg_pdf_links_', 'kg_pdf_zoom_', 'kg_pdf_search_history_',
+  'kg_pdf_scroll_', 'kg_pdf_level_'
+];
+
+export function purgePdfBlobIfOrphan(pdfId) {
+  if (!pdfId) return false;
+  const mounted = read(K.folderPdfs).some(x => x.pdfId === pdfId && !x.deletedAt);
+  const inBin = read(K.recycle).some(x => x.type === 'pdf' && x.payload && x.payload.pdfId === pdfId);
+  if (mounted || inBin) return false;
+
+  (async () => {
+    try {
+      const pagePrefix = `pdf_${pdfId}_page_`;
+      const imgs = await dbAll('images');
+      for (const rec of imgs) {
+        const rid = String((rec && rec.id) || '');
+        if (!rid.startsWith(pagePrefix)) continue;
+        try {
+          localStorage.removeItem('kg_text_' + rid);
+          localStorage.removeItem('kg_tape_' + rid);
+          localStorage.removeItem('kg_paper_' + rid);
+        } catch (e) { }
+        await dbDelete('images', rid);
+      }
+
+      PDF_SIDE_KEYS.forEach(k => { try { localStorage.removeItem(k + pdfId); } catch (e) { } });
+      await dbDelete('pdfs', pdfId);
+
+      // 卡片里指向这份 PDF 的引用与占位图一并摘掉，避免留下「已丢失」条目
+      const pts = read(K.points);
+      let changed = false;
+      pts.forEach(p => {
+        if (Array.isArray(p.linkedPdfs) && p.linkedPdfs.some(x => x && x.pdfId === pdfId)) {
+          p.linkedPdfs = p.linkedPdfs.filter(x => !(x && x.pdfId === pdfId));
+          changed = true;
+        }
+        if (Array.isArray(p.pdfFiles) && p.pdfFiles.some(x => x && x.id === pdfId)) {
+          p.pdfFiles = p.pdfFiles.filter(x => !(x && x.id === pdfId));
+          changed = true;
+        }
+        if (Array.isArray(p.imageIds) && p.imageIds.some(id => String(id).startsWith(pagePrefix))) {
+          p.imageIds = p.imageIds.filter(id => !String(id).startsWith(pagePrefix));
+          changed = true;
+        }
+      });
+      if (changed) write(K.points, pts);
+
+      cleanOrphanImages();
+      try { window.dispatchEvent(new CustomEvent('kg-pdf-purged', { detail: { pdfId } })); } catch (e) { }
+    } catch (e) {
+      console.warn('清理 PDF 本体失败', e);
+    }
+  })();
+  return true;
+}
+
 // ============ 回收站 ============
 // 递归收集任务及其所有子文件夹 id（兼容 parentId 嵌套，带防环保护）
 function collectTaskFamily(taskId) {
@@ -110,7 +179,8 @@ export function pushRecycle(type, obj) {
 export function getRecycleBin() {
   const bin = read(K.recycle);
   const pointsData = read(K.points);
-  const chaptersData = read(K.chapters);
+  const tasksData = read(K.tasks);
+  const taskById = new Map(tasksData.map(t => [t.id, t]));
 
   return bin.map(item => {
     // 只处理图片 / 合成图类型
@@ -125,12 +195,10 @@ export function getRecycleBin() {
     // 补全卡片名
     p.pointName = (point.name || point.content || '未命名卡片').replace(/<[^>]+>/g, '').slice(0, 30);
 
-    // 你的 chapters 是用 taskId 反向绑定任务的
+    // 文件夹名直接按卡片 taskId 反查（章节层已废弃）
     let folderName = '根目录/未分类';
-    if (point.taskId) {
-      const folder = chaptersData.find(c => c.taskId === point.taskId);
-      if (folder) folderName = (folder.name || '未命名文件夹').replace(/<[^>]+>/g, '').slice(0, 20);
-    }
+    const folder = point.taskId ? taskById.get(point.taskId) : null;
+    if (folder) folderName = (folder.name || '未命名文件夹').replace(/<[^>]+>/g, '').slice(0, 20);
     p.folderName = folderName;
 
     return item;
@@ -166,6 +234,14 @@ export function restoreRecycle(id) {
       if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) p.deletedAt = null;
     });
     write(K.points, points);
+
+    // 文件夹回来时，里面跟着软删的 PDF 挂载也要复活
+    const fpdfsRestore = read(K.folderPdfs);
+    let fpdfsRestoreChanged = false;
+    fpdfsRestore.forEach(x => {
+      if (x.deletedAt && familyIds.has(x.folderId)) { x.deletedAt = null; fpdfsRestoreChanged = true; }
+    });
+    if (fpdfsRestoreChanged) write(K.folderPdfs, fpdfsRestore);
   }
   // 2. 恢复章节
   else if (item.type === 'chapter') {
@@ -274,6 +350,32 @@ export function restoreRecycle(id) {
     }
   }
 
+  // 6. 恢复 PDF 挂载（文件本体还在本机，30 天内都能还原）
+  else if (item.type === 'pdf') {
+    const tasks = read(K.tasks);
+    let folderId = data.folderId;
+    if (!tasks.some(t => t.id === folderId && !t.deletedAt)) {
+      let fb = tasks.find(t => t.name === '未分类恢复的任务' && !t.deletedAt);
+      if (!fb) {
+        fb = { id: uuid(), name: '未分类恢复的任务', createdAt: now(), order: tasks.length };
+        tasks.push(fb);
+        write(K.tasks, tasks);
+      }
+      folderId = fb.id;
+    }
+
+    const rec = { ...data, folderId };
+    delete rec.deletedAt;
+    delete rec.folderName;
+    delete rec.pdfName;
+
+    const list = read(K.folderPdfs);
+    if (!list.some(x => x.id === rec.id && !x.deletedAt)) {
+      list.push(rec);
+      write(K.folderPdfs, list);
+    }
+  }
+
   // 从回收站移除
   bin.splice(index, 1);
   write(K.recycle, bin);
@@ -305,6 +407,25 @@ export function purgeRecycle(id) {
       cleanOutlinesForDeletedPoints(doomed);
     }
   }
+
+  // 彻底删除文件夹时，连带清掉里面（已软删）的 PDF 挂载与本体
+  if (item && item.payload && (item.type === 'task' || item.type === 'chapter')) {
+    const familyIds = item.type === 'task' ? collectTaskFamily(item.payload.id) : null;
+    const selfId = item.payload.id;
+    const fpdfs = read(K.folderPdfs);
+    const doomedMounts = fpdfs.filter(x => familyIds ? familyIds.has(x.folderId) : x.folderId === selfId);
+    if (doomedMounts.length) {
+      const doomedIds = new Set(doomedMounts.map(x => x.id));
+      write(K.folderPdfs, fpdfs.filter(x => !doomedIds.has(x.id)));
+      Array.from(new Set(doomedMounts.map(x => x.pdfId))).forEach(pid => purgePdfBlobIfOrphan(pid));
+    }
+  }
+
+  // 彻底删除一条 PDF 条目：本体 + 页笔迹 + 书签/大纲/进度/链接 一起清
+  if (item && item.type === 'pdf' && item.payload && item.payload.pdfId) {
+    purgePdfBlobIfOrphan(item.payload.pdfId);
+  }
+
   cleanOrphanImages(); //彻底删除时顺便清理垃圾
 }
 
@@ -328,7 +449,12 @@ export function purgeOrphanPoints() {
 
 
 export function emptyRecycle() {
+  const bin = read(K.recycle);
+  const pdfIds = Array.from(new Set(bin
+    .filter(x => x.type === 'pdf' && x.payload && x.payload.pdfId)
+    .map(x => x.payload.pdfId)));
   write(K.recycle, []);
+  pdfIds.forEach(pid => purgePdfBlobIfOrphan(pid));
   cleanOrphanImages(); //清空回收站时顺便清理垃圾
 }
 
@@ -367,6 +493,10 @@ export function getRecycleChildren(recycleItemId) {
     points.filter(p => p.deletedAt &&
       (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)))
       .forEach(p => push('point', p));
+
+    // 文件夹里跟着软删的 PDF 也列出来，方便单独恢复/彻底删除
+    read(K.folderPdfs).filter(x => x.deletedAt && familyIds.has(x.folderId))
+      .forEach(x => push('pdf', x));
   } else if (item.type === 'chapter') {
     const points = read(K.points);
     points.filter(p => p.deletedAt && (p.chapterId === data.id || p.taskId === data.id))
@@ -440,6 +570,16 @@ export function restoreRecycleChild(recycleItemId, kind, childId) {
     write(K.points, points);
     return true;
   }
+
+  if (kind === 'pdf') {
+    const list = read(K.folderPdfs);
+    const rec = list.find(x => x.id === childId && x.deletedAt);
+    if (!rec) return false;
+    rec.folderId = ensureLiveTask(rec.folderId);
+    rec.deletedAt = null;
+    write(K.folderPdfs, list);
+    return true;
+  }
   return false;
 }
 
@@ -468,6 +608,14 @@ export function purgeRecycleChild(recycleItemId, kind, childId) {
     doomed = points.filter(p => p.chapterId === childId || p.taskId === childId).map(p => p.id);
   } else if (kind === 'point') {
     doomed = [childId];
+  } else if (kind === 'pdf') {
+    const list = read(K.folderPdfs);
+    const rec = list.find(x => x.id === childId);
+    if (!rec) return false;
+    write(K.folderPdfs, list.filter(x => x.id !== childId));
+    purgePdfBlobIfOrphan(rec.pdfId);
+    cleanOrphanImages();
+    return true;
   } else {
     return false;
   }
@@ -504,41 +652,103 @@ export function createTask(patch) {
   return t;
 }
 
-// 包含兜底逻辑 + 附件字段
+// 【已废弃章节层】保留函数名做兼容：等价于在指定文件夹下新建一个子文件夹（无限嵌套）。
+// 返回值仍是 { id, taskId, name }，老调用方拿 .id 当归属 ID 用也不会出错。
 export function createChapter(patch) {
   const tasks = getTasks();
+  let parentId = patch.taskId || null;
+  if (!parentId || !tasks.some(t => t.id === parentId)) parentId = null;
 
-  //如果没有指定任务，或指定的任务不存在
-  if (!patch.taskId || !tasks.some(t => t.id === patch.taskId)) {
-    if (tasks.length === 0) {
-      // 如果连一个任务都没有，自动建一个默认任务
-      const defaultTaskId = uuid();
-      const newTask = { id: defaultTaskId, name: '默认任务', order: 0, createdAt: now(), updatedAt: now(), imageIds: [], pdfFiles: [] };
-      write(K.tasks, [...tasks, newTask]);
-      patch.taskId = defaultTaskId;
-    } else {
-      // 如果有任务，默认放到第一个任务下
-      patch.taskId = tasks[0].id;
-    }
-  }
-
-  const list = read(K.chapters);
-  const c = {
-    id: uuid(),
-    taskId: patch.taskId,
-    name: patch.name || '未命名',
-    book: patch.book || '',
-    part: patch.part || '',
+  const t = createTask({
+    name: patch.name || '未命名文件夹',
+    parentId,
     note: patch.note || '',
-    imageIds: [], //确保附件字段存在
-    pdfFiles: [], //确保附件字段存在
-    order: list.filter(x => x.taskId === patch.taskId && !x.deletedAt).length,
-    createdAt: now(),
-    updatedAt: now(),
-  };
-  list.push(c);
-  write(K.chapters, list);
-  return c;
+  });
+  return { id: t.id, taskId: parentId, name: t.name, createdAt: t.createdAt, updatedAt: t.updatedAt };
+}
+
+// ============ 一次性迁移：章节层 → 子文件夹 ============
+// 旧模型：文件夹(task) → 章节(chapter) → 卡片(point)
+// 新模型：文件夹(task, 可无限嵌套 parentId) → 卡片(point)
+// 迁移把每个章节原样转成「其父文件夹下的子文件夹」，卡片归属改写到新文件夹，
+// 并把回收站里的「章节」条目转成「文件夹」条目。跑完 kg_chapters 恒为空。
+export function migrateChaptersToFolders() {
+  let chapters = [];
+  try { chapters = JSON.parse(localStorage.getItem(K.chapters) || '[]'); } catch (_) { chapters = []; }
+  if (!Array.isArray(chapters) || chapters.length === 0) return 0;
+
+  const tasks = read(K.tasks);
+  const points = read(K.points);
+  const taskIds = new Set(tasks.map(t => t.id));
+  const map = new Map();       // 章节 id → 新文件夹 id
+  let created = 0;
+
+  // 按父文件夹分组，保持同级的 order 顺序
+  const byParent = new Map();
+  chapters.forEach(c => {
+    const key = (c.taskId && taskIds.has(c.taskId)) ? c.taskId : '__root__';
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(c);
+  });
+
+  byParent.forEach((list, key) => {
+    list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const parentId = key === '__root__' ? null : key;
+    const base = tasks.filter(t => !t.deletedAt && (t.parentId || null) === parentId).length;
+
+    list.forEach((c, i) => {
+      const nid = uuid();
+      map.set(c.id, nid);
+      const nt = {
+        id: nid,
+        name: c.name || '未命名文件夹',
+        note: c.note || '',
+        parentId,
+        imageIds: Array.isArray(c.imageIds) ? c.imageIds : [],
+        pdfFiles: Array.isArray(c.pdfFiles) ? c.pdfFiles : [],
+        attachments: Array.isArray(c.attachments) ? c.attachments : [],
+        order: base + i,
+        createdAt: c.createdAt || now(),
+        updatedAt: now(),
+        migratedFromChapter: c.id,   // 留痕，便于排查
+      };
+      if (c.deletedAt) nt.deletedAt = c.deletedAt;
+      tasks.push(nt);
+      created++;
+    });
+  });
+
+  // 卡片归属改写到新文件夹（taskId 与 chapterId 同步镜像，兼容所有老读取路径）
+  let moved = 0;
+  points.forEach(p => {
+    let target = null;
+    if (p.chapterId && map.has(p.chapterId)) target = map.get(p.chapterId);
+    else if (p.taskId && map.has(p.taskId)) target = map.get(p.taskId); // 老 bug 把章节 id 写进了 taskId
+    if (target) {
+      p.taskId = target;
+      p.chapterId = target;
+      p.updatedAt = now();
+      moved++;
+    }
+  });
+
+  // 回收站：章节条目 → 文件夹条目
+  const bin = read(K.recycle);
+  let binFixed = 0;
+  bin.forEach(item => {
+    if (item.type !== 'chapter' || !item.payload) return;
+    item.type = 'task';
+    if (map.has(item.payload.id)) item.payload.id = map.get(item.payload.id);
+    item.payload.parentId = (item.payload.taskId && taskIds.has(item.payload.taskId)) ? item.payload.taskId : null;
+    delete item.payload.taskId;
+    binFixed++;
+  });
+
+  write(K.tasks, tasks);
+  write(K.points, points);
+  write(K.chapters, []);   // 章节层彻底清空，此后不再存在
+  if (binFixed) write(K.recycle, bin);
+  return created;
 }
 export function updateTask(id, patch) {
   const list = read(K.tasks);
@@ -571,6 +781,14 @@ export function deleteTask(id) {
     if (familyIds.has(p.taskId) || familyIds.has(p.chapterId) || chIds.has(p.chapterId)) p.deletedAt = stamp;
   });
   write(K.points, pts);
+
+  // 文件夹级 PDF 一并软删，避免删了文件夹还留着孤儿 PDF 条目
+  const fpdfs = read(K.folderPdfs);
+  let fpdfChanged = false;
+  fpdfs.forEach(x => {
+    if (!x.deletedAt && familyIds.has(x.folderId)) { x.deletedAt = stamp; fpdfChanged = true; }
+  });
+  if (fpdfChanged) write(K.folderPdfs, fpdfs);
 }
 
 export function mergeTasks(sourceIds, targetId, dedupe = false, newName = null, sortMode = 'keep') {
@@ -1481,23 +1699,9 @@ export function copyTask(taskId, targetParentId = null) {
   return true;
 }
 
+// 章节已废弃：按「复制文件夹（含卡片）」处理，老调用方无需改动
 export function copyChapter(chapterId) {
-  const chapters = read(K.chapters);
-  const points = read(K.points);
-
-  const chapter = chapters.find(c => c.id === chapterId);
-  if (!chapter) return false;
-
-  const chapterPoints = points.filter(p => p.chapterId === chapterId && !p.deletedAt);
-
-  const clipboardData = {
-    type: 'chapter',
-    chapter: JSON.parse(JSON.stringify(chapter)),
-    points: JSON.parse(JSON.stringify(chapterPoints))
-  };
-
-  localStorage.setItem('kg_clipboard_copy', JSON.stringify(clipboardData));
-  return true;
+  return copyTask(chapterId, null);
 }
 
 export function pasteData(targetId = null) {
@@ -1537,30 +1741,30 @@ export function pasteData(targetId = null) {
   }
 
   if (data.type === 'chapter') {
-    // 粘贴章节
-    let finalTaskId = targetId;
-    // 如果没指定粘贴到哪个任务，且原任务还在，就粘回原任务；否则建个新任务
-    if (!finalTaskId) {
-      if (tasks.some(t => t.id === data.chapter.taskId)) {
-        finalTaskId = data.chapter.taskId;
-      } else {
-        const fallbackTaskId = uuid();
-        tasks.push({ id: fallbackTaskId, name: '未分类任务', order: tasks.length, createdAt: now(), updatedAt: now() });
-        write(K.tasks, tasks);
-        finalTaskId = fallbackTaskId;
-      }
+    // 旧剪贴板里的「章节」：按子文件夹粘贴（章节层已废弃，不再写 kg_chapters）
+    let finalParentId = targetId;
+    if (!finalParentId) {
+      const origParent = data.chapter.taskId;
+      finalParentId = tasks.some(t => t.id === origParent && !t.deletedAt) ? origParent : null;
     }
 
-    const newCid = uuid();
-    chapters.push({ ...data.chapter, id: newCid, taskId: finalTaskId, name: `${data.chapter.name} (副本)`, order: chapters.filter(c => c.taskId === finalTaskId).length, createdAt: now(), updatedAt: now() });
-
-    data.points.forEach(p => {
-      points.push({ ...p, id: uuid(), chapterId: newCid, createdAt: now(), updatedAt: now() });
+    const newFolderId = uuid();
+    tasks.push({
+      id: newFolderId,
+      name: `${data.chapter.name || '未命名文件夹'} (副本)`,
+      parentId: finalParentId,
+      imageIds: [], pdfFiles: [], attachments: [],
+      order: tasks.filter(t => !t.deletedAt && (t.parentId || null) === (finalParentId || null)).length,
+      createdAt: now(), updatedAt: now(),
     });
 
-    write(K.chapters, chapters);
+    data.points.forEach(p => {
+      points.push({ ...p, id: uuid(), taskId: newFolderId, chapterId: newFolderId, createdAt: now(), updatedAt: now() });
+    });
+
+    write(K.tasks, tasks);
     write(K.points, points);
-    return { success: true, msg: '章节已粘贴（含知识点）' };
+    return { success: true, msg: '文件夹已粘贴（含卡片）' };
   }
 
   return { success: false, msg: '未知的数据类型' };
@@ -1654,30 +1858,83 @@ export function normalizePointOwnership() {
   return migrated;
 }
 
-// ============ 全局兜底函数：获取合法的章节 ID（供 editPoint / chapter 等页面调用） ============
+// ============ 文件夹级 PDF：直接挂在文件夹下，不建卡片 ============
+// 存储：kg_folder_pdfs = [{ id, pdfId, folderId, name, pages, order, createdAt, updatedAt }]
+// 真正的文件体在 IndexedDB 的 pdfs 表（pdfId 指向它）。
+export function getFolderPdfs(folderId) {
+  const list = read(K.folderPdfs).filter(x => !x.deletedAt);
+  const scoped = folderId === undefined ? list : list.filter(x => x.folderId === folderId);
+  return scoped.sort((a, b) => (a.order || 0) - (b.order || 0));
+}
+
+export function getFolderPdf(id) {
+  return read(K.folderPdfs).find(x => x.id === id && !x.deletedAt) || null;
+}
+
+export function addFolderPdf(patch) {
+  const list = read(K.folderPdfs);
+  const folderId = patch.folderId || null;
+  const rec = {
+    id: uuid(),
+    pdfId: patch.pdfId,
+    folderId,
+    name: patch.name || '未命名 PDF',
+    pages: patch.pages || 0,
+    order: list.filter(x => x.folderId === folderId && !x.deletedAt).length,
+    createdAt: now(),
+    updatedAt: now(),
+  };
+  list.push(rec);
+  write(K.folderPdfs, list);
+  return rec;
+}
+
+export function updateFolderPdf(id, patch) {
+  const list = read(K.folderPdfs);
+  const rec = list.find(x => x.id === id);
+  if (!rec) return null;
+  Object.assign(rec, patch, { updatedAt: now() });
+  write(K.folderPdfs, list);
+  return rec;
+}
+
+// 软删除：保留回收站语义，便于以后恢复
+export function removeFolderPdf(id) {
+  const list = read(K.folderPdfs);
+  const rec = list.find(x => x.id === id);
+  if (!rec) return false;
+  rec.deletedAt = now();
+  write(K.folderPdfs, list);
+  return true;
+}
+
+// 删除 PDF：从文件夹摘掉，同时进回收站（30 天内可还原）。
+// 文件本体仍在 IndexedDB，只有「回收站里彻底删除 / 清空 / 过期清理」时才真删。
+export function deleteFolderPdf(id) {
+  const list = read(K.folderPdfs);
+  const i = list.findIndex(x => x.id === id && !x.deletedAt);
+  if (i < 0) return false;
+  const rec = list[i];
+  const folder = read(K.tasks).find(t => t.id === rec.folderId);
+
+  pushRecycle('pdf', {
+    ...rec,
+    folderName: folder ? (folder.name || '') : '',
+    pdfName: rec.name || ''
+  });
+
+  list.splice(i, 1);
+  write(K.folderPdfs, list);
+  return true;
+}
+
+// ============ 归属校验：只认「有效文件夹」，章节层已废弃 ============
+// 旧版会把文件夹 ID 转成章节 ID 甚至自动新建章节，正是"卡片建成却消失"的根源。
+// 现在只做校验：是有效（未删除）文件夹就原样返回，否则 null 交给调用方兜底。
 export function getValidChapterId(folderId) {
   if (!folderId) return null;
-
-  // 1. 传入的可能本身就是一个章节 ID（直接按 ID 查，比无参过滤可靠）
-  const direct = getChapter(folderId);
-  if (direct && !direct.deletedAt) return folderId;
-
-  // 2. 传入的是文件夹 ID：取它下面的默认章节
-  const chapters = getChapters(folderId);
-  if (chapters && chapters.length > 0) {
-    const defaultChapter = chapters.find(c => c.name === '默认' || c.name === '默认子模块' || c.name === '📁');
-    if (defaultChapter) return defaultChapter.id;
-    return chapters[0].id;
-  }
-
-  // 3. 文件夹确实存在但还没有任何章节：当场建一个默认章节并返回
-  if (getTasks().some(t => t.id === folderId)) {
-    const newChap = createChapter({ name: '默认', taskId: folderId });
-    return newChap ? newChap.id : null;
-  }
-
-  // 4. 文件夹不存在（数据异常）：返回 null 由调用方兜底，避免创建脏数据
-  return null;
+  const t = getTask(folderId);
+  return (t && !t.deletedAt) ? folderId : null;
 }
 
 // 挂载到全局，供非模块环境调用

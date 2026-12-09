@@ -98,12 +98,56 @@ export function missingLibMsg(winName) {
 }
 
 // ============ OCR 离线包装 ============
-// tesseract.js v5 的 recognize 第二/三参不传路径时会去 CDN 取 worker 与语言包，
-// 离线必挂。所有 OCR 调用统一改走 ocrRecognize()。
+// tesseract.js v5 的默认路径全部指向 cdn.jsdelivr.net（worker 脚本、core wasm、语言包）。
+// 国内直连 cdn.jsdelivr.net 经常整段不通：worker 里的 importScripts 失败 →
+// worker.onerror → tesseract 内部 reject(event.message)，抛出来是个字符串，
+// 于是 err.message 是 undefined，UI 只能显示「识别引擎报错: undefined」。
+// 这里把三条路径都固定到实测国内可直连的源：
+//   worker → cdnjs（和主库同一个 CDN，页面既然能加载 tesseract，这个就一定通）
+//   core   → npmmirror（tesseract.js-core 5.1.1，约 3.9MB）
+//   lang   → jsdelivr 的 gcore 节点（4.0.0_best_int，中文 1.7MB / 英文 2.9MB）
+// 第二个源是 jsdelivr 的 testingcf 节点，仅当 worker 级失败时换源重试一次。
+const OCR_SOURCES = [
+  {
+    workerPath: 'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/worker.min.js',
+    corePath: 'https://registry.npmmirror.com/tesseract.js-core/5.1.1/files',
+    langPath: 'https://gcore.jsdelivr.net/gh/naptha/tessdata@gh-pages/4.0.0_best_int',
+  },
+  {
+    workerPath: 'https://testingcf.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
+    corePath: 'https://testingcf.jsdelivr.net/npm/tesseract.js-core@5.1.1',
+    langPath: 'https://testingcf.jsdelivr.net/gh/naptha/tessdata@gh-pages/4.0.0_best_int',
+  },
+];
+
+/** tesseract 的 worker 报错 reject 的是一个字符串（event.message），必须兼容成可读文本 */
+export function ocrErrText(e) {
+  if (e === null || e === undefined) return '识别引擎没有返回错误信息，通常是 worker 脚本没加载成功（CDN 不通）';
+  if (typeof e === 'string') return e;
+  if (e.message) return e.message;
+  try { return JSON.stringify(e); } catch (_) { return String(e); }
+}
+
 export async function ocrRecognize(input, langs = 'chi_sim+eng', extraOptions = {}) {
   const c = checkLib('Tesseract');
   if (!c.ok) throw new Error(c.hint);
-  return window.Tesseract.recognize(input, langs, {
-    ...extraOptions,             // logger 等原参数照旧透传
-  });
+
+  let last = null;
+  for (let i = 0; i < OCR_SOURCES.length; i++) {
+    const src = OCR_SOURCES[i];
+    try {
+      return await window.Tesseract.recognize(input, langs, {
+        ...src,
+        ...extraOptions,             // logger 等原参数照旧透传（同名 key 以调用方为准）
+      });
+    } catch (e) {
+      last = e;
+      const text = ocrErrText(e);
+      // 只有 worker / 脚本 / 网络级失败值得换源；图片解码失败换源也没用
+      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata/i.test(text);
+      console.warn(`[OCR] 源 ${i + 1} 失败：${text}`);
+      if (!retryable) break;
+    }
+  }
+  throw new Error(ocrErrText(last));
 }

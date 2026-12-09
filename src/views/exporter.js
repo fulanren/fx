@@ -4,32 +4,44 @@ import { getImageCached } from '../db.js';
 import { fmtDate } from '../utils/date.js';
 
 // ============ 收集数据 ============
+// 章节层已废弃：导出仍沿用内部的「分组」结构，但分组单元就是文件夹本身。
+// 做法是把文件夹树映射成伪分组 { id: 文件夹id, name: 文件夹名 }，
+// 由于卡片的 chapterId 与 taskId 互为镜像，下游按 chapterId 分组天然成立，报表层级完整保留。
+function folderTreeOf(rootId) {
+  const all = store.getTasks();
+  const ids = new Set([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    all.forEach(t => {
+      if (t.parentId && ids.has(t.parentId) && !ids.has(t.id)) { ids.add(t.id); changed = true; }
+    });
+  }
+  return all.filter(t => ids.has(t.id));
+}
+
 async function collectData(scope, id) {
   if (scope === 'point') {
     const p = store.getPoint(id);
     if (!p) return null;
-    const ch = store.getChapter(p.chapterId);
-    const task = ch ? store.getTask(ch.taskId) : null;
-    return { task, chapter: ch, points: [p] };
+    const folder = store.getTask(p.taskId || p.chapterId) || null;
+    const parent = folder && folder.parentId ? store.getTask(folder.parentId) : null;
+    return { task: parent || folder, chapter: folder, chapters: [], points: [p] };
   }
-  if (scope === 'chapter') {
-    const ch = store.getChapter(id);
-    if (!ch) return null;
-    const task = store.getTask(ch.taskId);
-    return { task, chapter: ch, points: store.getPoints(ch.id) };
-  }
-  if (scope === 'task') {
-    const task = store.getTask(id);
-    if (!task) return null;
-    const chapters = store.getChapters(task.id);
-    const allPoints = [];
-    chapters.forEach(c => {
-      const pts = store.getPoints(c.id);
-      pts.forEach(p => allPoints.push({ ...p, _chapterName: c.name }));
-    });
-    return { task, chapters, points: allPoints };
-  }
-  return null;
+
+  // 'chapter'（旧调用）/ 'task' 统一按「文件夹（含全部子文件夹）」处理
+  const folder = store.getTask(id);
+  if (!folder) return null;
+  const parent = folder.parentId ? store.getTask(folder.parentId) : null;
+  const tree = folderTreeOf(folder.id).sort((a, b) => (a.order || 0) - (b.order || 0));
+
+  const chapters = tree.map(f => ({ id: f.id, name: f.name, book: '', part: '' }));
+  const points = [];
+  tree.forEach(f => {
+    (store.getPoints(f.id) || []).forEach(p => points.push({ ...p, chapterId: f.id, _folderName: f.name }));
+  });
+  // task 置空：标题完全由各文件夹的「## 文件夹」承担，避免同一名字打两遍标题
+  return { task: null, rootFolder: folder, parentFolder: parent, chapters, points };
 }
 
 // ============ 收集图片 ============
@@ -52,7 +64,7 @@ async function collectImages(points) {
 function toMarkdown(data, images) {
   const lines = [];
   if (data.task) {
-    lines.push(`# 任务：${data.task.name}`);
+    lines.push(`# 文件夹：${data.task.name}`);
     if (data.task.note) lines.push(`> ${data.task.note}`);
     lines.push('');
   }
@@ -65,7 +77,7 @@ function toMarkdown(data, images) {
   });
 
   chapters.forEach(ch => {
-    lines.push(`## 章节：${ch.name}`);
+    lines.push(`## 文件夹：${ch.name}`);
     if (ch.book) lines.push(`- 书籍：${ch.book}`);
     if (ch.part) lines.push(`- 页码：${ch.part}`);
     if (ch.note) lines.push(`- 备注：${ch.note}`);
@@ -131,7 +143,7 @@ hr{border:none;border-top:1px dashed #ddd;margin:16px 0}
 export function toPlainText(data) {
   const lines = [];
   if (data.task) {
-    lines.push(`任务：${data.task.name}`);
+    lines.push(`文件夹：${data.task.name}`);
     if (data.task.note) lines.push(`备注：${data.task.note}`);
     lines.push('');
   }
@@ -143,7 +155,7 @@ export function toPlainText(data) {
   });
 
   chapters.forEach(ch => {
-    lines.push(`【章节】${ch.name}`);
+    lines.push(`【文件夹】${ch.name}`);
     if (ch.book) lines.push(`书籍：${ch.book}`);
     if (ch.part) lines.push(`页码：${ch.part}`);
     lines.push('');
@@ -356,16 +368,21 @@ export async function exportFullBackup(options = {}) {
     zip.file('data.json', JSON.stringify(data, null, 2));
   }
 
+  // 清单按「文件夹树」递归输出（章节层已废弃，文件夹可无限嵌套）
   const readmeLines = ['考公复习系统备份清单', `导出时间：${new Date().toLocaleString()}`, ''];
-  (data.tasks || []).forEach(t => {
-    readmeLines.push(`任务：${t.name}`);
-    (data.chapters || []).filter(c => c.taskId === t.id).forEach(c => {
-      readmeLines.push(`  章节：${c.name}`);
-      (data.points || []).filter(p => p.chapterId === c.id).forEach(p => {
-        readmeLines.push(`    知识点：${(p.content || '').slice(0, 30)}`);
+  const tasksById = new Map((data.tasks || []).map(t => [t.id, t]));
+  const cardCountOf = (fid) => (data.points || []).filter(p => !p.deletedAt && (p.taskId === fid || p.chapterId === fid)).length;
+  const walkFolders = (parentId, depth) => {
+    (data.tasks || [])
+      .filter(t => !t.deletedAt && (t.parentId || null) === (parentId || null))
+      .sort((a, b) => (a.order || 0) - (b.order || 0))
+      .forEach(t => {
+        const pad = '  '.repeat(depth);
+        readmeLines.push(`${pad}文件夹：${t.name}（${cardCountOf(t.id)} 张卡片）`);
+        walkFolders(t.id, depth + 1);
       });
-    });
-  });
+  };
+  walkFolders(null, 0);
   zip.file('readme.txt', readmeLines.join('\n'));
 
   const { dbAll } = await import('../db.js');
@@ -403,50 +420,37 @@ export async function exportFullBackup(options = {}) {
     zip.file('paper.json', JSON.stringify(paperData));
   }
 
+  // 每个文件夹单独导出一份（含其直属卡片；子文件夹会各自单独导出，层级路径进文件名）
+  const folderPathOf = (t) => {
+    const names = [];
+    let cur = t, guard = 0;
+    while (cur && guard++ < 50) { names.unshift(cur.name || '未命名'); cur = cur.parentId ? tasksById.get(cur.parentId) : null; }
+    return names.join('_');
+  };
+  const perFolder = (data.tasks || [])
+    .filter(t => !t.deletedAt)
+    .map(t => ({ folder: t, points: (data.points || []).filter(p => !p.deletedAt && (p.taskId === t.id || p.chapterId === t.id)) }))
+    .filter(x => x.points.length > 0);
+
+  const dateStr = new Date().toISOString().slice(0, 10);
+
   if (includeExports) {
-    for (const task of (data.tasks || [])) {
-      const chapters = (data.chapters || []).filter(c => c.taskId === task.id);
-      const points = [];
-      chapters.forEach(c => {
-        (data.points || []).filter(p => p.chapterId === c.id).forEach(p => points.push(p));
-      });
-      if (points.length === 0) continue;
-
-      const taskData = { task, chapters, points };
-      const safeTask = task.name.replace(/[\\/:*?"<>|]/g, '_');
-      const dateStr = new Date().toISOString().slice(0, 10);
-
-      zip.file(`exports/${safeTask}_${dateStr}.md`, toMarkdown(taskData, []));
-      zip.file(`exports/${safeTask}_${dateStr}.txt`, toPlainText(taskData));
-      zip.file(`exports/${safeTask}_${dateStr}.html`, toHtml(taskData, []));
-      zip.file(`exports/${safeTask}_${dateStr}_打印版.html`, await buildPrintHtml(taskData, [], { includeImages: false }));
-
-      chapters.forEach(ch => {
-        const chPoints = points.filter(p => p.chapterId === ch.id);
-        if (chPoints.length === 0) return;
-        const chData = { task, chapter: ch, points: chPoints };
-        const safeCh = ch.name.replace(/[\\/:*?"<>|]/g, '_');
-        zip.file(`exports/${safeTask}_${safeCh}_${dateStr}.md`, toMarkdown(chData, []));
-        zip.file(`exports/${safeTask}_${safeCh}_${dateStr}.txt`, toPlainText(chData));
-      });
+    for (const { folder, points } of perFolder) {
+      const taskData = { task: null, chapters: [{ id: folder.id, name: folder.name }], points };
+      const safeName = folderPathOf(folder).replace(/[\\/:*?"<>|]/g, '_');
+      zip.file(`exports/${safeName}_${dateStr}.md`, toMarkdown(taskData, []));
+      zip.file(`exports/${safeName}_${dateStr}.txt`, toPlainText(taskData));
+      zip.file(`exports/${safeName}_${dateStr}.html`, toHtml(taskData, []));
+      zip.file(`exports/${safeName}_${dateStr}_打印版.html`, await buildPrintHtml(taskData, [], { includeImages: false }));
     }
   }
 
   if (includePdf) {
-    for (const task of (data.tasks || [])) {
-      const chapters = (data.chapters || []).filter(c => c.taskId === task.id);
-      const points = [];
-      chapters.forEach(c => {
-        (data.points || []).filter(p => p.chapterId === c.id).forEach(p => points.push(p));
-      });
-      if (points.length === 0) continue;
-
-      const taskData = { task, chapters, points };
-      const safeTask = task.name.replace(/[\\/:*?"<>|]/g, '_');
-      const dateStr = new Date().toISOString().slice(0, 10);
-
+    for (const { folder, points } of perFolder) {
+      const taskData = { task: null, chapters: [{ id: folder.id, name: folder.name }], points };
+      const safeName = folderPathOf(folder).replace(/[\\/:*?"<>|]/g, '_');
       const printHtml = await buildPrintHtml(taskData, [], { includeImages: false });
-      zip.file(`pdf/${safeTask}_${dateStr}_打印版.html`, printHtml);
+      zip.file(`pdf/${safeName}_${dateStr}_打印版.html`, printHtml);
     }
   }
 
@@ -489,7 +493,7 @@ export async function importFullBackup(file, mode = 'merge', onProgress = null) 
   }
   function normalizeChapter(c) {
     const base = {
-      id: c.id, taskId: c.taskId, name: c.name || '未命名章节',
+      id: c.id, taskId: c.taskId, name: c.name || '未命名文件夹',
       book: c.book || '', part: c.part || '', note: c.note || '',
       imageIds: Array.isArray(c.imageIds) ? c.imageIds : [],
       pdfFiles: Array.isArray(c.pdfFiles) ? c.pdfFiles : [],
@@ -564,26 +568,46 @@ export async function importFullBackup(file, mode = 'merge', onProgress = null) 
     stats.chapters = incomingChapters.length;
   }
 
+  // 旧备份里的「章节」立刻转成子文件夹（章节层已废弃），避免导入后出现两层结构
+  try {
+    const migrated = store.migrateChaptersToFolders();
+    if (migrated > 0) console.log(`[import] 备份中的章节已转为子文件夹：${migrated} 个`);
+  } catch (e) { console.warn('[import] 章节迁移失败：', e && e.message); }
+
   // 【进度】每导入一个章节调一次
   for (let i = 0; i < (mode === 'overwrite' ? normalizedChapters.length : incomingChapters.length); i++) {
     report('导入章节');
   }
 
-  const finalChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]');
-  const finalChapterIds = new Set(finalChapters.map(c => c.id));
+  // 归属校验只看文件夹（章节层已不存在）
+  const allFolders = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
+  const finalFolderIds = new Set(allFolders.map(t => t.id));
+  // 旧章节 id → 迁移后的新文件夹 id（migrateChaptersToFolders 会留下 migratedFromChapter 痕迹）
+  const chapterToFolder = new Map();
+  allFolders.forEach(t => { if (t.migratedFromChapter) chapterToFolder.set(t.migratedFromChapter, t.id); });
+
+  const ownedByFolder = (p) => {
+    const owner = p.taskId || p.chapterId;
+    return !owner || finalFolderIds.has(owner);
+  };
   const existingPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
   const existingPointIds = new Set(existingPoints.map(p => p.id));
 
-  const normalizedPoints = (data.points || []).map(normalizePoint);
+  const normalizedPoints = (data.points || []).map(normalizePoint).map(p => {
+    // 备份里的卡片若还挂在旧章节上，这里就地改写到对应文件夹
+    const mapped = chapterToFolder.get(p.chapterId);
+    if (mapped) { p.taskId = mapped; p.chapterId = mapped; }
+    return p;
+  });
   const pointsToImport = normalizedPoints.filter(p => !existingPointIds.has(p.id));
   const validPoints = [];
   pointsToImport.forEach(p => {
-    if (finalChapterIds.has(p.chapterId)) validPoints.push(p);
+    if (ownedByFolder(p)) validPoints.push(p);
     else stats.skippedPoints++;
   });
 
   if (mode === 'overwrite') {
-    const overwritePoints = normalizedPoints.filter(p => finalChapterIds.has(p.chapterId));
+    const overwritePoints = normalizedPoints.filter(ownedByFolder);
     localStorage.setItem('kg_points', JSON.stringify(overwritePoints));
     stats.points = overwritePoints.length;
   } else {

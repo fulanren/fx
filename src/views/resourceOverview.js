@@ -29,13 +29,9 @@ export async function renderResourceOverview() {
     const allPdfs = await dbAll('pdfs');
     const imgMap = new Map(allImages.map(i => [i.id, i]));
     const pdfMap = new Map(allPdfs.map(p => [p.id, p]));
-    // —— 原逻辑只遍历「任务→章节→知识点」，会漏掉直接挂在任务下、
-    //    没有章节的知识点（你的卡片正是这种情况，导致列表为空）。
-    //    改为直接读全量知识点，再用 taskId / chapterId 反查归属。——
+    // 章节层已废弃：直接读全量卡片，用 taskId 反查所属文件夹（支持无限嵌套路径）
     const tasks = store.getTasks();
     const taskMap = new Map(tasks.map(t => [t.id, t]));
-    const chapterMap = new Map();
-    tasks.forEach(t => { (store.getChapters(t.id) || []).forEach(c => chapterMap.set(c.id, c)); });
     const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
 
     // 任务即文件夹：用 kg_tasks 的 parentId 向上拼出「任务名路径」作为文件夹层级（如 1/2）
@@ -66,10 +62,9 @@ export async function renderResourceOverview() {
     }
 
     allPoints.forEach(point => {
-        const task = taskMap.get(point.taskId);
-        const chapter = chapterMap.get(point.chapterId);
-        const taskName = task ? (task.name || task.id) : '未归属任务';
-        const chapterName = chapter ? (chapter.name || '') : '';
+        const task = taskMap.get(point.taskId) || taskMap.get(point.chapterId);
+        const taskName = task ? (task.name || task.id) : '未归属文件夹';
+        const chapterName = '';
         // 维度A：卡片所属文件夹 = 该卡片 taskId 对应任务的名路径（用 parentId 拼出，如 1/2）
         const pointFolder = taskPathMap.get(point.taskId) || '';
         const _startIdx = allFiles.length;
@@ -272,7 +267,7 @@ export async function renderResourceOverview() {
         return {
             生成时间: new Date().toLocaleString('zh-CN'),
             统计: { 附件总数: allFiles.length, 图片数: allFiles.filter(f => f.type === 'img').length, PDF数: allFiles.filter(f => f.type === 'pdf').length, 内容丢失数: lostCount },
-            附件: allFiles.map(f => ({ 类型: f.type === 'pdf' ? 'PDF' : '图片', 名称: f.rec.name || f.rec.pdfName || '未命名', 内容状态: f.rec.lost ? '已丢失(仅关联)' : '正常', 所属卡片文件夹: f.pointFolder || '（未分组）', 卡片内文件夹: f.fileGroup || '（未分组）', 所属卡片: f.pointContent || '（空卡片）', 任务: f.taskName, 章节: f.chapterName || '（无章节）' }))
+            附件: allFiles.map(f => ({ 类型: f.type === 'pdf' ? 'PDF' : '图片', 名称: f.rec.name || f.rec.pdfName || '未命名', 内容状态: f.rec.lost ? '已丢失(仅关联)' : '正常', 所属卡片文件夹: f.pointFolder || '（未分组）', 卡片内文件夹: f.fileGroup || '（未分组）', 所属卡片: f.pointContent || '（空卡片）', 文件夹: f.taskName }))
         };
     }
     function downloadText(filename, content, mime) {
@@ -307,8 +302,8 @@ export async function renderResourceOverview() {
         await saveAs('资源总览_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(buildOverviewData(), null, 2), 'application/json;charset=utf-8', 'application/json', ['.json'], 'JSON 文件');
     }
     async function exportCSV() {
-        const rows = [['类型', '名称', '内容状态', '所属卡片文件夹', '卡片内文件夹', '所属卡片', '任务', '章节']];
-        allFiles.forEach(f => rows.push([f.type === 'pdf' ? 'PDF' : '图片', f.rec.name || f.rec.pdfName || '未命名', f.rec.lost ? '已丢失(仅关联)' : '正常', f.pointFolder || '（未分组）', f.fileGroup || '（未分组）', String(f.pointContent || '').replace(/\s+/g, ' '), f.taskName || '', f.chapterName || '（无章节）']));
+        const rows = [['类型', '名称', '内容状态', '所属卡片文件夹', '卡片内文件夹', '所属卡片', '文件夹']];
+        allFiles.forEach(f => rows.push([f.type === 'pdf' ? 'PDF' : '图片', f.rec.name || f.rec.pdfName || '未命名', f.rec.lost ? '已丢失(仅关联)' : '正常', f.pointFolder || '（未分组）', f.fileGroup || '（未分组）', String(f.pointContent || '').replace(/\s+/g, ' '), f.taskName || '']));
         const csv = '\uFEFF' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
         await saveAs('资源总览_' + new Date().toISOString().slice(0, 10) + '.csv', csv, 'text/csv;charset=utf-8', 'text/csv', ['.csv'], 'CSV 文件');
     }
@@ -607,7 +602,7 @@ export async function renderResourceOverview() {
             return;
         }
         if (item.type === 'pdf') {
-            navigate(`#/pdf-viewer/${item.id}?pointId=${item.pointId}`);
+            navigate(`#/pdf-viewer/${item.id}?pointId=${item.pointId || ''}&returnUrl=${encodeURIComponent('#/resources')}`);
         } else {
             navigate(`#/annotate/${item.id}?pointId=${item.pointId}`);
         }
@@ -635,7 +630,7 @@ export async function renderResourceOverview() {
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '类型' }), el('span', { text: typeText })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '大小' }), el('span', { text: sizeText })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '尺寸/页数' }), el('span', { text: dimensionText })]),
-                    el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '关联章节' }), el('span', { text: `${item.taskName} - ${item.chapterName}`, style: { maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })]),
+                    el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '所属文件夹' }), el('span', { text: item.taskName || '（未归属）', style: { maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '创建时间' }), el('span', { text: item.rec.createdAt ? new Date(item.rec.createdAt).toLocaleString() : '未知' })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '所属卡片文件夹' }), el('span', { text: item.pointFolder || '（未分组）', style: { fontWeight: '600' } })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '卡片内文件夹' }), el('span', { text: item.fileGroup || '（未分组）' })]),

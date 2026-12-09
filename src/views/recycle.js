@@ -4,7 +4,8 @@ import { fmtDate, daysBetween } from '../utils/date.js';
 import { confirmBox } from '../ui/confirm.js';
 import { toastSuccess } from '../ui/toast.js';
 
-const TYPE_LABEL = { task: '任务', chapter: '章节', point: '知识点', image: '图片', composite: '合成图', attachment: '附件' };
+// 章节层已废弃：历史条目统一按「文件夹」展示
+const TYPE_LABEL = { task: '文件夹', chapter: '文件夹', point: '卡片', pdf: 'PDF', image: '图片', composite: '合成图', attachment: '附件' };
 
 let multiMode = false;
 const selected = new Set();
@@ -198,7 +199,7 @@ export function renderRecycle() {
   }
 
   // ===== 分组渲染 =====
-  const groups = { task: [], chapter: [], point: [], image: [], composite: [], attachment: [] };
+  const groups = { task: [], chapter: [], point: [], pdf: [], image: [], composite: [], attachment: [] };
   filtered.forEach(i => { (groups[i.type] || (groups[i.type] = [])).push(i); });
 
   for (const [type, items] of Object.entries(groups)) {
@@ -298,7 +299,7 @@ export function renderRecycle() {
               checked: isSelected,
               style: { margin: 0, pointerEvents: 'none' },
               readOnly: true
-            }) : el('span', { text: type === 'point' ? '📄' : (type === 'task' ? '📁' : '🖼️'), style: { fontSize: '14px', opacity: '0.6' } }),
+            }) : el('span', { text: type === 'point' ? '📄' : (type === 'pdf' ? '📕' : (type === 'task' ? '📁' : '🖼️')), style: { fontSize: '14px', opacity: '0.6' } }),
             el('span', { text: titleText, style: { fontSize: '13px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
           ]),
 
@@ -397,8 +398,8 @@ export function renderRecycle() {
             childItems.forEach(ch => {
               const key = childKey(ch);
               const isPicked = picked.has(key);
-              const chIcon = ch.kind === 'point' ? '📄' : (ch.kind === 'chapter' ? '📂' : '📁');
-              const chKindLabel = ch.kind === 'point' ? '卡片' : (ch.kind === 'chapter' ? '章节' : '文件夹');
+              const chIcon = ch.kind === 'point' ? '📄' : (ch.kind === 'pdf' ? '📕' : '📁');
+              const chKindLabel = ch.kind === 'point' ? '卡片' : (ch.kind === 'pdf' ? 'PDF' : '文件夹');
               childBox.appendChild(el('div', {
                 style: {
                   display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0',
@@ -512,7 +513,7 @@ function recycleCard(item) {
     pathInfo = folderName ? `📂 ${folderName} › 📎 ${entityName}` : (entityName ? `📄 所属卡片：${entityName}` : '');
   } else {
     title = p.name || p.content || p.id || '未知项目';
-    icon = item.type === 'chapter' ? '📁' : (item.type === 'task' ? '✅' : '📄');
+    icon = item.type === 'task' ? '📁' : (item.type === 'chapter' ? '📁' : '📄');
   }
 
   const remain = Math.max(0, 30 - daysBetween(item.deletedAt, new Date().toISOString()));

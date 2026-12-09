@@ -180,10 +180,12 @@ function getCustomColors() {
 const MODULES = [
   { key: 'kg_tasks', label: '📁 文件夹（结构）' },
   { key: 'kg_points', label: '💡 知识点（含笔记）' },
-  { key: 'kg_outlines', label: '📋 大纲与书签（PDF/DOC/ZIP 通用）' },
+  { key: 'kg_folder_pdfs', label: '📕 文件夹里的 PDF（含文件本体）' },
+  { key: 'kg_custom_outlines', label: '📋 自定义大纲（层级）' },
+  { key: 'kg_outlines', label: '📋 大纲与书签' },
   { key: 'kg_tags', label: '🏷️ 全局标签' },
-  { key: 'images', label: '🖼️ 图片（含笔迹）' },
-  { key: 'files', label: '📁 文档附件（PDF/DOC/ZIP）' },
+  { key: 'images', label: '🖼️ 图片（含笔迹/卡片内 PDF）' },
+  { key: 'files', label: '📎 其它附件（DOC/ZIP）' },
   { key: 'kg_inbox', label: '📬 速记收件箱' },
   { key: 'kg_settings', label: '⚙️ 系统设置' },
 ];
@@ -581,7 +583,7 @@ export function renderSettings() {
             const chapters = pick(data.kg_chapters) || [];
             const points = pick(data.kg_points) || [];
 
-            if (!confirm(`⚠️ 确定要恢复到上次上传前的状态吗？\n\n快照包含：\n· 任务 ${tasks.length} 个\n· 章节 ${chapters.length} 个\n· 知识点 ${points.length} 个\n\n（大纲/书签/胶带/纸张不在快照内，不会被改动）`)) return;
+            if (!confirm(`⚠️ 确定要恢复到上次上传前的状态吗？\n\n快照包含：\n· 文件夹 ${tasks.length} 个\n· 卡片 ${points.length} 个\n\n（大纲/书签/胶带/纸张不在快照内，不会被改动）`)) return;
 
             // 覆盖前先把“当前状态”再存一份，防止恢复错也回不去
             const currentBackup = {
@@ -728,7 +730,7 @@ async function syncWebDAV(action) {
       const cloudTime = new Date(backupData.timestamp || Date.now()).toLocaleString();
       const localPointCount = JSON.parse(localStorage.getItem('kg_points') || '[]').length;
 
-      if (!confirm(`⚠️ 发现云端备份：\n时间：${cloudTime}\n云端知识点：${cloudPoints.length} 个\n本地知识点：${localPointCount} 个\n\n确定要覆盖本地数据吗？（此操作不可逆，但覆盖前会自动生成一份本地安全快照）`)) {
+      if (!confirm(`⚠️ 发现云端备份：\n时间：${cloudTime}\n云端卡片：${cloudPoints.length} 个\n本地卡片：${localPointCount} 个\n\n确定要覆盖本地数据吗？（此操作不可逆，但覆盖前会自动生成一份本地安全快照）`)) {
         return;
       }
 

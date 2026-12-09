@@ -18,7 +18,16 @@ import { renderColorPicker } from '../ui/colorPicker.js';
 import { ensurePdfJs } from '../utils/deps.js';
 import { attachLongPressTooltip, TOOLS, DEFAULT_TOP_BAR_CONFIG, DEFAULT_MODE_BAR_CONFIG, getModeBarConfig, DEFAULT_LAYER_ORDER } from './annotatorShared.js';
 import { openTextLinkModal } from './annotatorTextLink.js';
-export { putImageCached } from './annotatorShared.js';
+import { openAnnotatorPdfPanel, closeAnnotatorPdfPanel } from './annotatorPdfPanel.js';
+import { openPdfContinuousScroll, closePdfContinuousScroll } from './annotatorPdfScroll.js';
+import { openPdfPageOps } from './pdfPageOps.js';
+import { EYE_MODES, getEyeMode, setEyeMode, applyEyeBackground, applyEyeTint } from './annotatorEye.js';
+// 标注页无痕翻页：翻页前把当前画面冻结成快照，盖住重建过程；新页就绪后自动撤掉
+const PAGE_FREEZE_ID = 'kg_pdf_page_freeze';
+function removePageFreeze() {
+  try { const f = document.getElementById(PAGE_FREEZE_ID); if (f) f.remove(); } catch (e) { }
+}
+
 window.__isEditingText = false;
 let lastTextClickTime = 0; let lastTextClickId = null;
 let paperStrokeSelected = null;
@@ -31,6 +40,7 @@ window.__paperShapeSelectedList = paperShapeSelectedList;
 window.__paperTapeSelectedList = paperTapeSelectedList;
 
 export async function renderAnnotator({ params, query }) {
+  window.__annotLeaving = false; // 新一轮进入，重新允许后台预热
   //每次渲染前，强行清空之前的残留，且只声明一次 view
   const view = document.getElementById('view');
   if (view) view.innerHTML = '';
@@ -108,6 +118,14 @@ export async function renderAnnotator({ params, query }) {
   }
 
   window.__img = img;
+
+  // 记录「上次看到第几页」，文件夹列表里能显示，方便下次接着看
+  if (query && query.pdfId && query.page) {
+    try {
+      const hit = (store.getFolderPdfs ? store.getFolderPdfs() : []).find(x => x && x.pdfId === query.pdfId);
+      if (hit) store.updateFolderPdf(hit.id, { lastPage: parseInt(query.page) || 1 });
+    } catch (e) { }
+  }
   let W = img.width || 1000;
   let H = img.height || 1000;
 
@@ -409,6 +427,13 @@ export async function renderAnnotator({ params, query }) {
   canvasWrap.style.cssText = `position:absolute;top:0;left:0;width:${W}px;height:${H}px;touch-action:none;z-index: 10; transform: translate(${offsetX}px, ${offsetY}px) scale(${scale}); transform-origin: top left; visibility: hidden;`;
   wrap.appendChild(canvasWrap);
 
+  // 护眼：底色上到工作区，色调叠到画布上（纯显示层，不碰任何数据）
+  // 只在 PDF 标注页生效，普通图片标注保持原样，免得改了老习惯
+  if (query && query.pdfId) {
+    applyEyeBackground(wrap, getEyeMode());
+    applyEyeTint(canvasWrap, getEyeMode());
+  }
+
   // ============ 3. 加载底图 ============
   const base = el('img', {
     class: 'annotator-base',
@@ -700,9 +725,10 @@ export async function renderAnnotator({ params, query }) {
   //自动适应屏幕大小并完美居中
   function initZoomToFit() {
     setTimeout(() => {
-      // 准备完毕，瞬间显示，绝不闪烁
+      // 准备完毕，瞬间显示，绝不闪烁；同时撤掉翻页冻结快照，旧画面无缝换上新画面
       canvasWrap.style.visibility = 'visible';
       canvasWrap.style.opacity = '1';
+      removePageFreeze();
 
       // 如果用户选的是“适应屏幕”，就重新算一下大小
       if (zoomMode === 'fit') {
@@ -885,8 +911,8 @@ export async function renderAnnotator({ params, query }) {
     mctx.drawImage(strokeCanvas, 0, 0, W, H);
 
     // 绝对不截图 textCanvas！直接从数据里把文字画上去！
-    if (window.__textLayer) {
-      const items = window.__textLayer.getItems();
+    if (textLayer) {
+      const items = textLayer.getItems();
       items.forEach(item => {
         if (item.visible === false) return;
 
@@ -974,6 +1000,7 @@ export async function renderAnnotator({ params, query }) {
 
   // ============ 返回（秒退优化版） ============
   async function goBack() {
+    window.__annotLeaving = true; // 通知后台预热任务停手
     // 强制暴力清理可能残留在 iPad 屏幕上的文字框
     const strayEditor = document.querySelector('.inline-text-editor');
     if (strayEditor) {
@@ -1000,9 +1027,8 @@ export async function renderAnnotator({ params, query }) {
 
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
 
-    // 等待 50 毫秒，让浏览器的失焦动画和重绘彻底完成，然后再保存
-    await new Promise(resolve => setTimeout(resolve, 50));
-    await saveAll(false);
+    // 保存转后台：不再等大图 PNG 编码与写库，先让页面切走，避免退出卡住
+    saveAll(false).catch(e => console.warn('退出后台保存失败', e));
 
     // 回写反向链接：让卡片里出现「🔗 来自资料」，点了能跳回这份 PDF 的对应页
     // 依赖已在文件内可用：query(182 行入参) / pointId(189) / store(7) / dbGet(8)
@@ -1027,6 +1053,24 @@ export async function renderAnnotator({ params, query }) {
     } catch (e) { console.warn('反向链接登记失败（不影响返回）', e); }
 
     if (window.__annotatorCleanup) window.__annotatorCleanup();
+
+    // 批量标注队列：标完这一份自动进下一份
+    try {
+      if (query && String(query.queue) === '1') {
+        const rawQ = sessionStorage.getItem('kg_pdf_annotate_queue');
+        const rest = rawQ ? JSON.parse(rawQ) : [];
+        if (Array.isArray(rest) && rest.length > 0) {
+          const next = rest.shift();
+          const nextPage = next.page || 1;
+          sessionStorage.setItem('kg_pdf_annotate_queue', JSON.stringify(rest));
+          const back = encodeURIComponent(query.returnUrl || '');
+          toastSuccess(`批量标注：还剩 ${rest.length} 份`);
+          window.location.hash = `#/annotate/pdf_${next.pdfId}_page_${nextPage}?pdfId=${next.pdfId}&page=${nextPage}&returnUrl=${back}&isPdf=true&queue=1`;
+          return;
+        }
+        sessionStorage.removeItem('kg_pdf_annotate_queue');
+      }
+    } catch (e) { }
 
     if (query && query.returnUrl) {
       window.location.hash = decodeURIComponent(query.returnUrl);
@@ -2584,6 +2628,65 @@ export async function renderAnnotator({ params, query }) {
       const currentPageNum = parseInt(query.page);
       let totalPages = '?';
 
+      // ====== 无痕翻页：冻结当前画面 → 后台预热目标页 → 改 hash；新页就绪后自动撤冻结 ======
+      const gotoPdfPage = async (targetPage) => {
+        targetPage = parseInt(targetPage);
+        if (!targetPage || targetPage < 1 || targetPage === currentPageNum) return;
+        try { await saveAll(false); } catch (e) { }
+
+        // 1) 把当前画布（底图 + 所有图层）合成一张快照，盖在画布上，翻页期间不再留白
+        try {
+          removePageFreeze();
+          const cw = document.querySelector('.annotator-canvas-wrap');
+          const shot = document.createElement('canvas');
+          shot.width = Math.max(1, W); shot.height = Math.max(1, H);
+          const sctx = shot.getContext('2d');
+          sctx.fillStyle = '#fff'; sctx.fillRect(0, 0, shot.width, shot.height);
+          try { if (baseImg && baseImg.complete) sctx.drawImage(baseImg, 0, 0, W, H); } catch (e) { }
+          if (cw) cw.querySelectorAll('canvas').forEach(c => {
+            try { sctx.drawImage(c, 0, 0, W, H); } catch (e) { }
+          });
+          if (cw) {
+            const rect = cw.getBoundingClientRect();
+            const fz = document.createElement('img');
+            fz.id = PAGE_FREEZE_ID;
+            fz.src = shot.toDataURL('image/png');
+            fz.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;z-index:99998;pointer-events:none;box-shadow:0 8px 30px rgba(0,0,0,.12);border-radius:6px;`;
+            document.body.appendChild(fz);
+            setTimeout(removePageFreeze, 12000); // 新页渲染异常时的兜底，别一直盖着
+          }
+        } catch (e) { }
+
+        // 2) 后台预热目标页底图，省掉新页面现场从 PDF 重绘的等待
+        (async () => {
+          try {
+            if (window.__annotLeaving) return; // 已退出标注页，别再抢资源
+            const tag = `pdf_${currentPdfId}_page_${targetPage}`;
+            if (await dbGet('images', tag)) return;
+            const rec = await dbGet('pdfs', currentPdfId);
+            if (!rec || !rec.blob) return;
+            ensurePdfJs();
+            const doc = await window.pdfjsLib.getDocument({ data: await rec.blob.arrayBuffer() }).promise;
+            const pg = await doc.getPage(targetPage);
+            const vp = pg.getViewport({ scale: 1.5 });
+            const cv = document.createElement('canvas');
+            cv.width = vp.width; cv.height = vp.height;
+            const cx = cv.getContext('2d');
+            cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+            await pg.render({ canvasContext: cx, viewport: vp }).promise;
+            const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+            await dbPut('images', { id: tag, originalBlob: blob, annotatedBlob: blob, strokeBlob: null, width: cv.width, height: cv.height, dpr: window.devicePixelRatio || 1, source: tag, name: tag, createdAt: new Date().toISOString() });
+          } catch (e) { }
+        })();
+
+        // 3) 真正切页
+        const qp = new URLSearchParams(window.location.hash.split('?')[1] || '');
+        const pdfId = qp.get('pdfId') || currentPdfId;
+        const returnUrl = qp.get('returnUrl') || '';
+        const pid = qp.get('pointId') || '';
+        window.location.hash = `#/annotate/pdf_${pdfId}_page_${targetPage}?pdfId=${pdfId}&page=${targetPage}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pid}&isPdf=true`;
+      };
+
       // ============ 完美贴合画布边缘的翻页键 ============
       const floatBtnStyle = {
         position: 'absolute', top: '50%', transform: 'translateY(-50%)',
@@ -2600,18 +2703,10 @@ export async function renderAnnotator({ params, query }) {
           text: '‹', title: '上一页',
           onPointerEnter: (e) => { e.target.style.background = 'rgba(0,0,0,0.15)'; e.target.style.color = '#000'; },
           onPointerLeave: (e) => { e.target.style.background = 'rgba(0,0,0,0.05)'; e.target.style.color = 'rgba(0,0,0,0.3)'; },
-          onClick: async (ev) => {
+          onClick: (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            if (window.showLoading) window.showLoading('正在保存并加载上一页...');
-            await saveAll(false);
-
-            const urlParams = new URLSearchParams(window.location.hash.split('?')[1]);
-            const pdfId = urlParams.get('pdfId');
-            const returnUrl = urlParams.get('returnUrl') || '';
-            const pointId = urlParams.get('pointId') || '';
-
-            window.location.hash = `#/annotate/pdf_${pdfId}_page_${currentPageNum - 1}?pdfId=${pdfId}&page=${currentPageNum - 1}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pointId}&isPdf=true`;
+            gotoPdfPage(currentPageNum - 1);
           }
         }));
       }
@@ -2622,19 +2717,11 @@ export async function renderAnnotator({ params, query }) {
         text: '›', title: '下一页',
         onPointerEnter: (e) => { e.target.style.background = 'rgba(0,0,0,0.15)'; e.target.style.color = '#000'; },
         onPointerLeave: (e) => { e.target.style.background = 'rgba(0,0,0,0.05)'; e.target.style.color = 'rgba(0,0,0,0.3)'; },
-        onClick: async (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (window.showLoading) window.showLoading('正在保存并加载下一页...');
-          await saveAll(false);
-
-          const urlParams = new URLSearchParams(window.location.hash.split('?')[1]);
-          const pdfId = urlParams.get('pdfId');
-          const returnUrl = urlParams.get('returnUrl') || '';
-          const pointId = urlParams.get('pointId') || '';
-
-          window.location.hash = `#/annotate/pdf_${pdfId}_page_${currentPageNum + 1}?pdfId=${pdfId}&page=${currentPageNum + 1}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pointId}&isPdf=true`;
-        }
+          onClick: (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            gotoPdfPage(currentPageNum + 1);
+          }
       }));
 
       // 拿总页数
@@ -2660,40 +2747,20 @@ export async function renderAnnotator({ params, query }) {
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '‹', title: '上一页',
           style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '16px', borderRadius: '4px', fontWeight: 'bold' },
-          onClick: async (ev) => {
+          onClick: (ev) => {
             ev.preventDefault();
-            if (currentPageNum > 1) {
-              if (window.showLoading) window.showLoading('正在加载...');
-              await saveAll(false);
-
-              const urlParams = new URLSearchParams(window.location.hash.split('?')[1]);
-              const pdfId = urlParams.get('pdfId');
-              const returnUrl = urlParams.get('returnUrl') || '';
-              const pointId = urlParams.get('pointId') || '';
-
-              window.location.hash = `#/annotate/pdf_${pdfId}_page_${currentPageNum - 1}?pdfId=${pdfId}&page=${currentPageNum - 1}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pointId}&isPdf=true`;
-            } else {
-              toastError('已经是第一页');
-            }
+            if (currentPageNum > 1) gotoPdfPage(currentPageNum - 1);
+            else toastError('已经是第一页');
           }
         }),
         // 页码输入
         el('input', {
           type: 'number', min: '1', value: String(currentPageNum),
           style: { width: '36px', height: '24px', padding: '0', textAlign: 'center', fontSize: '12px', borderRadius: '4px', border: '1px solid rgba(0,0,0,0.1)', outline: 'none', background: 'var(--card)', color: 'var(--text)' },
-          onkeydown: async (e) => {
+          onkeydown: (e) => {
             if (e.key === 'Enter') {
               const val = parseInt(e.target.value);
-              if (!isNaN(val) && val > 0 && val !== currentPageNum) {
-                if (window.showLoading) window.showLoading('正在跳转...');
-                await saveAll(false);
-                const urlParams = new URLSearchParams(window.location.hash.split('?')[1]);
-                const pdfId = urlParams.get('pdfId');
-                const returnUrl = urlParams.get('returnUrl') || '';
-                const pointId = urlParams.get('pointId') || '';
-
-                window.location.hash = `#/annotate/pdf_${pdfId}_page_${val}?pdfId=${pdfId}&page=${val}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pointId}&isPdf=true`;
-              }
+              if (!isNaN(val) && val > 0 && val !== currentPageNum) gotoPdfPage(val);
             }
           }
         }),
@@ -2703,21 +2770,116 @@ export async function renderAnnotator({ params, query }) {
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '›', title: '下一页',
           style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '16px', borderRadius: '4px', fontWeight: 'bold' },
-          onClick: async (ev) => {
+          onClick: (ev) => {
             ev.preventDefault();
-            if (window.showLoading) window.showLoading('正在加载...');
-            await saveAll(false);
-
-            const urlParams = new URLSearchParams(window.location.hash.split('?')[1]);
-            const pdfId = urlParams.get('pdfId');
-            const returnUrl = urlParams.get('returnUrl') || '';
-            const pointId = urlParams.get('pointId') || '';
-
-            window.location.hash = `#/annotate/pdf_${pdfId}_page_${currentPageNum + 1}?pdfId=${pdfId}&page=${currentPageNum + 1}&returnUrl=${encodeURIComponent(returnUrl)}&pointId=${pointId}&isPdf=true`;
+            gotoPdfPage(currentPageNum + 1);
           }
         })
       ]);
       dynBar.appendChild(pdfNavGroup);
+
+      // ============ PDF 阅读器快捷入口：护眼 / 连读 / 目录 / 书签 / 缩略图 / 全文搜索 ============
+      // 阅读器里的这几项功能，在标注页里同样可用；书签数据与阅读器共用同一套 localStorage 键。
+      const qp = new URLSearchParams(window.location.hash.split('?')[1] || '');
+      const qReturnUrl = qp.get('returnUrl') || '';
+      const qPointId = qp.get('pointId') || '';
+
+      const pdfToolsGroup = el('div', {
+        style: {
+          display: 'flex', alignItems: 'center', gap: '2px', background: 'var(--bg)',
+          padding: '2px', borderRadius: '6px', marginRight: '8px',
+          border: '1px solid rgba(0,0,0,0.06)'
+        }
+      });
+
+      // 🌿 护眼：点一下切一档（关闭 → 米绿 → 米黄 → 夜间）
+      const eyeBtn = el('button', {
+        class: 'btn btn-sm btn-ghost',
+        text: getEyeMode() === 'off' ? '🌿' : '🌿●',
+        title: '护眼：' + (EYE_MODES.find(m => m.id === getEyeMode()) || EYE_MODES[0]).label,
+        style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '13px', borderRadius: '4px' },
+        onClick: (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const cur = EYE_MODES.findIndex(m => m.id === getEyeMode());
+          const next = EYE_MODES[(cur + 1) % EYE_MODES.length];
+          setEyeMode(next.id);
+          applyEyeBackground(wrap, next.id);
+          applyEyeTint(canvasWrap, next.id);
+          if (typeof toastSuccess === 'function') toastSuccess('护眼：' + next.label);
+          eyeBtn.textContent = next.id === 'off' ? '🌿' : '🌿●';
+          eyeBtn.title = '护眼：' + next.label;
+        }
+      });
+      pdfToolsGroup.appendChild(eyeBtn);
+
+      // 📜 连读：整本竖排连续滚动
+      pdfToolsGroup.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost', text: '📜', title: '连读（连续滚动整本）',
+        style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '13px', borderRadius: '4px' },
+        onClick: async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try { await saveAll(false); } catch (e) { }
+          openPdfContinuousScroll({
+            pdfId: currentPdfId,
+            page: currentPageNum,
+            returnUrl: qReturnUrl,
+            pointId: qPointId,
+            beforeJump: () => saveAll(false),
+          });
+        }
+      }));
+
+      // 🧰 页面整理：删页 / 插空白页 / 复制页 / 合并外部 PDF
+      pdfToolsGroup.appendChild(el('button', {
+        class: 'btn btn-sm btn-ghost', text: '🧰', title: '页面整理（删页 / 插页 / 合并）',
+        style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '13px', borderRadius: '4px' },
+        onClick: async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          try { await saveAll(false); } catch (e) { }
+          openPdfPageOps({
+            pdfId: currentPdfId,
+            page: currentPageNum,
+            selected: [],
+            totalPages: parseInt(totalPages) || 0,
+            beforeOp: () => saveAll(false),
+            onDone: async (res) => {
+              const mapped = (res && res.oldToNew && res.oldToNew[currentPageNum]) || 1;
+              const next = `#/annotate/pdf_${currentPdfId}_page_${mapped}?pdfId=${currentPdfId}&page=${mapped}${qReturnUrl ? `&returnUrl=${encodeURIComponent(qReturnUrl)}` : ''}${qPointId ? `&pointId=${qPointId}` : ''}&isPdf=true`;
+              if (window.location.hash === next) window.location.reload();
+              else window.location.hash = next;
+            }
+          });
+        }
+      }));
+
+      [
+        ['outline', '📋', '目录'],
+        ['bookmark', '📑', '书签'],
+        ['thumb', '🗂', '缩略图'],
+        ['search', '🔍', '全文搜索'],
+      ].forEach(([mode, icon, title]) => {
+        pdfToolsGroup.appendChild(el('button', {
+          class: 'btn btn-sm btn-ghost', text: icon, title,
+          style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '13px', borderRadius: '4px' },
+          onClick: (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openAnnotatorPdfPanel({
+              pdfId: currentPdfId,
+              page: currentPageNum,
+              returnUrl: qReturnUrl,
+              pointId: qPointId,
+              mode,
+              beforeJump: () => saveAll(false),
+            });
+          }
+        }));
+      });
+
+      dynBar.appendChild(pdfToolsGroup);
     }
 
     //3. 原有的所有按钮渲染逻辑
@@ -4661,6 +4823,9 @@ export async function renderAnnotator({ params, query }) {
 
   // ============ 彻底清理标注页 ============
   window.__annotatorCleanup = () => {
+    // 0. 关掉 PDF 侧栏 / 连读页（都挂在 body 上，不清理会跟着跑到别的页面）
+    try { closeAnnotatorPdfPanel(); } catch (e) { }
+    try { closePdfContinuousScroll(); } catch (e) { }
     // 1. 取消所有定时器
     if (window.__penRaf) { cancelAnimationFrame(window.__penRaf); window.__penRaf = null; }
     if (window.__eraserRaf) { cancelAnimationFrame(window.__eraserRaf); window.__eraserRaf = null; }

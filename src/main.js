@@ -9,7 +9,6 @@ import { el } from './utils/dom.js';
 import { renderHome, renderSidebar } from './views/home.js';
 import { renderFolderDetail } from './views/chapter.js';
 import { renderEditTask } from './views/editTask.js';
-import { renderEditChapter } from './views/editChapter.js';
 import { renderEditPoint } from './views/editPoint.js';
 import { renderReview } from './views/review.js';
 import { renderRecycle } from './views/recycle.js';
@@ -28,6 +27,9 @@ import { renderUploadPdf } from './views/uploadPdf.js';
 import { renderResourceOverview } from './views/resourceOverview.js';
 import { initEmojiReplacer } from './utils/emojiReplacer.js';
 import { ensurePdfJs } from './utils/deps.js';
+import { dbPut } from './db.js';
+import { uuid } from './utils/id.js';
+import { globalImportDocModal } from './views/importDoc.js';
 
 let hasShownGlobalError = false;
 window.addEventListener('error', (e) => {
@@ -53,6 +55,11 @@ window.addEventListener('error', (e) => {
 async function boot() {
   // 1. 基础数据迁移与清理
   migrate();
+  // 章节层 → 子文件夹（一次性；跑完 kg_chapters 恒为空，系统只剩「文件夹 + 卡片」）
+  try {
+    const n = store.migrateChaptersToFolders();
+    if (n > 0) console.log(`[migrate] 章节转子文件夹：${n} 个`);
+  } catch (e) { console.warn('[migrate] 章节转子文件夹失败：', e && e.message); }
   store.autoCleanRecycleBin();
   await migrateImageNames();
 
@@ -212,7 +219,6 @@ async function boot() {
   register('/', renderHome);
   register('/folder/:taskId', renderFolderDetail);
   register('/edit-task/:id', renderEditTask);
-  register('/edit-chapter/:id', renderEditChapter); // 兼容旧数据的编辑
   register('/edit-point/:id', renderEditPoint);
   register('/review', renderReview);
   register('/trash', renderRecycle);
@@ -756,6 +762,10 @@ window.addEventListener('hashchange', () => {
   if (!location.hash.startsWith('#/annotate/') && window.__annotatorCleanup) {
     window.__annotatorCleanup();
   }
+  // 就地标注的悬浮工具条挂在 body 上，离开阅读器要收掉
+  if (!location.hash.startsWith('#/pdf-viewer/') && window.__pdfAnnotateOn && window.__pdfInlineCleanup) {
+    window.__pdfInlineCleanup();
+  }
 
   const oldTouchBar = document.getElementById('review-touch-bar');
   if (oldTouchBar) oldTouchBar.remove();
@@ -1126,6 +1136,184 @@ function autoSnapshot() {
   }
 }
 
+// ================= 文件夹级「导入文件」（Word / PDF） =================
+function pickImportFile(accept) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.style.display = 'none';
+    input.onchange = () => resolve(input.files && input.files[0] ? input.files[0] : null);
+    document.body.appendChild(input);
+    input.click();
+    setTimeout(() => { try { input.remove(); } catch (e) { } }, 60000);
+  });
+}
+
+function pickImportFiles(accept) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.multiple = true;
+    input.style.display = 'none';
+    input.onchange = () => resolve(Array.from(input.files || []));
+    document.body.appendChild(input);
+    input.click();
+    setTimeout(() => { try { input.remove(); } catch (e) { } }, 60000);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 把整篇 HTML 拆成块级片段，每个块渲染成一张卡片
+function splitHtmlBlocks(html) {
+  try {
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    const blocks = Array.from(doc.body.children)
+      .map(n => n.outerHTML.trim())
+      .filter(h => h && h.replace(/<[^>]+>/g, ' ').trim().length > 0);
+    if (blocks.length) return blocks;
+    return html && html.trim() ? [html] : [];
+  } catch (e) {
+    return html && html.trim() ? [html] : [];
+  }
+}
+
+function ensureSheetJs() {
+  if (window.XLSX) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload = () => resolve(!!window.XLSX);
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+  });
+}
+
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [], cell = '', inQuote = false;
+  const src = String(text || '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuote) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; } else { inQuote = false; }
+      } else cell += ch;
+    } else if (ch === '"') inQuote = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+
+function rowsToTableHtml(rows) {
+  const body = rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('');
+  return `<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%;font-size:13px">${body}</table>`;
+}
+
+// 统一导入：PDF 挂文件夹；Word/Excel/txt/md/csv 解析成卡片
+async function importFileToFolder(file, folderId, autoOpen = false) {
+  const name = file.name || '未命名文件';
+  const ext = (name.split('.').pop() || '').toLowerCase();
+
+  if (ext === 'pdf') {
+    if (!ensurePdfJs()) throw new Error('PDF 引擎未加载');
+    const pdfId = uuid();
+
+    // 同一文件夹内不许重名：重名给「名称 (1)」「名称 (2)」……
+    // （跨文件夹可以同名，跟文件管理器的直觉一致）
+    const baseName = name.replace(/\.pdf$/i, '').trim() || '未命名 PDF';
+    const usedNames = new Set(store.getFolderPdfs(folderId).map(x => String(x.name || '')));
+    const lowerUsed = new Set([...usedNames].map(n => n.toLowerCase()));
+    let finalBase = baseName;
+    let counter = 1;
+    while (lowerUsed.has(finalBase.toLowerCase())) {
+      finalBase = `${baseName} (${counter})`;
+      counter++;
+    }
+    const finalPdfName = `${finalBase}.pdf`;
+
+    await dbPut('pdfs', { id: pdfId, blob: file, name: finalPdfName, createdAt: new Date().toISOString() });
+    let pages = 0;
+    try {
+      const doc = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      pages = doc.numPages || 0;
+    } catch (e) { console.warn('读取 PDF 页数失败', e); }
+    store.addFolderPdf({ pdfId, folderId, name: finalBase, pages });
+    if (autoOpen) navigate(`#/pdf-viewer/${pdfId}?folderId=${folderId || ''}`);
+    return 'pdf';
+  }
+
+  if (ext === 'doc') throw new Error('旧版 .doc 不支持，请先另存为 .docx');
+
+  if (ext === 'txt' || ext === 'md') {
+    const text = await file.text();
+    const paras = text.split(/\r?\n\s*\r?\n/).map(s => s.trim()).filter(Boolean);
+    const list = paras.length ? paras : [text.trim()].filter(Boolean);
+    if (!list.length) throw new Error('文件内容为空');
+    list.forEach(p => store.createPoint({ taskId: folderId, content: `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>` }));
+    return 'card';
+  }
+
+  if (ext === 'csv') {
+    const rows = parseCsvRows(await file.text());
+    if (!rows.length) throw new Error('CSV 内容为空');
+    store.createPoint({ taskId: folderId, content: rowsToTableHtml(rows) });
+    return 'card';
+  }
+
+  if (ext === 'xlsx' || ext === 'xls') {
+    const ready = await ensureSheetJs();
+    if (!ready) throw new Error('Excel 解析库加载失败（需要联网）');
+    const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const rows = window.XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+    if (!rows.length) throw new Error('表格内容为空');
+    store.createPoint({ taskId: folderId, content: rowsToTableHtml(rows) });
+    return 'card';
+  }
+
+  if (ext === 'docx') {
+    if (!window.mammoth) throw new Error('Word 解析库未加载，请刷新页面');
+    const { value: html } = await window.mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+    const blocks = splitHtmlBlocks(html);
+    if (!blocks.length) throw new Error('文档里没有可导入的内容');
+    blocks.forEach(b => store.createPoint({ taskId: folderId, content: b }));
+    return 'card';
+  }
+
+  throw new Error('不支持的类型：.' + ext);
+}
+
+async function openFolderFileImport(folderId) {
+  if (!folderId) return toastError('请先进入一个文件夹再导入文件');
+  // 只导入 PDF（Word / Excel / txt 的入口已下线）
+  const files = await pickImportFiles('.pdf,application/pdf');
+  if (!files || !files.length) return;
+  const autoOpen = files.length === 1;
+  let ok = 0;
+  const fails = [];
+  for (const f of files) {
+    try { await importFileToFolder(f, folderId, autoOpen); ok++; }
+    catch (e) { fails.push(`${f.name}：${e.message || e}`); }
+  }
+  if (ok > 0) toastSuccess(`已导入 ${ok} 个 PDF（清晰度默认「自动」，在阅读器里点 🔎 可改）`);
+  if (fails.length) toastError(`${fails.length} 个失败 · ${fails[0]}`);
+  if (typeof window.renderFolderGlobal === 'function') window.renderFolderGlobal();
+  // 侧边栏也列 PDF，导入完同步一次
+  if (typeof window.renderSidebar === 'function') window.renderSidebar();
+}
+
+// 让文件夹里的 PDF 卡片等其它模块也能调起统一导入
+window.__openFolderFileImport = openFolderFileImport;
+
 // ================= 全局通用悬浮球 (新建卡片 + 新建文件夹) =================
 export function renderFAB(viewContainer, currentFolderId = null) {
   const oldFab = document.getElementById('global-fab-group');
@@ -1198,6 +1386,20 @@ export function renderFAB(viewContainer, currentFolderId = null) {
           scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' });
         }
       }
+    }),
+
+    // 导入 PDF —— 放在「查看/插入大纲」前面
+    el('div', {
+      title: '导入 PDF',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#CDEFF7', color: '#0B6E7F',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`,
+      onClick: () => openFolderFileImport(activeFolderId || finalFolderId)
     }),
 
     // 插入大纲按钮
@@ -1294,7 +1496,9 @@ export function renderFAB(viewContainer, currentFolderId = null) {
   fabGroup.appendChild(hiddenDrawer);
 
   // ================= 2. 固定按钮：新建卡片 =================
-  let activeFolderId = window.currentFolderId;
+  // 优先用调用方传入的真实 folderId（renderFolderDetail 传的就是当前文件夹），
+  // 其次才是 URL；window.currentFolderId 全项目从未赋值，不能再当前置来源。
+  let activeFolderId = currentFolderId || window.currentFolderId;
   const hashMatch = location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/) || location.hash.match(/^#\/folder\/([a-zA-Z0-9-]+)/);
   if (hashMatch && hashMatch[1]) {
     activeFolderId = hashMatch[1];

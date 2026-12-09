@@ -242,19 +242,11 @@ let isImporting = false;
 // ============ 目标章节解析 / 待处理数据读取 / 重名自动加后缀 ============
 // 以下每个函数都带降级保护：任一依赖缺失或异常时，退回稳定版行为，绝不抛出致命错误。
 
-// 统一解析目标文件夹对应的章节 ID。
-// 优先使用 store.getValidChapterId（若项目已提供）；否则回退稳定版逻辑：取第一个章节，没有则新建。
-// 关键点：绝不把 taskId 直接当作 chapterId，避免卡片挂错归属而丢失。
+// 统一解析目标归属：章节层已废弃，直接把「文件夹 ID」当归属。
+// 卡片归属字段 taskId 与 chapterId 在 store 层互为镜像，所以返回文件夹 ID 即可，绝不新建子层。
 function resolveTargetChapterId(taskId, taskName) {
-  if (typeof store.getValidChapterId === 'function') {
-    try {
-      const id = store.getValidChapterId(taskId);
-      if (id) return id;
-    } catch (e) { /* 异常则走回退分支 */ }
-  }
-  const chapters = store.getChapters(taskId) || [];
-  if (chapters.length > 0) return chapters[0].id;
-  return store.createChapter({ taskId: taskId, name: taskName }).id;
+  if (taskId && typeof store.getTask === 'function' && store.getTask(taskId)) return taskId;
+  return null;
 }
 
 // 读取本次待处理的卡片（移动=页面选中集合，其余=剪贴板）；任何异常都返回空数组。
@@ -335,8 +327,14 @@ async function applyDuplicateSuffix(items, chapterId) {
 
 
 // 选择导入方式
-export function globalImportDocModal() {
+export function globalImportDocModal(presetFolderId = null) {
   if (isImporting) return toastError('正在导入中，请稍候...');
+
+  // 从文件夹页悬浮球的「导入文件」进来时，已经知道目标文件夹，就不再让用户选一遍
+  const pickTarget = (cb) => {
+    if (presetFolderId && store.getTask && store.getTask(presetFolderId)) return cb(presetFolderId);
+    chooseTargetChapter(false, cb);
+  };
 
   const mask = el('div', { class: 'confirm-mask' }, [
     el('div', { class: 'confirm-box', style: { maxWidth: '440px' } }, [
@@ -367,16 +365,16 @@ export function globalImportDocModal() {
           style: { background: 'var(--primary-dark)', color: '#fff' },
           onClick: () => {
             mask.remove();
-            chooseTargetChapter(false, (chapterId) => importOfficeFile(chapterId));
+            pickTarget((chapterId) => importOfficeFile(chapterId));
           }
         }),
 
-        // 全部作为纯知识点（导入文件到现有章节）
+        // 全部作为纯知识点（导入到当前文件夹）
         el('button', {
-          class: 'btn btn-ghost', text: '📄 全部作为纯知识点（导入文件到现有章节）',
+          class: 'btn btn-ghost', text: '📄 全部作为纯知识点（导入到当前文件夹）',
           onClick: () => {
             mask.remove();
-            chooseTargetChapter(false, (chapterId) => uploadFile(false, chapterId));
+            pickTarget((chapterId) => uploadFile(false, chapterId));
           }
         }),
       ]),
@@ -487,9 +485,13 @@ async function parseOutlineToDB(text, onProgress) {
   let currentChapter = null;
   let countT = 0, countC = 0, countP = 0;
 
-  // 正则匹配（兼容旧版 # 和新版 ## 章节：）
-  const taskRegex = /^(#\s+|##\s+章节[：:]\s*)(.+)$/;
-  const chapterRegex = /^(##\s+|###\s+知识点[：:]\s*)(.+)$/;
+  // 层级约定（章节层已废弃，全部映射成文件夹层级）：
+  //   # 名称 / # 文件夹：名称        → 顶层文件夹
+  //   ## 名称 / ## 文件夹：名称      → 当前文件夹下的子文件夹（兼容旧的「## 章节：」）
+  //   ### 知识点：内容 / ### 内容    → 一张卡片
+  const topFolderRegex = /^#\s+(?:文件夹[：:]\s*)?(.+)$/;
+  const subFolderRegex = /^##\s+(?:文件夹|章节)?[：:]?\s*(.+)$/;
+  const pointHeadRegex = /^###\s*(?:知识点[：:]\s*)?(.+)$/;
   const explanationRegex = /^(解释|解析)[：:]\s*(.*)$/;
 
   const lines = text.split('\n');
@@ -497,31 +499,34 @@ async function parseOutlineToDB(text, onProgress) {
     let line = lines[i].trim();
     if (!line) continue;
 
-    // 检查是否是任务
-    const taskMatch = line.match(taskRegex);
-    if (taskMatch) {
-      const name = taskMatch[2].trim();
+    // 二级标题 → 当前文件夹下的子文件夹（必须先于 # 判断，否则「## 文件夹：x」会被当成顶层）
+    const subMatch = line.match(subFolderRegex);
+    if (subMatch) {
+      const name = subMatch[1].trim();
+      if (!currentTask) { currentTask = store.createTask({ name: '默认导入文件夹' }); countT++; }
+      currentChapter = store.createTask({ name, parentId: currentTask.id });
+      countC++;
+      if (onProgress) onProgress(`正在创建子文件夹：${name}`);
+      continue;
+    }
+
+    // 一级标题 → 顶层文件夹
+    const topMatch = line.match(topFolderRegex);
+    if (topMatch) {
+      const name = topMatch[1].trim();
       currentTask = store.createTask({ name });
       countT++;
       currentChapter = null;
-      if (onProgress) onProgress(`正在创建任务：${name}`);
+      if (onProgress) onProgress(`正在创建文件夹：${name}`);
       continue;
     }
 
-    // 检查是否是章节
-    const chapterMatch = line.match(chapterRegex);
-    if (chapterMatch) {
-      const name = chapterMatch[2].trim();
-      if (!currentTask) { currentTask = store.createTask({ name: '默认导入任务' }); countT++; }
-      currentChapter = store.createChapter({ taskId: currentTask.id, name });
-      countC++;
-      if (onProgress) onProgress(`正在创建章节：${name}`);
-      continue;
-    }
+    // 卡片行：支持「### 知识点：内容」、- 、1. 或纯文本
+    const headMatch = line.match(pointHeadRegex);
+    if (headMatch) line = headMatch[1].trim();
 
-    // 普通知识点（支持 - 或 1. 或纯文本）
-    if (!currentTask) { currentTask = store.createTask({ name: '默认导入任务' }); countT++; }
-    if (!currentChapter) { currentChapter = store.createChapter({ taskId: currentTask.id, name: '默认导入章节' }); countC++; }
+    if (!currentTask) { currentTask = store.createTask({ name: '默认导入文件夹' }); countT++; }
+    if (!currentChapter) { currentChapter = currentTask; }
 
     let content = line.replace(/^[-*]\s*/, '').replace(/^\d+\.\s*/, '');
     let explanation = '';
@@ -537,7 +542,7 @@ async function parseOutlineToDB(text, onProgress) {
     }
 
     if (content) {
-      store.createPoint({ chapterId: currentChapter.id, content, explanation });
+      store.createPoint({ taskId: currentChapter.id, content, explanation });
       countP++;
       if (countP % 10 === 0 && onProgress) onProgress(`已处理 ${countP} 个知识点...`);
     }
@@ -631,7 +636,7 @@ async function parseXlsxFile(file, onProgress) {
   return rows;
 }
 
-// 直接导入 docx/xlsx 文件到指定章节（格式保留）
+// 直接导入 docx/xlsx 文件到指定文件夹（格式保留）
 async function importOfficeFile(targetChapterId) {
   if (isImporting) return toastError('正在导入中，请稍候...');
   const input = document.createElement('input');
@@ -640,7 +645,7 @@ async function importOfficeFile(targetChapterId) {
   input.onchange = async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const ch = store.getChapter(targetChapterId);
+    const ch = store.getTask(targetChapterId);
     const ok = await confirmFileImport(file, 'Excel/Word 直导入（保留格式）', ch ? ch.name : '（散落卡片）');
     if (!ok) return;
     isImporting = true;
@@ -656,7 +661,7 @@ async function importOfficeFile(targetChapterId) {
           const explanation = cells[1] ? cells[1].html : '';
           const plain = cells.map(c => c.text).join('').replace(/\u00a0/g, ' ').trim();
           if (plain) {
-            store.createPoint({ chapterId: targetChapterId, content: content || richEscapeHtml(plain), explanation, contentFormat: 'html', explanationFormat: 'html' });
+            store.createPoint({ taskId: targetChapterId, content: content || richEscapeHtml(plain), explanation, contentFormat: 'html', explanationFormat: 'html' });
             count++;
           }
         });
@@ -677,7 +682,7 @@ async function importOfficeFile(targetChapterId) {
         lines.forEach((h, idx) => {
           if (idx % 20 === 0) loading.update(`已处理 ${idx} / ${lines.length} 段...`);
           const [content, explanation] = splitLineHtml(h);
-          if (content) { store.createPoint({ chapterId: targetChapterId, content, explanation, contentFormat: 'html', explanationFormat: 'html' }); count++; }
+          if (content) { store.createPoint({ taskId: targetChapterId, content, explanation, contentFormat: 'html', explanationFormat: 'html' }); count++; }
         });
       } else {
         loading.close();
@@ -707,7 +712,7 @@ function uploadFile(isOutline, targetChapterId = null) {
   fileInput.onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const ch = targetChapterId ? store.getChapter(targetChapterId) : null;
+    const ch = targetChapterId ? store.getTask(targetChapterId) : null;
     const ok = await confirmFileImport(file, isOutline ? '智能解析大纲' : '全部作为纯知识点', ch ? ch.name : (isOutline ? '按文件标题自动新建文件夹' : '（散落卡片）'));
     if (!ok) return;
     isImporting = true;
@@ -752,7 +757,7 @@ function uploadFile(isOutline, targetChapterId = null) {
               currentChapter = null;
             } else if (tag === 'h2') {
               if (!currentTask) { currentTask = store.createTask({ name: '默认导入任务' }); countT++; }
-              currentChapter = store.createChapter({ taskId: currentTask.id, name: text || '默认导入章节' });
+              currentChapter = store.createTask({ name: text || '默认导入文件夹', parentId: currentTask.id });
               countC++;
             }
             continue;
@@ -760,7 +765,7 @@ function uploadFile(isOutline, targetChapterId = null) {
 
           if (text || imgs.length > 0) {
             if (!currentTask) { currentTask = store.createTask({ name: '默认导入任务' }); countT++; }
-            if (!currentChapter) { currentChapter = store.createChapter({ taskId: currentTask.id, name: '默认导入章节' }); countC++; }
+            if (!currentChapter) { currentChapter = currentTask; }
 
             const imageIds = [];
             for (const img of imgs) {
@@ -796,7 +801,7 @@ function uploadFile(isOutline, targetChapterId = null) {
             }
 
             const point = store.createPoint({
-              chapterId: currentChapter.id,
+              taskId: currentChapter.id,
               content: text || `【图片附件】`
             });
             countP++;
@@ -808,14 +813,14 @@ function uploadFile(isOutline, targetChapterId = null) {
         }
 
         loading.close();
-        toastSuccess(`导入完成！生成 ${countT} 任务，${countC} 章节，${countP} 知识点，${countImg} 张图片！`);
+        toastSuccess(`导入完成！生成 ${countT} 个文件夹，${countC} 个子文件夹，${countP} 张卡片，${countImg} 张图片！`);
         setTimeout(() => location.reload(), 1500);
       } else {
         const text = await file.text();
         if (isOutline) {
           const res = await parseOutlineToDB(text, (msg) => loading.update(msg));
           loading.close();
-          toastSuccess(`成功导入 ${res.countT} 个任务，${res.countC} 个章节，${res.countP} 个知识点`);
+          toastSuccess(`成功导入 ${res.countT} 个文件夹，${res.countC} 个子文件夹，${res.countP} 张卡片`);
           setTimeout(() => location.reload(), 1000);
         } else {
           const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
@@ -823,7 +828,7 @@ function uploadFile(isOutline, targetChapterId = null) {
           loading.update(`正在批量创建 ${lines.length} 个知识点...`);
 
           lines.forEach((content, idx) => {
-            store.createPoint({ chapterId: targetChapterId, content });
+            store.createPoint({ taskId: targetChapterId, content });
             if (idx % 20 === 0) loading.update(`已处理 ${idx} / ${lines.length} 个...`);
           });
 
@@ -843,8 +848,7 @@ function uploadFile(isOutline, targetChapterId = null) {
   fileInput.click();
 }
 
-// 选章节弹窗
-// 选择导入目标文件夹（树形展示 + 就地新建文件夹），回调传该文件夹对应的章节 id
+// 选目标文件夹弹窗（树形展示 + 就地新建文件夹），回调传文件夹 id
 function chooseTargetChapter(taskOnly, callback) {
   const ALL = store.getTasks() || [];
   let pickedId = '';            // 选中的文件夹 id（空=散落卡片）
@@ -1485,7 +1489,7 @@ function openDirectBatchParser() {
             })();
             if (plain) {
               store.createPoint({
-                chapterId: chapterId || null,
+                taskId: chapterId || null,
                 content: content,
                 explanation: explanation
               });

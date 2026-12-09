@@ -52,12 +52,15 @@ export async function render() {
     }
   }
 
-  if (path.startsWith('/chapter/')) {
+  // 旧链接兜底（章节层已废弃，全部归到文件夹页）
+  if (path.startsWith('/chapter/') || path.startsWith('/chapter-list/') || path.startsWith('/edit-chapter/')) {
     const id = path.split('/')[2];
     if (id) {
       window.location.replace(`#/folder/${id}`);
       return;
     }
+    window.location.replace('#/');
+    return;
   }
 
   // 没有匹配的路由

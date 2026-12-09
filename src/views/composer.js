@@ -27,7 +27,7 @@ export function renderComposer({ params, query }) {
   document.getElementById('btn-back').classList.remove('hidden');
   function backToOwner() {
     const pid = point.chapterId || point.taskId || point.parentId;
-    if (pid) navigate(`#/chapter/${pid}`);
+    if (pid) navigate(`#/folder/${pid}`);
     else navigate('#/');
   }
 

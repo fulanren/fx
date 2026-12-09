@@ -99,7 +99,7 @@ async function handleFile(file, pointId, resolve, isWholeBook = false) {
 
 function showPagePicker(pdf, pointId, resolve) {
     const selected = new Set();
-    const picker = buildQualityPicker({ el, collapsed: true });
+    const picker = buildQualityPicker({ collapsed: true, title: '页面清晰度' });
     const qualityBox = picker.box;
 
     const countLabel = el('span', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '已选 0 页' });
@@ -171,7 +171,14 @@ function showPagePicker(pdf, pointId, resolve) {
                     onClick: async () => {
                         if (selected.size === 0) { alert('请至少选择一页'); return; }
                         const pageNums = [...selected].sort((a, b) => a - b);
-                        const scale = picker.getScale();
+                        const level = picker.getLevel();
+                        const picked = picker.getScale();
+                        // 「自动」在这个场景没有 DOM 可量：按屏幕像素密度给个够清晰的倍数，
+                        // 免得转出来的图片在高分屏上发虚
+                        const dpr = window.devicePixelRatio || 1;
+                        const scale = level === 'auto'
+                            ? Math.min(3, Math.max(2, dpr * 1.5))
+                            : picked;
                         mask.remove();
                         let ok = 0;
                         for (const n of pageNums) {
@@ -190,28 +197,52 @@ function showPagePicker(pdf, pointId, resolve) {
     ]);
     document.body.appendChild(mask);
 
-    // 异步生成缩略图填充列表
-    (async () => {
-        const max = Math.min(pdf.numPages, 200);
-        for (let i = 1; i <= max; i++) {
-            try {
-                const page = await pdf.getPage(i);
-                const vp = page.getViewport({ scale: 0.3 });
-                const cv = document.createElement('canvas');
-                cv.width = vp.width; cv.height = vp.height;
-                await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-                listBox.appendChild(buildRow(i, cv.toDataURL('image/jpeg', 0.6)));
-            } catch (e) {
-                listBox.appendChild(buildRow(i, null));
-            }
+    // 【大 PDF 优化】先同步铺好全部行：对话框瞬间出现，勾选/全选立即可用。
+    // 缩略图只画滚进视口的，且最多同时 4 个，不再串行画满 200 张。
+    const max = Math.min(pdf.numPages, 200);
+    const pending = [];
+    for (let i = 1; i <= max; i++) {
+        const row = buildRow(i, null);
+        listBox.appendChild(row);
+        pending.push({ n: i, row, started: false });
+    }
+    if (pdf.numPages > max) {
+        listBox.appendChild(el('div', {
+            style: { padding: '10px', fontSize: '12px', color: 'var(--text-2)', textAlign: 'center' },
+            text: `仅显示前 ${max} 页预览，可用「全选」导入全部 ${pdf.numPages} 页`
+        }));
+    }
+
+    let running = 0;
+    const MAX_RUNNING = 4;
+    const paintThumb = async (item) => {
+        if (item.started || running >= MAX_RUNNING || !item.row.isConnected) return;
+        item.started = true; running++;
+        try {
+            const page = await pdf.getPage(item.n);
+            const vp = page.getViewport({ scale: 0.3 });
+            const cv = document.createElement('canvas');
+            cv.width = vp.width; cv.height = vp.height;
+            await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+            if (!item.row.isConnected) return;        // 对话框已关就不再画
+            const thumb = item.row.children[1];       // buildRow 里 thumb 是第二个子元素
+            if (thumb) thumb.style.backgroundImage = `url(${cv.toDataURL('image/jpeg', 0.6)})`;
+        } catch (e) { /* 单页缩略图失败不影响选页 */ }
+        finally {
+            running--;
+            const next = pending.find(p => !p.started && p.row.isConnected);
+            if (next) paintThumb(next);
         }
-        if (pdf.numPages > max) {
-            listBox.appendChild(el('div', {
-                style: { padding: '10px', fontSize: '12px', color: 'var(--text-2)', textAlign: 'center' },
-                text: `仅显示前 ${max} 页预览，可用「全选」导入全部 ${pdf.numPages} 页`
-            }));
+    };
+
+    const thumbObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const item = pending.find(p => p.row === entry.target);
+            if (item) { paintThumb(item); thumbObserver.unobserve(entry.target); }
         }
-    })();
+    }, { root: listBox, rootMargin: '200px' });
+    pending.forEach(p => thumbObserver.observe(p.row));
 }
 
 async function renderPageToImage(page, pageNum, pointId, scale = 2) {

@@ -7,7 +7,7 @@ import { confirmBox } from '../ui/confirm.js';
 /**
  * 按模板格式导入 PDF / DOCX / TXT
  * 模板格式：
- * ## 章节：章节名
+ * ## 文件夹：文件夹名（兼容旧的「## 章节：」）
  * ### 知识点：内容
  * 解释：解释内容
  */
@@ -67,9 +67,9 @@ async function extractText(file) {
 }
 
 function parseAndPreview(text, taskId, resolve) {
-    // 按「## 章节：」拆分
-    const chapterParts = text.split(/##\s*章节[：:]\s*/).filter(Boolean);
-    if (chapterParts.length === 0) { toastError('没有找到「## 章节：」格式的内容'); resolve(false); return; }
+    // 按「## 文件夹：」拆分（兼容旧的「## 章节：」）
+    const chapterParts = text.split(/##\s*(?:文件夹|章节)[：:]\s*/).filter(Boolean);
+    if (chapterParts.length === 0) { toastError('没有找到「## 文件夹：」格式的内容'); resolve(false); return; }
 
     const chapters = [];
     chapterParts.forEach(part => {
@@ -114,23 +114,23 @@ function showPreview(chapters, taskId, resolve) {
     const mask = el('div', { class: 'confirm-mask' }, [
         el('div', { class: 'confirm-box', style: { maxWidth: '700px', maxHeight: '90vh', overflow: 'auto' } }, [
             el('h3', { text: '模板导入预览' }),
-            el('p', { text: `识别到 ${chapters.length} 个章节，${totalPoints} 个知识点`, style: { fontSize: '13px', color: 'var(--text-2)' } }),
+            el('p', { text: `识别到 ${chapters.length} 个子文件夹，${totalPoints} 张卡片`, style: { fontSize: '13px', color: 'var(--text-2)' } }),
             list,
             el('div', { class: 'confirm-actions' }, [
                 el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => { mask.remove(); resolve(false); } }),
                 el('button', {
                     class: 'btn btn-primary', text: '确认导入',
                     onClick: async () => {
-                        if (!await confirmBox({ title: '确认导入', message: `将创建 ${chapters.length} 个章节，${totalPoints} 个知识点`, confirmText: '导入' })) return;
+                        if (!await confirmBox({ title: '确认导入', message: `将创建 ${chapters.length} 个子文件夹，${totalPoints} 张卡片`, confirmText: '导入' })) return;
                         mask.remove();
                         for (const ch of chapters) {
-                            const newCh = store.createChapter({ taskId, name: ch.name });
+                            const newCh = store.createTask({ name: ch.name, parentId: taskId || null });
                             for (const p of ch.points) {
-                                store.createPoint({ chapterId: newCh.id, content: p.content, explanation: p.explanation });
+                                store.createPoint({ taskId: newCh.id, content: p.content, explanation: p.explanation });
                             }
                         }
-                        toastSuccess(`已导入 ${chapters.length} 个章节，${totalPoints} 个知识点`);
-                        navigate(`#/chapter-list/${taskId}`);
+                        toastSuccess(`已导入 ${chapters.length} 个子文件夹，${totalPoints} 张卡片`);
+                        navigate(`#/folder/${taskId}`);
                         resolve(true);
                     },
                 }),

@@ -13,12 +13,10 @@ export function renderSearch({ query }) {
   // 1. 初始化搜索引擎并建索引
   const searchEngine = createSearchEngine();
   const allTasks = store.getTasks();
-  const allChapters = [];
-  allTasks.forEach(t => allChapters.push(...store.getChapters(t.id)));
   const allPoints = store.getPoints();
 
-  // 构建毫秒级索引
-  searchEngine.buildIndex(allPoints, allTasks, allChapters);
+  // 构建毫秒级索引（章节层已废弃，文件夹本身支持无限嵌套）
+  searchEngine.buildIndex(allPoints, allTasks);
 
   // 2. 输入框
   const input = el('input', {
@@ -90,14 +88,6 @@ function pointPath(raw) {
     }
     return { text: '📁 ' + names.join(' / '), hash: `#/folder/${folder.id}` };
   }
-  const ch = p.chapterId ? store.getChapter(p.chapterId) : null;
-  if (ch && !ch.deletedAt) {
-    const parent = ch.taskId ? store.getTask(ch.taskId) : null;
-    return {
-      text: '📁 ' + (parent ? (parent.name || '未命名') + ' / ' : '') + (ch.name || '未命名'),
-      hash: `#/folder/${(parent && parent.id) || ch.id}`
-    };
-  }
   return { text: '📄 散落卡片', hash: null };
 }
 
@@ -113,7 +103,6 @@ function renderResultGroups(resultWrap, results, q, time, onPick) {
   }
   const go = (hash) => { if (typeof onPick === 'function') onPick(); navigate(hash); };
   const tasks = results.filter(r => r.type === 'task');
-  const chapters = results.filter(r => r.type === 'chapter');
   const points = results.filter(r => r.type === 'point');
   const headStyle = { fontWeight: '600', fontSize: '12px', color: 'var(--text-2)', margin: '8px 0 2px' };
   const mkCard = (html, onClick) => {
@@ -130,12 +119,6 @@ function renderResultGroups(resultWrap, results, q, time, onPick) {
     resultWrap.appendChild(el('div', { style: headStyle, text: `📁 文件夹（${tasks.length}）` }));
     tasks.forEach(t => resultWrap.appendChild(
       mkCard(`<div style="font-weight:600;font-size:13px;">${highlightText(t.title, q)}</div>`, () => go(`#/folder/${t.id}`))
-    ));
-  }
-  if (chapters.length) {
-    resultWrap.appendChild(el('div', { style: headStyle, text: `📂 子文件夹（${chapters.length}）` }));
-    chapters.forEach(c => resultWrap.appendChild(
-      mkCard(`<div style="font-weight:600;font-size:13px;">${highlightText(c.title, q)}</div>`, () => go(`#/folder/${c.id}`))
     ));
   }
   if (points.length) {
@@ -165,13 +148,10 @@ export function openFolderSearch(folderId, folderName) {
     });
   }
   const scopedTasks = allTasks.filter(t => ids.has(t.id));
-  const scopedChapters = [];
-  scopedTasks.forEach(t => scopedChapters.push(...store.getChapters(t.id)));
-  const chapterIds = new Set(scopedChapters.map(c => c.id));
   const scopedPoints = store.getPoints().filter(p =>
-    !p.deletedAt && (ids.has(p.taskId) || chapterIds.has(p.chapterId))
+    !p.deletedAt && (ids.has(p.taskId) || ids.has(p.chapterId))
   );
-  engine.buildIndex(scopedPoints, scopedTasks, scopedChapters);
+  engine.buildIndex(scopedPoints, scopedTasks);
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
   const box = el('div', { class: 'confirm-box', style: { maxWidth: '560px', width: '92%', padding: '14px' } });
