@@ -5,7 +5,9 @@ import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
-import { toggleTheme } from '../ui/theme.js';
+import { THEMES, FONTS, getTheme, getFont, setTheme, setFont } from '../ui/theme.js';
+import { getStorageInfo, requestPersist, formatBytes, quotaHint } from '../utils/storageBudget.js';
+import * as localFolder from '../utils/localFolder.js';
 
 
 // 设置页同时作为共享层；导出/导入入口通过动态 import 断开循环依赖。
@@ -207,23 +209,34 @@ export function renderSettings() {
     el('div', { class: 'section-head' }, [el('span', { text: '🎨 外观与侧边栏' })]),
     el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '16px' } }, [
 
-      // 暗黑模式（标签随当前主题变化）
+      // 主题模式（配色 + 字号），内容区第一行
       (() => {
-        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        const label = el('span', { text: isDark ? '🌙 暗黑模式' : '☀️ 浅色模式', style: { fontSize: '14px', fontWeight: '500' } });
-        return el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, [
-          label,
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '切换主题',
-            onClick: () => {
-              const next = toggleTheme();
-              label.textContent = next === 'dark' ? '🌙 暗黑模式' : '☀️ 浅色模式';
-              toastSuccess(next === 'dark' ? '已切换为暗黑模式' : '已切换为浅色模式');
-            }
-          })
+        const curTheme = getTheme();
+        const curFont = getFont();
+        const chip = (id, label, icon, active, onClick) => el('button', {
+          class: `btn btn-sm ${active ? 'btn-primary' : 'btn-ghost'}`,
+          text: (icon ? icon + ' ' : '') + label,
+          onClick
+        });
+        return el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } }, [
+            el('span', { text: '配色', style: { fontSize: '13px', fontWeight: '500', marginRight: '4px' } }),
+            ...THEMES.map(t => chip(t.id, t.label, t.icon, curTheme === t.id, () => {
+              setTheme(t.id);
+              toastSuccess('已切换为' + t.label);
+              renderSettings();
+            }))
+          ]),
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } }, [
+            el('span', { text: '字号', style: { fontSize: '13px', fontWeight: '500', marginRight: '4px' } }),
+            ...FONTS.map(f => chip(f.id, f.label, '', curFont === f.id, () => {
+              setFont(f.id);
+              toastSuccess('已切换为' + f.label);
+              renderSettings();
+            }))
+          ])
         ]);
       })(),
-
 
       // 分隔线
       el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)' } }),
@@ -297,16 +310,16 @@ export function renderSettings() {
   // ============ 2. 数据备份与恢复 ============
   view.appendChild(el('div', { class: 'section' }, [
     el('div', { class: 'section-head' }, [el('span', { text: '💾 数据备份与恢复' })]),
-    el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '16px' } }, [
+    el('div', { class: 'section-body', style: { paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '10px' } }, [
       el('div', { style: { fontSize: '13px', color: 'var(--text-2)', lineHeight: '1.6' } }, [
         '支持导出为各类格式。如果需要离线打印，推荐导出 PDF 或 HTML。',
       ]),
       el('div', { style: { display: 'flex', gap: '12px', flexWrap: 'wrap' } }, [
-        el('button', { class: 'btn btn-primary', text: '⚡ 一键备份', title: '点一下即全量备份：自动下载文件，并留存一份可一键恢复', onClick: () => import('./settingsExport.js').then(m => m.quickBackup()) }),
-        el('button', { class: 'btn btn-primary', text: '📦 导出数据', onClick: () => import('./settingsExport.js').then(m => m.openExportModal()) }),
-        el('button', { class: 'btn btn-danger', text: '📥 导入备份', style: { background: 'rgba(239,71,111,.1)', color: 'var(--danger)' }, onClick: () => import('./settingsImport.js').then(m => m.openImportModal()) }),
-        el('button', { class: 'btn btn-ghost', text: '↩️ 恢复上次备份', onClick: () => import('./settingsImport.js').then(m => m.restoreLastBackup()) }),
-        el('button', { class: 'btn btn-ghost', text: '🩺 数据体检', onClick: () => import('./dataDoctor.js').then(m => m.openDataDoctor()) })
+        el('button', { class: 'btn btn-sm btn-primary', text: '⚡ 一键备份', title: '点一下即全量备份：自动下载文件，并留存一份可一键恢复', onClick: () => import('./settingsExport.js').then(m => m.quickBackup()) }),
+        el('button', { class: 'btn btn-sm btn-primary', text: '📦 导出数据', onClick: () => import('./settingsExport.js').then(m => m.openExportModal()) }),
+        el('button', { class: 'btn btn-sm btn-danger', text: '📥 导入备份', style: { background: 'rgba(239,71,111,.1)', color: 'var(--danger)' }, onClick: () => import('./settingsImport.js').then(m => m.openImportModal()) }),
+        el('button', { class: 'btn btn-sm btn-ghost', text: '↩️ 恢复上次备份', onClick: () => import('./settingsImport.js').then(m => m.restoreLastBackup()) }),
+        el('button', { class: 'btn btn-sm btn-ghost', text: '🩺 数据体检', onClick: () => import('./dataDoctor.js').then(m => m.openDataDoctor()) })
       ])
     ])
   ]));
@@ -322,30 +335,13 @@ export function renderSettings() {
 
       if (!storageUsageEl || !storageProgressEl) return;
 
-      if (navigator.storage && navigator.storage.persist) {
-        await navigator.storage.persist();
-      }
-
-      if (navigator.storage && navigator.storage.estimate) {
-        const estimate = await navigator.storage.estimate();
-        const usageMB = (estimate.usage / (1024 * 1024)).toFixed(1);
-        const quotaMB = (estimate.quota / (1024 * 1024)).toFixed(0);
-        const percent = Math.min(100, (estimate.usage / estimate.quota) * 100).toFixed(1);
-
-        let displayStr;
-        // 检测是否在 PWA 独立模式运行
+      await requestPersist();
+      const info = await getStorageInfo();
+      if (info) {
         const isPWA = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-        const modeText = isPWA ? '（独立 App 模式）' : '（普通网页模式）';
-
-        if (Number(quotaMB) <= 10500) {
-          displayStr = `已用 ${usageMB} MB / 额度上限 ${quotaMB} MB (${percent}%) ${modeText}。空间受设备余量影响。`;
-        } else {
-          displayStr = `已用 ${usageMB} MB / 实际额度 ${quotaMB} MB (${percent}%) ${modeText}`;
-        }
-
-        storageUsageEl.textContent = displayStr;
-        storageProgressEl.style.width = `${percent}%`;
-        storageProgressEl.style.background = Number(percent) > 80 ? 'var(--danger)' : 'var(--success)';
+        storageUsageEl.textContent = quotaHint(info, isPWA);
+        storageProgressEl.style.width = `${info.percent}%`;
+        storageProgressEl.style.background = info.percent > 80 ? 'var(--danger)' : 'var(--success)';
       } else {
         storageUsageEl.textContent = '当前浏览器不支持获取存储配额信息。';
       }
@@ -355,36 +351,73 @@ export function renderSettings() {
     }
   };
 
-  const storageCard = el('div', { class: 'card', style: { padding: '20px', marginBottom: '16px' } }, [
-    el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600', fontSize: '15px', marginBottom: '16px' } }, [
+  const storageCard = el('div', { class: 'card', style: { padding: '12px', marginBottom: '10px' } }, [
+    el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' } }, [
       (() => {
         const icon = el('span', { style: { display: 'flex' } });
         icon.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" stroke="var(--primary-dark)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>`;
         return icon;
       })(),
-      el('span', { text: '存储用量与瘦身' })
+      el('span', { text: '存储用量与瘦身', style: { fontWeight: '600', fontSize: '15px', marginRight: 'auto' } }),
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+        el('div', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: '💡 清理未关联的废弃图片、PDF，可释放大量空间' }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost',
+          style: { background: 'rgba(239,71,111,0.1)', color: 'var(--danger)', border: 'none' },
+          text: '🧹 一键清理废弃图片',
+          onClick: async () => {
+            if (!confirm('确定要清理吗？这会删除所有未关联到任何卡片的图片和 PDF，释放大量空间。')) return;
+            toastSuccess('正在扫描并清理...');
+            const count = await store.cleanOrphanImages();
+            toastSuccess(`清理完成！共删除了 ${count} 个废弃文件。`);
+            updateStorageUsage();
+          }
+        })
+      ])
     ]),
-    el('div', { style: { background: 'var(--bg)', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', border: '1px solid rgba(0,0,0,.04)' } }, [
-      el('div', { id: 'storage-usage', style: { fontSize: '13px', color: 'var(--text-1)', marginBottom: '8px', fontWeight: '500' }, text: '正在计算…' }),
+    el('div', { style: { background: 'var(--bg)', padding: '8px 12px', borderRadius: '6px', marginBottom: '10px', border: '1px solid rgba(0,0,0,.04)' } }, [
+      el('div', { id: 'storage-usage', style: { fontSize: '13px', color: 'var(--text-1)', marginBottom: '6px', fontWeight: '500' }, text: '正在计算…' }),
       el('div', { style: { width: '100%', height: '8px', background: 'rgba(0,0,0,0.06)', borderRadius: '4px', overflow: 'hidden' } }, [
         el('div', { id: 'storage-progress', style: { width: '0%', height: '100%', background: 'var(--success)', borderRadius: '4px', transition: 'width 0.3s' } })
       ])
     ]),
-    el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' } }, [
-      el('button', {
-        class: 'btn btn-sm btn-ghost',
-        style: { background: 'rgba(239,71,111,0.1)', color: 'var(--danger)', border: 'none' },
-        text: '🧹 一键清理废弃图片',
-        onClick: async () => {
-          if (!confirm('确定要清理吗？这会删除所有未关联到任何卡片的图片和 PDF，释放大量空间。')) return;
-          toastSuccess('正在扫描并清理...');
-          const count = await store.cleanOrphanImages();
-          toastSuccess(`清理完成！共删除了 ${count} 个废弃文件。`);
-          updateStorageUsage();
-        }
-      }),
-      el('div', { style: { fontSize: '12px', color: 'var(--text-2)' }, text: '💡 清理未关联的废弃图片、PDF，可释放大量空间' })
-    ])
+    (() => {
+      const box = el('div', { style: { border: '1px solid var(--border)', borderRadius: '6px', padding: '8px', marginBottom: '8px', background: 'var(--bg)' } });
+      const supported = localFolder.isLocalFolderSupported();
+      const render = () => {
+        clear(box);
+        const bound = localFolder.isLocalFolderBound();
+        box.appendChild(el('div', { style: { fontSize: '13px', fontWeight: '600', marginBottom: '6px' }, text: '📁 本地文件夹（桌面 / 安卓平板扩容）' }));
+        box.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px', lineHeight: '1.5' },
+          text: supported
+            ? (bound ? `已绑定：${localFolder.getLocalFolderName()}。新导入的 PDF 会写成真实文件，占用磁盘空间而非浏览器额度；旧数据仍在浏览器里，不受影响。`
+                     : '未绑定。绑定后新 PDF 直接写入你选的文件夹，上限=磁盘剩余空间，浏览器额度不再增长。')
+            : '当前浏览器不支持（需桌面 Chrome/Edge 86+、安卓 Chrome 132+/三星浏览器 29+ 且 HTTPS；iPad 不支持，自动回落到浏览器额度）。请用「导出数据」备份管理空间。' }));
+        if (!supported) return;
+        box.appendChild(el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, [
+          el('button', {
+            class: 'btn btn-sm ' + (bound ? 'btn-ghost' : 'btn-primary'),
+            text: bound ? '更换文件夹' : '绑定本地文件夹',
+            onClick: async () => {
+              const r = await localFolder.bindLocalFolder();
+              if (r.ok) { toastSuccess('已绑定：' + r.name); render(); updateStorageUsage(); }
+              else if (r.msg) toastError(r.msg);
+            }
+          }),
+          bound ? el('button', {
+            class: 'btn btn-sm btn-ghost', text: '解绑',
+            onClick: async () => {
+              const ok = await confirmBox({ title: '解绑本地文件夹', message: '解绑后，已写出去的 PDF 文件仍留在磁盘上，但本系统读取不到；需要重新绑定同一文件夹。确定解绑吗？' });
+              if (!ok) return;
+              await localFolder.unbindLocalFolder();
+              toastSuccess('已解绑'); render(); updateStorageUsage();
+            }
+          }) : null
+        ]));
+      };
+      render();
+      return box;
+    })(),
   ]);
 
   view.appendChild(storageCard);
@@ -491,21 +524,6 @@ export function renderSettings() {
       })()
     ])
   ]));
-
-  if (navigator.storage && navigator.storage.estimate) {
-    navigator.storage.estimate().then(({ usage, quota }) => {
-      const percent = Math.round((usage / quota) * 100);
-      const usageMB = (usage / (1024 * 1024)).toFixed(1);
-      const quotaMB = (quota / (1024 * 1024)).toFixed(0);
-      const elUsage = document.getElementById('storage-usage');
-      if (elUsage) {
-        elUsage.innerHTML = `当前已用：<b>${usageMB} MB</b> / 约 ${quotaMB} MB (${percent}%)<br><br>
-        <span style="color:${percent > 80 ? 'var(--danger)' : 'var(--text-2)'}">
-          ${percent > 80 ? '⚠️ 存储空间即将耗尽，建议尽快导出备份并清理不用的图片。' : '存储空间充足。'}
-        </span>`;
-      }
-    });
-  }
 
   // =================云同步面板 加在这里 =================
   const davSettings = JSON.parse(localStorage.getItem('kg_webdav_settings') || '{}');

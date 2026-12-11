@@ -20,7 +20,7 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v1';                  // 版本号重置为 v1
+const VERSION = 'v1';                  // 6 种配色+3 档字号；主题面板移入内容区第一行；版本按用户要求重置为 v1
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清
@@ -49,6 +49,8 @@ const SHELL = [
   './src/utils/platform.js',
   './src/utils/pdfRender.js',
   './src/utils/pdfQuality.js',
+  './src/utils/storageBudget.js',
+  './src/utils/localFolder.js',
   './src/ui/toast.js',
   './src/ui/confirm.js',
 

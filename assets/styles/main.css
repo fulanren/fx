@@ -1095,6 +1095,88 @@ input[type="color"] {
   background-image: radial-gradient(#2a2a2a 1px, transparent 1px);
 }
 
+/* ================= 护眼模式（米黄纸张） ================= */
+[data-theme="sepia"] {
+  --bg: #F5EFE1;
+  --card: #FBF6E9;
+  --text: #4A3F2A;
+  --text-1: #4A3F2A;
+  --text-2: #8C7B5C;
+  --primary: #C9A227;
+  --primary-dark: #A8841B;
+  --shadow: 0 2px 8px rgba(120, 100, 60, .10);
+  --shadow-lg: 0 8px 24px rgba(120, 100, 60, .16);
+}
+[data-theme="sepia"] body { background: var(--bg); color: var(--text); }
+[data-theme="sepia"] #topbar { background: rgba(245, 239, 225, .92); }
+[data-theme="sepia"] #sidebar,
+[data-theme="sepia"] .card { background: var(--card); }
+[data-theme="sepia"] .field input,
+[data-theme="sepia"] .field textarea,
+[data-theme="sepia"] .field select { background: var(--card); color: var(--text); border-color: rgba(90, 70, 30, .15); }
+[data-theme="sepia"] .btn-ghost { background: rgba(201, 162, 39, .14); }
+[data-theme="sepia"] .annotator-wrap {
+  background: #EFE7D2;
+  background-image: radial-gradient(#D8C9A5 1px, transparent 1px);
+}
+
+/* ================= 柔和黑（深灰低对比） ================= */
+[data-theme="dim"] {
+  --bg: #2A2A30;
+  --card: #35353D;
+  --text: #C9C9D1;
+  --text-1: #C9C9D1;
+  --text-2: #9494A0;
+  --shadow: 0 2px 8px rgba(0, 0, 0, .26);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, .42);
+}
+[data-theme="dim"] body { background: var(--bg); color: var(--text); }
+[data-theme="dim"] #topbar { background: rgba(42, 42, 48, .92); }
+[data-theme="dim"] #sidebar,
+[data-theme="dim"] .card { background: var(--card); }
+[data-theme="dim"] .field input,
+[data-theme="dim"] .field textarea,
+[data-theme="dim"] .field select { background: var(--card); color: var(--text); border-color: rgba(255, 255, 255, .08); }
+[data-theme="dim"] .btn-ghost { background: rgba(180, 180, 200, .16); }
+[data-theme="dim"] .annotator-wrap {
+  background: #232329;
+  background-image: radial-gradient(#3A3A42 1px, transparent 1px);
+}
+
+/* ================= 高对比（纯黑白） ================= */
+[data-theme="contrast"] {
+  --bg: #FFFFFF;
+  --card: #FFFFFF;
+  --text: #000000;
+  --text-1: #000000;
+  --text-2: #333333;
+  --primary: #000000;
+  --primary-dark: #000000;
+  --accent: #000000;
+  --shadow: 0 0 0 1px #000;
+  --shadow-lg: 0 0 0 2px #000;
+}
+[data-theme="contrast"] body { background: var(--bg); color: var(--text); }
+[data-theme="contrast"] #topbar { background: #FFFFFF; border-bottom: 2px solid #000; }
+[data-theme="contrast"] #sidebar,
+[data-theme="contrast"] .card { background: var(--card); border: 1px solid #000; }
+[data-theme="contrast"] .field input,
+[data-theme="contrast"] .field textarea,
+[data-theme="contrast"] .field select { background: #FFF; color: #000; border: 1px solid #000; }
+[data-theme="contrast"] .btn-ghost { background: #FFF; color: #000; border: 1px solid #000; }
+[data-theme="contrast"] .annotator-wrap {
+  background: #FFFFFF;
+  background-image: radial-gradient(#000 1px, transparent 1px);
+}
+
+/* ================= 字号三档（避开 PDF/标注画布） ================= */
+[data-font="large"] #sidebar,
+[data-font="large"] #topbar,
+[data-font="large"] #view:not(.pdf-active-view):not(:has(.annotator-wrap)) { zoom: 1.12; }
+[data-font="small"] #sidebar,
+[data-font="small"] #topbar,
+[data-font="small"] #view:not(.pdf-active-view):not(:has(.annotator-wrap)) { zoom: 0.92; }
+
 /* ================= 工具类 ================= */
 .hidden {
   display: none !important;

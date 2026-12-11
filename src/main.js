@@ -1,9 +1,10 @@
 ﻿import { migrate, cleanExpiredDrafts, cleanRecycleBin } from './migrate.js';
 import { storageSelfCheck } from './db.js';
+import { getStorageInfo, formatBytes } from './utils/storageBudget.js';
 import { register, startRouter, navigate } from './router.js';
 import { flushAll } from './store.js';
 import * as store from './store.js';
-import { initTheme, toggleTheme } from './ui/theme.js';
+import { initTheme, toggleTheme, themeLabel, themeIcon } from './ui/theme.js';
 import { initShortcuts } from './ui/shortcuts.js';
 import { el } from './utils/dom.js';
 import { renderHome, renderSidebar } from './views/home.js';
@@ -89,7 +90,7 @@ async function boot() {
         id: 'theme', icon: '🌙', title: '切换主题', action: () => {
           const next = toggleTheme();
           renderTopbarTools();
-          toastSuccess(next === 'dark' ? '已切换为暗黑模式' : '已切换为浅色模式');
+          toastSuccess('已切换为' + themeLabel(next));
         }
       },
 
@@ -152,9 +153,7 @@ async function boot() {
             padding: '0', marginRight: '4px', width: '36px', height: '36px',
             borderRadius: '8px', background: 'rgba(142, 202, 230, 0.12)', position: 'relative'
           },
-          text: tool.id === 'theme'
-            ? (document.documentElement.getAttribute('data-theme') === 'dark' ? '☀️' : '🌙')
-            : tool.icon,
+          text: tool.id === 'theme' ? themeIcon() : tool.icon,
           title: tool.title,
           onClick: (e) => {
             e.stopPropagation();
@@ -197,23 +196,21 @@ async function boot() {
   });
 
   // ============ 存储空间预警 ============
-  if (navigator.storage && navigator.storage.estimate) {
-    navigator.storage.estimate().then(({ usage, quota }) => {
-      const percent = Math.round((usage / quota) * 100);
-      if (percent > 80) {
-        const view = document.getElementById('view');
-        if (view && location.hash === '#/') {
-          const banner = el('div', {
-            class: 'banner banner-danger',
-            style: { background: '#FFE5E5', color: '#EF476F', padding: '12px', borderRadius: '8px', marginBottom: '16px', fontSize: '13px', fontWeight: '600' }
-          }, [
-            el('span', { text: `⚠️ 存储空间已用 ${percent}%，请尽快在设置中备份或压缩图片！` })
-          ]);
-          view.insertBefore(banner, view.firstChild);
-        }
+  getStorageInfo().then((info) => {
+    if (!info) return;
+    if (info.percent > 80) {
+      const view = document.getElementById('view');
+      if (view && location.hash === '#/') {
+        const banner = el('div', {
+          class: 'banner banner-danger',
+          style: { background: '#FFE5E5', color: '#EF476F', padding: '12px', borderRadius: '8px', marginBottom: '16px', fontSize: '13px', fontWeight: '600' }
+        }, [
+          el('span', { text: `⚠️ 浏览器分配额度已用 ${info.percent.toFixed(0)}%（剩余 ${formatBytes(info.free)}），请备份或清理；桌面端可绑定本地文件夹扩容。` })
+        ]);
+        view.insertBefore(banner, view.firstChild);
       }
-    });
-  }
+    }
+  });
 
   // ============ 路由注册 ============
   register('/', renderHome);

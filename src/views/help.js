@@ -11,7 +11,7 @@ export function renderHelp() {
   view.style.display = 'block';
   view.style.overflowY = 'auto';
 
-  const container = el('div', { style: { width: '100%', maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: '4px' } });
+  const container = el('div', { style: { width: '100%', maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: '0px' } });
   view.appendChild(container);
 
   container.appendChild(el('h2', { text: '📖 资料复习 - 终极操作手册', style: { textAlign: 'center', marginBottom: '4px', color: 'var(--primary-dark)', fontSize: '20px' } }));
@@ -52,13 +52,26 @@ export function renderHelp() {
   container.appendChild(el('div', {
     style: {
       background: 'rgba(239,71,111,0.1)', border: '1px solid var(--danger)', color: 'var(--danger)',
-      padding: '12px', borderRadius: '8px', fontSize: '13px', fontWeight: 'bold', lineHeight: '1.6', marginBottom: '10px'
+      padding: '12px', borderRadius: '8px 8px 0 0', fontSize: '13px', fontWeight: 'bold', lineHeight: '1.6', marginBottom: '0px'
     }
   }, [
     el('div', { text: '🚨 数据绝对安全警告（必读）' }),
     el('div', { text: '1. 【清除缓存极高危】在浏览器设置里清除数据时：勾选⚠️“清除网页数据/Cookie/站点数据/IndexedDB（不同浏览器稍许不同，若不确定要勾选哪些可先测试一下）”！这等同于把本系统彻底格式化。如果一定要清理，请只清理“缓存的图片和文件”。', style: { fontWeight: 'normal', marginTop: '4px' } }),
     el('div', { text: '2. 【换浏览器/换设备】数据完全隔离，请务必先用【导出数据】功能打包 ZIP 备份。', style: { fontWeight: 'normal', marginTop: '4px' } }),
     el('div', { text: '3. 【安装到本地】如果你想下载安装为独立 App（PWA），必须在浏览器弹出的权限弹窗中点击“允许”，否则会安装失败。若没弹窗，就前往本地权限打开允许', style: { fontWeight: 'normal', marginTop: '4px' } })
+  ]));
+
+  // ================= 💾 存储扩容醒目提示（顶部常驻） =================
+  container.appendChild(el('div', {
+    style: {
+      background: 'rgba(46,204,113,.12)', border: '1px solid var(--success)', color: 'var(--text-1)',
+      padding: '5px 8px', borderRadius: '0', fontSize: '12px', lineHeight: '1.45', marginBottom: '0px',
+      display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap'
+    }
+  }, [
+    el('span', { text: '💾', style: { fontSize: '13px' } }),
+    el('span', { text: '空间不够？把 PDF 存到磁盘：', style: { fontWeight: 'bold', color: 'var(--success)' } }),
+    el('span', { text: '桌面 Chrome/Edge 到「设置 → 存储用量与瘦身」点「绑定本地文件夹」，上限=磁盘剩余空间（安卓平板也支持；iPad 自动回落浏览器额度）。' })
   ]));
 
   // ================= 核心折叠面板生成器 =================
@@ -80,7 +93,7 @@ export function renderHelp() {
 
     const sectionEl = el('div', {
       class: 'help-section',
-      style: { background: 'var(--card)', borderRadius: '8px', boxShadow: 'var(--shadow)', overflow: 'hidden' }
+      style: { background: 'var(--card)', borderRadius: '0', boxShadow: 'var(--shadow)', overflow: 'hidden', borderBottom: '2px solid #87CEEB' }
     }, [
       el('div', {
         class: 'help-section-head',
@@ -215,7 +228,8 @@ export function renderHelp() {
   `));
 
   container.appendChild(createSection('☁️ 7. 存储容量、数据安全与云同步', `
-    <div style="margin-bottom: 8px;"><b>👉 存储限制与 PWA 突破（重要）：</b><br>电脑端通常可用 60% 硬盘空间；安卓/iPad 端由于系统限制，普通网页模式通常被锁在 <b>10GB 左右</b>。若想在平板突破限制，请将网页“添加到主屏幕”并以 PWA App 模式打开。<b>实在不够用时，请定期用「导出数据」存网盘，并清理本地空间。</b></div>
+    <div style="margin-bottom: 8px;"><b>👉 存储限制（额度由浏览器按设备分配）：</b><br>网页不能自行设定或调高配额——浏览器先按设备算出总额度，再分给本站。桌面 Chrome/Edge 通常可用磁盘的约 60%，额度会随硬盘大小变化；手机/平板由系统封顶，普通网页模式常被限制在几 GB，装成 PWA 并“添加到主屏幕”会宽松一些但仍受系统约束。另外权限申请只是防止浏览器自动清理数据，并不会增加额度。</div>
+    <div style="margin-bottom: 8px; background: rgba(46,204,113,.12); border: 1px solid var(--success); border-radius: 8px; padding: 10px 12px; line-height: 1.8;"><b style="color: var(--success);">💾 存储不够用？去「设置 → 存储用量与瘦身」扩容（推荐）</b><br><b>操作路径：Chrome/Edge →「设置 → 存储用量与瘦身」→ 点「绑定本地文件夹」</b>，之后新导入的 PDF 会写成真实文件，上限就是磁盘剩余空间，浏览器额度不再增长。<br><b>支持范围：</b>桌面 Chrome/Edge 86+、安卓平板 Chrome 132+/三星浏览器 29+（均需 HTTPS）；iPad（Safari 等 iOS 浏览器）不支持，会自动回落到浏览器额度，功能不受影响。<br>手机/iPad 请定期用「导出数据」存网盘并清理本地空间。</div>
     <div style="margin-bottom: 8px;"><b>👉 一键瘦身：</b><br>去设置页点击「🧹 一键清理废弃图片」，系统会物理删除无关联的孤儿图片和 PDF。</div>
     <div style="margin-bottom: 8px;"><b>👉 WebDAV 云同步：</b><br>设置页最下方填入坚果云账号。上传前自动生成“安全快照”，下载前支持恢复。</div>
     <div style="margin-bottom: 8px;"><b>👉 多标签页防冲突：</b><br>多标签页打开系统会亮红条警告，防止数据覆盖。每日首次打开会自动生成快照。</div>
