@@ -70,8 +70,8 @@ export function renderHelp() {
     }
   }, [
     el('span', { text: '💾', style: { fontSize: '13px' } }),
-    el('span', { text: '空间不够？把 PDF 存到磁盘：', style: { fontWeight: 'bold', color: 'var(--success)' } }),
-    el('span', { text: '桌面 Chrome/Edge 到「设置 → 存储用量与瘦身」点「绑定本地文件夹」，上限=磁盘剩余空间（安卓平板也支持；iPad 自动回落浏览器额度）。' })
+    el('span', { text: '空间不够？把 PDF 和卡片都存到磁盘：', style: { fontWeight: 'bold', color: 'var(--success)' } }),
+    el('span', { text: '桌面 Chrome/Edge 到「设置 → 存储用量与瘦身」点「绑定本地文件夹」，PDF 写成真实文件、卡片自动同步「卡片数据.json」，整个文件夹拷走即可迁移；授权失效会提醒，点「重新授权」即可（安卓平板也支持；iPad 自动回落）。' })
   ]));
 
   // ================= 核心折叠面板生成器 =================
@@ -229,7 +229,7 @@ export function renderHelp() {
 
   container.appendChild(createSection('☁️ 7. 存储容量、数据安全与云同步', `
     <div style="margin-bottom: 8px;"><b>👉 存储限制（额度由浏览器按设备分配）：</b><br>网页不能自行设定或调高配额——浏览器先按设备算出总额度，再分给本站。桌面 Chrome/Edge 通常可用磁盘的约 60%，额度会随硬盘大小变化；手机/平板由系统封顶，普通网页模式常被限制在几 GB，装成 PWA 并“添加到主屏幕”会宽松一些但仍受系统约束。另外权限申请只是防止浏览器自动清理数据，并不会增加额度。</div>
-    <div style="margin-bottom: 8px; background: rgba(46,204,113,.12); border: 1px solid var(--success); border-radius: 8px; padding: 10px 12px; line-height: 1.8;"><b style="color: var(--success);">💾 存储不够用？去「设置 → 存储用量与瘦身」扩容（推荐）</b><br><b>操作路径：Chrome/Edge →「设置 → 存储用量与瘦身」→ 点「绑定本地文件夹」</b>，之后新导入的 PDF 会写成真实文件，上限就是磁盘剩余空间，浏览器额度不再增长。<br><b>支持范围：</b>桌面 Chrome/Edge 86+、安卓平板 Chrome 132+/三星浏览器 29+（均需 HTTPS）；iPad（Safari 等 iOS 浏览器）不支持，会自动回落到浏览器额度，功能不受影响。<br>手机/iPad 请定期用「导出数据」存网盘并清理本地空间。</div>
+    <div style="margin-bottom: 8px; background: rgba(46,204,113,.12); border: 1px solid var(--success); border-radius: 8px; padding: 10px 12px; line-height: 1.8;"><b style="color: var(--success);">💾 存储不够用？去「设置 → 存储用量与瘦身」扩容（推荐）</b><br><b>操作路径：Chrome/Edge →「设置 → 存储用量与瘦身」→ 点「绑定本地文件夹」</b>，之后新导入的 PDF 会写成真实文件，<b>卡片数据会自动同步一份「卡片数据.json」到同一个文件夹</b>；整个文件夹拷走即可迁移/备份全部资料，上限就是磁盘剩余空间，浏览器额度不再增长。<br><b>⚠️ 权限会过期：</b>浏览器重开后授权常退回 prompt，此时会弹提醒、文件夹框显示红字「卡片镜像已暂停」，到设置页点「重新授权」即可继续同步（不会静默停掉）；换设备后也可点「恢复卡片」从 JSON 一键写回。<br><b>支持范围：</b>桌面 Chrome/Edge 86+、安卓平板 Chrome 132+/三星浏览器 29+（均需 HTTPS）；iPad（Safari 等 iOS 浏览器）不支持，会自动回落到浏览器额度，功能不受影响。<br>手机/iPad 请定期用「导出数据」存网盘并清理本地空间。</div>
     <div style="margin-bottom: 8px;"><b>👉 一键瘦身：</b><br>去设置页点击「🧹 一键清理废弃图片」，系统会物理删除无关联的孤儿图片和 PDF。</div>
     <div style="margin-bottom: 8px;"><b>👉 WebDAV 云同步：</b><br>设置页最下方填入坚果云账号。上传前自动生成“安全快照”，下载前支持恢复。</div>
     <div style="margin-bottom: 8px;"><b>👉 多标签页防冲突：</b><br>多标签页打开系统会亮红条警告，防止数据覆盖。每日首次打开会自动生成快照。</div>

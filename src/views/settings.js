@@ -390,9 +390,23 @@ export function renderSettings() {
         box.appendChild(el('div', { style: { fontSize: '13px', fontWeight: '600', marginBottom: '6px' }, text: '📁 本地文件夹（桌面 / 安卓平板扩容）' }));
         box.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px', lineHeight: '1.5' },
           text: supported
-            ? (bound ? `已绑定：${localFolder.getLocalFolderName()}。新导入的 PDF 会写成真实文件，占用磁盘空间而非浏览器额度；旧数据仍在浏览器里，不受影响。`
-                     : '未绑定。绑定后新 PDF 直接写入你选的文件夹，上限=磁盘剩余空间，浏览器额度不再增长。')
+            ? (bound ? `已绑定：${localFolder.getLocalFolderName()}。新导入的 PDF 写成真实文件，卡片数据自动同步一份「卡片数据.json」到这个文件夹；整个文件夹拷走即可迁移全部数据。`
+                     : '未绑定。绑定后新 PDF 与卡片快照都会写入你选的文件夹，上限=磁盘剩余空间；换设备时拷贝文件夹即可恢复。')
             : '当前浏览器不支持（需桌面 Chrome/Edge 86+、安卓 Chrome 132+/三星浏览器 29+ 且 HTTPS；iPad 不支持，自动回落到浏览器额度）。请用「导出数据」备份管理空间。' }));
+        if (supported && bound) {
+          const permTip = el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px' }, text: '正在检查文件夹权限…' });
+          box.appendChild(permTip);
+          localFolder.checkLocalFolderPermission().then(p => {
+            if (!permTip.isConnected) return;
+            if (p === 'granted') {
+              permTip.style.color = 'var(--success)';
+              permTip.textContent = '✅ 权限正常，卡片快照自动同步中';
+            } else {
+              permTip.style.color = 'var(--danger)';
+              permTip.textContent = '⚠️ ' + (p === 'denied' ? '权限被拒绝' : '授权已失效') + '，卡片镜像已暂停。请点「重新授权」。';
+            }
+          }).catch(() => { });
+        }
         if (!supported) return;
         box.appendChild(el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, [
           el('button', {
@@ -405,12 +419,34 @@ export function renderSettings() {
             }
           }),
           bound ? el('button', {
+            class: 'btn btn-sm btn-ghost', text: '重新授权',
+            onClick: async () => {
+              const ok = await localFolder.ensureLocalFolderPermission();
+              if (ok) { toastSuccess('已重新授权，卡片镜像继续同步'); render(); }
+              else toastError('未获得文件夹读写权限');
+            }
+          }) : null,
+          bound ? el('button', {
             class: 'btn btn-sm btn-ghost', text: '解绑',
             onClick: async () => {
               const ok = await confirmBox({ title: '解绑本地文件夹', message: '解绑后，已写出去的 PDF 文件仍留在磁盘上，但本系统读取不到；需要重新绑定同一文件夹。确定解绑吗？' });
               if (!ok) return;
               await localFolder.unbindLocalFolder();
               toastSuccess('已解绑'); render(); updateStorageUsage();
+            }
+          }) : null,
+          bound ? el('button', {
+            class: 'btn btn-sm btn-ghost', text: '恢复卡片',
+            onClick: async () => {
+              const ok = await localFolder.ensureLocalFolderPermission();
+              if (!ok) { toastError('需要先获得文件夹读写权限，请再点一次「绑定本地文件夹」授权。'); return; }
+              const yes = await confirmBox({ title: '从本地文件夹恢复卡片', message: '这会用文件夹里的「卡片数据.json」覆盖当前浏览器里的卡片数据，确定继续吗？' });
+              if (!yes) return;
+              try {
+                const r = await store.restoreCardsFromLocalFolder();
+                if (r.ok) { toastSuccess(`已恢复 ${r.count} 项数据，即将刷新…`); setTimeout(() => location.reload(), 800); }
+                else toastError(r.msg);
+              } catch (e) { toastError('恢复失败：' + (e.message || e)); }
             }
           }) : null
         ]));

@@ -126,3 +126,48 @@ export async function deleteLocalPdf(fileName) {
     return false;
   }
 }
+
+/** 写一个 JSON 文件到绑定文件夹（卡片快照等），成功返回 true */
+export async function writeLocalJson(fileName, data) {
+  const handle = await getLocalFolderHandle();
+  if (!handle || !fileName) return false;
+  try {
+    const perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') return false;
+    const fh = await handle.getFileHandle(fileName, { create: true });
+    const w = await fh.createWritable();
+    await w.write(JSON.stringify(data));
+    await w.close();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 从绑定文件夹读回 JSON，失败返回 null */
+export async function readLocalJson(fileName) {
+  const handle = await getLocalFolderHandle();
+  if (!handle || !fileName) return null;
+  try {
+    const perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') return null;
+    const fh = await handle.getFileHandle(fileName);
+    const file = await fh.getFile();
+    return JSON.parse(await file.text());
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 在用户手势里确保读写权限；恢复按钮点击时先调这个 */
+export async function ensureLocalFolderPermission() {
+  const handle = await getLocalFolderHandle();
+  if (!handle || !handle.requestPermission) return false;
+  try {
+    let p = await handle.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted') p = await handle.requestPermission({ mode: 'readwrite' });
+    return p === 'granted';
+  } catch (e) {
+    return false;
+  }
+}

@@ -43,12 +43,81 @@ function write(key, val) {
   try {
     localStorage.setItem(key, JSON.stringify(val));
     setSaveStatus('saved');
+    scheduleLocalMirror();
     return true;
   } catch (e) {
     setSaveStatus('failed');
     console.error('写盘失败', e);
     return false;
   }
+}
+
+// ===== 本地文件夹镜像：把 kg_* 快照写成真实 JSON 文件（不阻塞主流程） =====
+const CARD_MIRROR_FILE = '卡片数据.json';
+let _lfMirror = null;
+let mirrorTimer = null;
+let lastMirrorSig = '';
+let lastMirrorPermOk = null;
+
+function warnMirrorPaused(perm) {
+  try {
+    import('./ui/toast.js').then(t => {
+      t.toastError(
+        (perm === 'denied' ? '本地文件夹权限被拒绝' : '本地文件夹授权已失效') + '，卡片镜像已暂停。请到「设置 → 存储用量与瘦身」重新授权。',
+        { duration: 8000, action: { label: '去设置', onClick: () => { location.hash = '#/settings'; } } }
+      );
+    }).catch(() => { });
+  } catch (e) { }
+}
+
+async function localMirrorTick() {
+  try {
+    if (!_lfMirror) _lfMirror = await import('./utils/localFolder.js');
+    if (!(_lfMirror.isLocalFolderBound && _lfMirror.isLocalFolderBound())) return;
+    const perm = await _lfMirror.checkLocalFolderPermission();
+    if (perm !== 'granted') {
+      if (lastMirrorPermOk !== false) { lastMirrorPermOk = false; warnMirrorPaused(perm); }
+      return;
+    }
+    lastMirrorPermOk = true;
+    const snap = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('kg_')) snap[k] = localStorage.getItem(k);
+    }
+    const sig = JSON.stringify(snap);
+    if (sig === lastMirrorSig) return;
+    const ok = await _lfMirror.writeLocalJson(CARD_MIRROR_FILE, {
+      version: 1, savedAt: Date.now(), data: snap
+    });
+    if (ok) lastMirrorSig = sig;
+  } catch (e) { /* 镜像失败不影响主流程 */ }
+}
+
+function scheduleLocalMirror() {
+  if (mirrorTimer) clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(() => { mirrorTimer = null; localMirrorTick(); }, 1500);
+}
+
+// 兜底：覆盖不经过 write() 的直接 localStorage.setItem
+setInterval(() => { localMirrorTick(); }, 30000);
+
+/** 从本地文件夹的 JSON 快照恢复卡片（设置页按钮用） */
+export async function restoreCardsFromLocalFolder() {
+  if (!_lfMirror) _lfMirror = await import('./utils/localFolder.js');
+  const snap = await _lfMirror.readLocalJson(CARD_MIRROR_FILE);
+  if (!snap || !snap.data || typeof snap.data !== 'object') {
+    return { ok: false, msg: '本地文件夹里没有找到「卡片数据.json」，或没有读取权限。' };
+  }
+  let count = 0;
+  Object.keys(snap.data).forEach(k => {
+    if (k.startsWith('kg_') && typeof snap.data[k] === 'string') {
+      localStorage.setItem(k, snap.data[k]);
+      count++;
+    }
+  });
+  if (count) scheduleLocalMirror();
+  return { ok: true, count, savedAt: snap.savedAt };
 }
 
 // ============ 保存状态 ============
