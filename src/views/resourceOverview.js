@@ -623,7 +623,7 @@ export async function renderResourceOverview() {
         }
 
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 }, onClick: (e) => { if (e.target === mask) mask.remove(); } }, [
-            el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+            el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
                 el('h3', { text: 'ℹ️ 资源详情' }),
                 el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px', margin: '16px 0' } }, [
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '文件名' }), el('span', { style: { fontWeight: '600', wordBreak: 'break-all', textAlign: 'right' }, text: item.rec.name || item.rec.pdfName || '未命名' })]),
@@ -674,7 +674,7 @@ export async function renderResourceOverview() {
                     const folders = getFolders();
 
                     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-                    const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+                    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
                         el('h3', { text: `移动 ${selectedIds.size} 个文件` }),
                         el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要移动到的目标文件夹：' }),
                     ]);

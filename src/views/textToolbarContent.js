@@ -1373,7 +1373,7 @@ export function createContentOps(api) {
         const titleText = isSentenceMode ? '管理按句拦截符号' : '管理断句符号';
 
         const msk = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-        const mBox = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px' } });
+        const mBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', padding: '16px' } });
 
         const renderManager = () => {
           mBox.innerHTML = '';

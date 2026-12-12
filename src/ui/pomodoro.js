@@ -189,7 +189,7 @@ function openSettings() {
   const breakSec = Math.floor((state.breakMs % 60000) / 1000);
 
   const mask = el('div', { class: 'confirm-mask' }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '340px' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px' } }, [
       el('h3', { text: '番茄钟设置' }),
       el('div', { class: 'field', style: { marginTop: '12px' } }, [
         el('label', { text: '专注时长' }),

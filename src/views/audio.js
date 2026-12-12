@@ -289,7 +289,7 @@ export function audioRecorderModal({ pointId, chapterId, name }) {
     });
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
         el('h3', { text: '🎙 录音' }),
         timeLabel,
         waveCanvas,
@@ -391,7 +391,7 @@ function mimeLabel(m) {
 function showPointPicker({ title, excludePointId, onConfirm }) {
   const points = store.getPoints().filter(p => p.id !== excludePointId);
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '440px', padding: '14px' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '440px', padding: '14px' } });
   box.appendChild(el('div', { style: { fontWeight: '700', marginBottom: '8px' }, text: title }));
   const search = el('input', {
     type: 'search', placeholder: '搜索卡片内容…',
@@ -446,7 +446,7 @@ async function showAudioDetail(a) {
     ['录音 ID', a.id]
   ];
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
     el('h3', { text: '🎙 录音详情', style: { marginTop: 0 } }),
     el('div', {}, rows.map(([k, v]) => el('div', {
       style: { display: 'flex', gap: '8px', padding: '4px 0', borderBottom: '1px solid rgba(0,0,0,.05)', fontSize: '13px' }

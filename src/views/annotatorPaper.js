@@ -635,7 +635,7 @@ export function createPaperLayer({ canvas, width, height, imageId, store, textCa
         };
 
         const mask = el('div', { class: 'confirm-mask' }, [
-          el('div', { class: 'confirm-box', style: { maxWidth: '600px', maxHeight: '85vh', overflowY: 'auto' } }, [
+          el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '600px', maxHeight: '85vh', overflowY: 'auto' } }, [
             el('h3', { text: '从 PDF 导入（共 ' + totalPages + ' 页）' }),
             el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px', alignItems: 'center' } }, [
               el('button', {
@@ -879,7 +879,7 @@ export function createPaperLayer({ canvas, width, height, imageId, store, textCa
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
         el('h3', { text: '纸张列表' }),
         el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
           el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { papers.forEach(p => selected.add(p.id)); renderList(); } }),

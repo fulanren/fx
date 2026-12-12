@@ -333,7 +333,7 @@ export function renderTemplate() {
     const current = tpl || { id: uuid(), title: '', category: '申论', content: '', explanation: '' };
 
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '600px', width: '95%', padding: '20px', display: 'flex', flexDirection: 'column', maxHeight: '90vh' } }, [
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '600px', width: '95%', padding: '20px', display: 'flex', flexDirection: 'column', maxHeight: '90vh' } }, [
       el('h3', { text: isNew ? '新建模板' : '编辑模板', style: { marginBottom: '16px' } }),
 
       el('div', { style: { display: 'flex', gap: '12px', marginBottom: '12px' } }, [

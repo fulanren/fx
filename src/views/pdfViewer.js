@@ -1046,7 +1046,7 @@ export async function renderPdfViewer({ params, query }) {
 
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
             const box = el('div', {
-                class: 'confirm-box',
+                class: 'confirm-box confirm-box--compact',
                 style: { maxWidth: '340px', padding: '14px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }
             }, [
                 el('div', { text: `✅ 已选 ${nums.length} 页`, style: { fontSize: '14px', fontWeight: '700' } }),
@@ -1419,7 +1419,7 @@ export async function renderPdfViewer({ params, query }) {
         </ul>
     `;
 
-                const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%' } }, [
+                const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', width: '90%' } }, [
                     el('h3', { text: '💡 当前页面按钮说明', style: { marginBottom: '8px' } }),
                     descContainer, //把原生的节点塞进来
                     el('div', { class: 'confirm-actions', style: { marginTop: '16px' } }, [
@@ -1940,7 +1940,7 @@ export async function renderPdfViewer({ params, query }) {
         //辅助：自定义的大纲输入弹窗（标题 + 页码）
         function openOutlineEditModal(defaultTitle, defaultPage, onSave) {
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } });
+            const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } });
             mask.appendChild(box);
 
             box.appendChild(el('h3', { text: '📝 编辑大纲' }));
@@ -2060,7 +2060,7 @@ export async function renderPdfViewer({ params, query }) {
     async function openOutlinePanel() {
         let outline = loadOutline();
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '520px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '520px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' } });
         mask.appendChild(box);
 
         function renderList() {
@@ -2718,7 +2718,7 @@ export async function renderPdfViewer({ params, query }) {
                 //弹出选择框，让用户选择导出格式
                 const choice = await new Promise(resolve => {
                     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-                        el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+                        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
                             el('h3', { text: '导出选中页' }),
                             el('p', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: `共选中 ${pagesToExport.length} 页` }),
                             el('div', { class: 'confirm-actions', style: { flexDirection: 'column', gap: '8px', marginTop: '16px' } }, [
@@ -2820,7 +2820,7 @@ export async function renderPdfViewer({ params, query }) {
                 // 1. 先询问插入位置
                 const insertPos = await new Promise(resolve => {
                     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-                        el('div', { class: 'confirm-box', style: { maxWidth: '300px' } }, [
+                        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '300px' } }, [
                             el('h3', { text: '合并外部 PDF' }),
                             el('p', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '要把选中的外部文件插入到哪里？' }),
                             el('div', { class: 'confirm-actions', style: { flexDirection: 'column', gap: '8px', marginTop: '16px' } }, [
@@ -2881,7 +2881,7 @@ export async function renderPdfViewer({ params, query }) {
                     }
 
                     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-                        el('div', { class: 'confirm-box', style: { maxWidth: '600px' } }, [
+                        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '600px' } }, [
                             el('h3', { text: '选择要合并的页面' }),
                             el('p', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '点击选择你要合并进来的具体页面' }),
                             grid,
@@ -3022,7 +3022,7 @@ export async function renderPdfViewer({ params, query }) {
     function openInsertPageModal() {
         // 弹窗整体压紧：遮罩内边距让给内容，短屏也不会把底部按钮挤出屏幕
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, padding: '8px' } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 16px)', padding: '10px 12px', overflow: 'hidden' } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 16px)', padding: '10px 12px', overflow: 'hidden' } });
         mask.appendChild(box);
 
         box.appendChild(el('h3', { text: '➕ 插入新页面', style: { margin: '0 0 2px', fontSize: '14px' } }));

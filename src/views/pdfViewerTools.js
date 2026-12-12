@@ -111,7 +111,7 @@ async function openOcrResultPanel(imageBlob, pointId, store, dbPut, uuid, toastS
     const retryBtn = miniBtn('btn-ghost', '🔄 重试', () => runOnce(), { display: 'none' });
 
     const box = el('div', {
-        class: 'confirm-box',
+        class: 'confirm-box confirm-box--compact',
         style: { maxWidth: '380px', padding: '14px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }
     }, [
         // 紧凑标题栏：图标 + 标题 + 关闭

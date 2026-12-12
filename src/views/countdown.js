@@ -43,7 +43,7 @@ export function editCountdown() {
     const targetInput = el('input', { type: 'text', value: data.target || '', placeholder: '如：行测 70+，申论 65+', style: { width: '100%' } });
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
             el('h3', { text: '考试倒计时' }),
             el('div', { class: 'field' }, [el('label', { text: '考试名称' }), nameInput]),
             el('div', { class: 'field' }, [el('label', { text: '考试日期' }), dateInput]),

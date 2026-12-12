@@ -965,7 +965,7 @@ export function createTapeLayer({ canvas, width, height, imageId, store, baseImg
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
         el('h3', { text: '管理自定义形状' }),
         el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
           el('button', {
@@ -1051,7 +1051,7 @@ export function createTapeLayer({ canvas, width, height, imageId, store, baseImg
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
         el('h3', { text: '管理自定义花样' }),
         el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
           el('button', {

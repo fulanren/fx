@@ -116,7 +116,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
         : [el('div', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '还没有收藏颜色' })]
     );
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
         el('h3', { text: '管理收藏颜色' }),
         el('div', { style: { display: 'flex', gap: '8px', marginBottom: '8px' } }, [
           el('button', {
@@ -297,7 +297,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
         el('h3', { text: '管理收藏颜色' }),
         el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
           el('button', { class: 'btn btn-sm btn-ghost', text: '全选', onClick: () => { favs.forEach(c => selected.add(c)); renderList(); } }),

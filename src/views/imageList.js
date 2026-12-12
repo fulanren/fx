@@ -251,7 +251,7 @@ export function renderImageList(point, onRefresh) {
             sortOrder === opt.id ? el('span', { text: '✓' }) : null
           ]));
         });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [el('h3', { text: '选择排序方式' }), list, el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })])]);
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [el('h3', { text: '选择排序方式' }), list, el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })])]);
         mask.appendChild(box); document.body.appendChild(mask);
       }
     }, [
@@ -326,7 +326,7 @@ export function renderImageList(point, onRefresh) {
           if (selected.size === 0) return toastError('请先选择文件');
 
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
             el('h3', { text: '选择导出方式' }),
             el('p', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: `共选中 ${selected.size} 个文件` }),
             el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '16px' } }, [
@@ -446,7 +446,7 @@ export function renderImageList(point, onRefresh) {
           if (!window._imgClipboard || window._imgClipboard.length === 0) return toastError('剪贴板为空，请先复制文件');
 
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
             el('h3', { text: '选择粘贴位置' }),
             el('p', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: `剪贴板中有 ${window._imgClipboard.length} 个文件` }),
             el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '16px' } }, [
@@ -889,7 +889,7 @@ export function renderImageList(point, onRefresh) {
                 }
                 const sizeStr = totalBytes > 1024 * 1024 ? `${(totalBytes / (1024 * 1024)).toFixed(2)} MB` : `${(totalBytes / 1024).toFixed(1)} KB`;
                 const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-                const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+                const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
                   el('h3', { text: '📁 文件夹详情' }),
                   el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px', margin: '16px 0' } }, [
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '文件夹名' }), el('span', { style: { fontWeight: '600' }, text: displayName })]),
@@ -910,7 +910,7 @@ export function renderImageList(point, onRefresh) {
               });
               addMenuItem('🗑 删除分组', true, () => {
                 const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-                const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', textAlign: 'center' } }, [
+                const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', textAlign: 'center' } }, [
                   el('h3', { text: '删除文件夹' }),
                   el('p', { style: { fontSize: '14px', color: 'var(--text-2)', margin: '12px 0', textAlign: 'left' }, text: `如何处理「${displayName}」里的 ${groupFiles.length} 个文件？` }),
                   el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '16px' } }, [
@@ -1156,7 +1156,7 @@ export function renderImageList(point, onRefresh) {
     }
 
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 }, onClick: (e) => { if (e.target === mask) mask.remove(); } }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
         el('h3', { text: 'ℹ️ 文件详情' }),
         el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px', margin: '16px 0' } }, [
           el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '文件名' }), el('span', { style: { fontWeight: '600', wordBreak: 'break-all', textAlign: 'right' }, text: rec.name || rec.pdfName || '未命名' })]),
@@ -1313,7 +1313,7 @@ export function renderImageList(point, onRefresh) {
 
             // 弹出结果供用户复制或建卡
             const maskOcr = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-            const boxOcr = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+            const boxOcr = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
               el('h3', { text: '🔤 识别结果' }),
               el('textarea', {
                 value: text,
@@ -1469,7 +1469,7 @@ async function pickPdfImport(point, onRefresh) {
 
         const mask = document.createElement('div');
         mask.className = 'confirm-mask';
-        mask.innerHTML = `<div class="confirm-box" style="max-width:400px; padding: 20px;">
+        mask.innerHTML = `<div class="confirm-box confirm-box--compact" style="max-width:400px; padding: 14px;">
             <h3 style="margin-top:0; margin-bottom:12px;">导入设置</h3>
             <p style="font-size:13px; color:var(--text-2); margin-bottom:12px;">📄 ${finalName}</p>
             <p style="font-size:11px; color:var(--text-3); margin-bottom:12px;">* 这个清晰度决定你在阅读器里能看多清楚（也能事后在阅读器「🔎 渲染清晰度」里改）。选「自动」最锐利，卡片缩略图也会更清楚。</p>
@@ -1642,7 +1642,7 @@ function openMoveModal(selectedIds, onRefresh) {
   let folders = getAllFolders();
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
     el('h3', { text: `移动 ${selectedIds.size} 个文件` }),
     el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要移动到的目标文件夹：' }),
   ]);
@@ -1741,7 +1741,7 @@ function openInputModal(title, defaultValue, onConfirm) {
     style: { width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '16px', outline: 'none', boxSizing: 'border-box' }
   });
 
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
     el('h3', { text: title, style: { marginBottom: '12px', fontSize: '16px' } }),
     input,
     el('div', { class: 'confirm-actions' }, [
@@ -1778,7 +1778,7 @@ function openPasteModal(pointId, onRefresh) {
   if (!pt) return;
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
     el('h3', { text: '粘贴到哪里？' }),
     el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要粘贴到的目标文件夹：' }),
   ]);

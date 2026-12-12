@@ -112,7 +112,7 @@ function showPreview(chapters, taskId, resolve) {
     const totalPoints = chapters.reduce((n, ch) => n + ch.points.length, 0);
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '700px', maxHeight: '90vh', overflow: 'auto' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '700px', maxHeight: '90vh', overflow: 'auto' } }, [
             el('h3', { text: '模板导入预览' }),
             el('p', { text: `识别到 ${chapters.length} 个子文件夹，${totalPoints} 张卡片`, style: { fontSize: '13px', color: 'var(--text-2)' } }),
             list,

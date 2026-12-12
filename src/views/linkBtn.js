@@ -14,7 +14,7 @@ export function createLinkBtn(ctx) {
       if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
 
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
+      const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
 
       const searchInput = el('input', {
         placeholder: '搜索要链接的知识点或文件夹...',

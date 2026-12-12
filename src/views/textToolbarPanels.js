@@ -10,7 +10,7 @@ function openGlobalFavColorManager() {
 
   const renderManager = () => {
     mask.innerHTML = '';
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px' } });
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '280px', padding: '12px 16px' } });
     box.appendChild(el('h3', { text: '⭐ 管理收藏颜色', style: { fontSize: '14px', margin: '0 0 10px 0', color: 'var(--text)' } }));
 
     let favColors = [];
@@ -1178,7 +1178,7 @@ export function createPanelBuilders(api) {
     const renderManager = () => {
       mask.innerHTML = '';
       //缩小弹窗最大宽度和内边距
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px' } });
+      const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '280px', padding: '12px 16px' } });
 
       // 标题字号调小，减少底部间距
       box.appendChild(el('h3', { text: '⭐ 管理收藏颜色', style: { fontSize: '14px', margin: '0 0 10px 0', color: 'var(--text)' } }));
@@ -1486,7 +1486,7 @@ export function createPanelBuilders(api) {
     // ================== 5. 形状收藏管理 ==================
     function openFavManager() {
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '300px', padding: '16px' } });
+      const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '300px', padding: '16px' } });
       let selectedFavs = new Set();
 
       const renderManager = () => {

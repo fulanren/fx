@@ -453,7 +453,7 @@ export function openPdfPageOps(opts) {
 
   let busy = false;
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 10000001, background: 'rgba(0,0,0,.55)' } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', padding: '14px 16px', maxHeight: 'calc(100vh - 24px)', overflowY: 'auto', borderRadius: '12px' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', padding: '14px 16px', maxHeight: 'calc(100vh - 24px)', overflowY: 'auto', borderRadius: '12px' } });
 
   const status = el('div', {
     style: { display: 'none', fontSize: '12px', color: 'var(--text-2)', marginTop: '10px', lineHeight: '1.6' }

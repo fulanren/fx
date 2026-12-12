@@ -99,7 +99,7 @@ function showTextEditor(text, chapterId, resolve) {
     textarea.addEventListener('input', updatePreview);
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '700px', maxHeight: '90vh', overflow: 'auto' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '700px', maxHeight: '90vh', overflow: 'auto' } }, [
             el('h3', { text: 'PDF 提取文字' }),
             el('p', { text: '编辑文字，选择拆分方式，预览后生成知识点', style: { fontSize: '13px', color: 'var(--text-2)' } }),
             el('div', { class: 'field' }, [

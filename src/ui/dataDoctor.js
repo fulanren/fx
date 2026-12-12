@@ -160,7 +160,7 @@ function scan() {
 
 export function openDataDoctor() {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '620px', maxHeight: '86vh', overflowY: 'auto', textAlign: 'left' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '620px', maxHeight: '86vh', overflowY: 'auto', textAlign: 'left' } });
   box.appendChild(el('h3', { text: '🩺 数据体检' }));
   const tip = el('div', { style: { fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.6', marginBottom: '12px' } },
     '检查孤儿卡片、重复 ID、大纲失效引用与快捷键冲突。修复前会自动生成本地安全快照，不会删除你的原始数据。');

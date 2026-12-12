@@ -169,7 +169,7 @@ export function renderCountdownPage() {
     const dateInput = el('input', { type: 'date', value: current.date, style: { width: '100%', marginBottom: '12px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
     const targetInput = el('input', { type: 'text', value: current.target || '', placeholder: '如：行测 70+', style: { width: '100%', marginBottom: '16px', padding: '10px', border: '1px solid #ccc', borderRadius: '8px', outline: 'none' } });
 
-    mask.appendChild(el('div', { class: 'confirm-box' }, [
+    mask.appendChild(el('div', { class: 'confirm-box confirm-box--compact' }, [
       el('h3', { text: isNew ? '新增倒计时' : '编辑倒计时' }),
       el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '设置你的考试目标，侧边栏会实时显示。' }),
       nameInput, dateInput, targetInput,

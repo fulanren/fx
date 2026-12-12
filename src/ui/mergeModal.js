@@ -149,7 +149,7 @@ export function mergeModal({ title, items, targetId, onConfirm }) {
     updatePreview();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '540px', maxHeight: '90vh', overflowY: 'auto' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '540px', maxHeight: '90vh', overflowY: 'auto' } }, [
         el('h3', { text: title }),
 
         // 处理方式

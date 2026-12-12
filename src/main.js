@@ -538,7 +538,7 @@ window.addEventListener('paste', (e) => {
 function openPasteCreateModal(text, hasImage) {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
   const textarea = el('textarea', { value: text || '', placeholder: hasImage ? '[包含图片，请去编辑页粘贴上传]' : '粘贴的内容...', style: { width: '100%', minHeight: '80px', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '12px', outline: 'none', resize: 'vertical' } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
     el('h3', { text: '🌩️ 极速记录' }), textarea,
     el('div', { class: 'confirm-actions' }, [
       el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() }),
@@ -1563,7 +1563,7 @@ function openBatchCreateModal(folderId) {
   let tempFolders = [];
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
 
   // 统一的刷新函数，防止跳回首页
   const refreshCurrentView = () => {
@@ -1803,7 +1803,7 @@ window.openOutlineManagerGlobal = function () {
   const activeEditor = isEditPage ? (document.querySelector('.rich-text-editor') || null) : null;
 
   const msk = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-  const mBox = el('div', { class: 'confirm-box', style: { maxWidth: '480px', padding: '16px' } });
+  const mBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '480px', padding: '16px' } });
   const saveOutline = () => localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
 
   let batchSelectedIds = new Set();
@@ -1894,7 +1894,7 @@ window.openOutlineManagerGlobal = function () {
   // 编辑弹窗
   const openEditDialog = (node) => {
     const editMask = el('div', { class: 'confirm-mask', style: { zIndex: 99999999 } });
-    const editBox = el('div', { class: 'confirm-box', style: { maxWidth: '360px', width: '90%', padding: '16px' } });
+    const editBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', width: '90%', padding: '16px' } });
     const textarea = el('textarea', { style: { width: '100%', height: '100px', padding: '8px', borderRadius: '6px', border: '1px solid #ccc', fontSize: '13px', outline: 'none', marginBottom: '10px', resize: 'vertical', boxSizing: 'border-box' } });
     textarea.value = node.text || '';
 
@@ -2003,7 +2003,7 @@ window.openOutlineManagerGlobal = function () {
     }
 
     const selectorMask = el('div', { class: 'confirm-mask', style: { zIndex: 999999999 } });
-    const selectorBox = el('div', { class: 'confirm-box', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', maxHeight: '80vh' } });
+    const selectorBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', maxHeight: '80vh' } });
 
     const renderSelector = () => {
       selectorBox.innerHTML = '';
@@ -2056,7 +2056,7 @@ window.openOutlineManagerGlobal = function () {
 
             // 2. 创建范围选择弹窗
             const rangeMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999999 } });
-            const rangeBox = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
+            const rangeBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
 
             // 记录选中的卡片 ID（默认全选）
             const selectedRangeIds = new Set(rangePoints.map(p => p.id));
@@ -2301,7 +2301,7 @@ window.openOutlineManagerGlobal = function () {
   const openMgrPanel = () => {
     // 保持原样不变
     const mgrMask = el('div', { class: 'confirm-mask', style: { zIndex: 99999999 } });
-    const mgrBox = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', maxHeight: '85vh' } });
+    const mgrBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', maxHeight: '85vh' } });
     let targetId = null;
     let relation = 'child';
 
@@ -2644,7 +2644,7 @@ window.openOutlineManagerGlobal = function () {
               style: { padding: '0 4px', height: '20px', minHeight: 'auto', fontSize: '11px', color: hasLinks ? 'var(--primary)' : 'var(--text-3)' },
               onClick: () => {
                 const linkMask = el('div', { class: 'confirm-mask', style: { zIndex: 99999999 } });
-                const linkBox = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } });
+                const linkBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } });
                 linkBox.appendChild(el('h3', { text: '🔗 管理起讫点', style: { fontSize: '14px', margin: '0 0 10px 0', fontWeight: 'bold' } }));
                 const linksWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '10px', maxHeight: '200px', overflowY: 'auto' } });
                 if (!node.links) node.links = [];

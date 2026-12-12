@@ -269,15 +269,34 @@ export function renderEditPoint({ params, query }) {
     const url = URL.createObjectURL(file);
     await new Promise(r => { img.onload = r; img.src = url; });
 
-    // 存入 IndexedDB
+    // 入库前压缩：长边 >2000px 或体积 >500KB 时转 JPEG，避免一张截图就占几 MB
+    let storedBlob = file;
+    let dimW = img.width, dimH = img.height;
+    try {
+      const MAX_EDGE = 2000;
+      if (file.size > 500 * 1024 || Math.max(img.width, img.height) > MAX_EDGE) {
+        const scale = Math.min(1, MAX_EDGE / Math.max(img.width, img.height));
+        const cw = Math.max(1, Math.round(img.width * scale));
+        const ch = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        const cx = cv.getContext('2d');
+        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch);
+        cx.drawImage(img, 0, 0, cw, ch);
+        const out = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
+        if (out && out.size < file.size) { storedBlob = out; dimW = cw; dimH = ch; }
+      }
+    } catch (e) { /* 压缩失败就用原图 */ }
+
+    // 存入 IndexedDB（原图与注解图共用同一份，避免双份占用）
     const id = uuid();
     await dbPut('images', {
       id,
       name: finalName,
-      originalBlob: file,
-      annotatedBlob: file,
-      width: img.width,
-      height: img.height,
+      originalBlob: storedBlob,
+      annotatedBlob: storedBlob,
+      width: dimW,
+      height: dimH,
       dpr: 1,
       source: 'upload',
       createdAt: new Date().toISOString()
@@ -320,7 +339,7 @@ export function renderEditPoint({ params, query }) {
     // 在“图文附件”区域插入图片（如果是富文本框）
     if (isExplanation) {
       // 只用 IndexedDB 本体的 objectURL 做即时预览，绝不再把整张图 base64 塞进 HTML
-      const previewUrl = imgObjectUrl(id, file);
+      const previewUrl = imgObjectUrl(id, storedBlob);
       document.execCommand('insertHTML', false, `<img src="${previewUrl}" data-img-id="${id}" style="max-width:100%; border-radius:8px; margin:8px 0; display:block;" />`);
 
       form.explanation = explainInput.innerHTML;
@@ -879,7 +898,7 @@ export function renderEditPoint({ params, query }) {
         resetMask.style.zIndex = '9999999';
 
         const resetBox = document.createElement('div');
-        resetBox.className = 'confirm-box';
+        resetBox.className = 'confirm-box confirm-box--compact';
         resetBox.style.cssText = 'max-width: 420px; width: 92%; padding: 12px 16px; display: flex; flex-direction: column; max-height: 80vh;';
 
         resetBox.innerHTML = `<h3 style="margin:0 0 10px 0;font-size:15px;text-align:center;color:var(--text-1);">请选择要连接的目标</h3>`;
@@ -1284,7 +1303,7 @@ export function renderEditPoint({ params, query }) {
       if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
 
       const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
+      const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '90%', padding: '16px' } });
       const searchInput = el('input', { placeholder: '搜索要链接的知识点或文件夹...', style: { width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ccc', marginBottom: '12px', boxSizing: 'border-box', outline: 'none' } });
       const listWrap = el('div', { style: { maxHeight: '350px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' } });
 
@@ -2351,7 +2370,7 @@ export function renderEditPoint({ params, query }) {
       const confirmMsg = targetScope === 'global' ? `确定要在整个资料库中，把「${keyword}」全部替换为「${replacement}」吗？` : `确定要将所有的「${keyword}」替换为「${replacement}」吗？`;
       const confirm = await new Promise(resolve => {
         const cMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
-        const cBox = el('div', { class: 'confirm-box', style: { maxWidth: '320px', textAlign: 'center' } }, [
+        const cBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', textAlign: 'center' } }, [
           el('h3', { text: '确认替换' }),
           el('p', { text: confirmMsg, style: { whiteSpace: 'pre-wrap', fontSize: '13px' } }),
           el('div', { class: 'confirm-actions', style: { justifyContent: 'center', marginTop: '16px' } }, [
@@ -2865,7 +2884,7 @@ export function renderEditPoint({ params, query }) {
 
           // 弹出选择面板
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-          const box = el('div', { class: 'confirm-box', style: { textAlign: 'center', padding: '20px' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { textAlign: 'center', padding: '20px' } }, [
             el('h3', { text: '选择导出格式', style: { marginBottom: '20px' } }),
             el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center' } }, [
               el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center', width: '100%' } }, [
@@ -2997,13 +3016,16 @@ export function renderEditPoint({ params, query }) {
         });
         if (!ok) return;
         try {
+          // 删除后就查不到卡片归属了：先记下所在文件夹，回退时才能留在原地
+          const _p = store.getPoint(entityId);
+          const backFolderId = _p ? (_p.taskId || _p.chapterId || null) : null;
           store.deletePoint(entityId);
           clearDraft('point', entityId);
           localStorage.removeItem(`kg_history_${entityId}`);
           draftRejected = true;
           isDraftResolved = true;
           toastSuccess('已删除，进入回收站');
-          goBack();
+          goBack(backFolderId);
         } catch (err) {
           console.error(err);
           toastError('删除失败：' + err.message);
@@ -3407,7 +3429,7 @@ export function renderEditPoint({ params, query }) {
     }
   }
 
-  async function goBack() {
+  async function goBack(preferFolderId = null) {
     try {
       if (typeof cleanTempHighlights === 'function') cleanTempHighlights();
       document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });  // 直接隐藏所有编辑面板
@@ -3416,24 +3438,31 @@ export function renderEditPoint({ params, query }) {
 
     window.__isExitingEditPoint = true;
 
-    // 1. 解析目标文件夹 ID
-    let targetId = null;
-    const match = window.location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
-
-    if (match && match[1]) {
-      targetId = match[1];
-    } else {
-      const pId = window.location.hash.split('/').pop().split('?')[0];
-      const pt = store.getPoint(pId);
-      if (pt && (pt.taskId || pt.chapterId)) {
-        targetId = pt.taskId || pt.chapterId;
+    // 1. 解析目标文件夹 ID（优先用调用方传入的归属文件夹）
+    let targetId = preferFolderId || null;
+    if (!targetId) {
+      const match = window.location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
+      if (match && match[1]) {
+        targetId = match[1];
+      } else {
+        const pId = window.location.hash.split('/').pop().split('?')[0];
+        const pt = store.getPoint(pId);
+        if (pt && (pt.taskId || pt.chapterId)) {
+          targetId = pt.taskId || pt.chapterId;
+        }
       }
+    }
+    // 兜底：最近一次浏览的文件夹，避免回落到首页或第一个文件夹
+    if (!targetId) {
+      try { targetId = sessionStorage.getItem('kg_last_folder_id') || null; } catch (e) { }
     }
 
     // 2. 软跳转：不刷新页面，只替换 URL 并强行重绘
     if (targetId) {
       window.history.replaceState(null, '', `#/folder/${targetId}`);
-      if (typeof window.__currentFolderRefresh === 'function') {
+      if (typeof window.__refreshFolderById === 'function') {
+        window.__refreshFolderById(targetId);   // 按显式 ID 重绘，绝不落到别的文件夹
+      } else if (typeof window.__currentFolderRefresh === 'function') {
         window.__currentFolderRefresh();
       } else {
         window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -3495,7 +3524,7 @@ export function renderEditPoint({ params, query }) {
     }
 
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '560px', width: '95%', padding: '16px', maxHeight: '85vh', overflowY: 'auto' } });
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '560px', width: '95%', padding: '16px', maxHeight: '85vh', overflowY: 'auto' } });
     const allPoints = store.getPoints();
     const allTasks = store.getTasks();
 

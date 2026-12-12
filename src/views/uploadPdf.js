@@ -99,7 +99,7 @@ function showPagePicker(pdf, pointId) {
     let qualitySelect;
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '720px', maxHeight: '90vh', overflow: 'auto' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '720px', maxHeight: '90vh', overflow: 'auto' } }, [
             el('h3', { text: `选择页面（共 ${pdf.numPages} 页）` }),
             el('div', { style: { display: 'flex', gap: '8px', margin: '8px 0', alignItems: 'center', flexWrap: 'wrap' } }, [
                 el('button', {

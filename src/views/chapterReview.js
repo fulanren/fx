@@ -812,7 +812,7 @@ export function openSortManager(currentFolderId) {
     ];
 
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', width: '95%', padding: '16px', maxHeight: '90vh', overflowY: 'auto' } });
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', width: '95%', padding: '16px', maxHeight: '90vh', overflowY: 'auto' } });
 
     const renderPanel = () => {
         clear(box);
@@ -1100,7 +1100,7 @@ export function openSortManager(currentFolderId) {
     // 通用弹窗选择器
     const showFolderPicker = (actionType, onConfirm) => {
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column' } });
 
         box.appendChild(el('h3', { text: actionType === 'copy' ? '📄 复制到...' : '🚚 移动到...', style: { marginTop: 0, marginBottom: '12px', fontSize: '16px' } }));
         box.appendChild(el('div', { text: '请选择目标文件夹：', style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' } }));

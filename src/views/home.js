@@ -452,7 +452,7 @@ export function renderHome() {
           style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
           onClick: () => {
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', width: '90%', padding: '16px' } });
+            const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', width: '90%', padding: '16px' } });
             const close = () => mask.remove();
 
             const currentHash = window.location.hash;
@@ -1202,7 +1202,7 @@ function openDueManager(due) {
   );
 
   const mask = el('div', { class: 'confirm-mask' }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '480px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '480px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
       el('h3', { text: '管理今日待复习' }),
       el('p', { text: '勾选不想今天复习的知识点，选择处理方式', style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '8px' } }),
       list,
@@ -1301,7 +1301,7 @@ function openCopyPasteModal() {
   }
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '340px' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px' } }, [
       el('h3', { text: '📋 复制与粘贴' }),
       el('p', { style: { fontSize: '12px', color: 'var(--text-2)', margin: '8px 0 16px' }, text: '你可以复制当前任务列表里的某一个，或者把剪贴板里刚复制的内容粘贴出来。' }),
       el('button', {
@@ -1373,7 +1373,7 @@ function openMoveToFolderModal(selectedCardIds, onSuccess) {
 
   const allFolders = store.getTasks();
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
     el('h3', { text: `移动 ${selectedCardIds.size} 张卡片` }),
     el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要移动到的文件夹：' }),
   ]);

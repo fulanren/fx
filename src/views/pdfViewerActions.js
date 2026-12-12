@@ -16,7 +16,7 @@ async function openLinkSelector(pageNum, pdfId, totalPages) {
     if (!currentPdfPages && pageFloat) currentPdfPages = parseInt(pageFloat.textContent.split('/')[1]) || 0;
 
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' } });
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' } });
     mask.appendChild(box);
 
     box.appendChild(el('h3', { text: '🔗 创建双向连接' }));

@@ -154,7 +154,7 @@ export function openFolderSearch(folderId, folderName) {
   engine.buildIndex(scopedPoints, scopedTasks);
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '560px', width: '92%', padding: '14px' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '560px', width: '92%', padding: '14px' } });
   box.appendChild(el('div', { style: { fontWeight: '700', marginBottom: '10px' }, text: `🔍 在「${folderName || '当前文件夹'}」中搜索` }));
   const input = el('input', {
     type: 'search', placeholder: '搜索本文件夹内的文件夹和卡片…',

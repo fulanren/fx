@@ -2,7 +2,7 @@
 export function confirmBox({ title = '确认', message = '', confirmText = '确定', cancelText = '取消', danger = false, extra = null }) {
   return new Promise(resolve => {
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box' }, [
+      el('div', { class: 'confirm-box confirm-box--compact' }, [
         el('h3', { text: title }),
         message ? el('p', { text: message }) : null,
         el('div', { class: 'confirm-actions' }, [

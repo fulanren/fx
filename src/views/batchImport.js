@@ -93,7 +93,7 @@ export function batchImportModal(chapterId = null) {
                         }));
                     });
 
-                    const box = el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+                    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
                         el('h3', { text: '选择目标文件夹' }), list,
                         el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })])
                     ]);
@@ -187,7 +187,7 @@ export function batchImportModal(chapterId = null) {
     });
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '600px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '600px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' } }, [
             el('h3', { text: '📋 批量导入知识点' }),
             el('p', { text: '粘贴文本，自动拆分成多个知识点卡片', style: { fontSize: '13px', color: 'var(--text-2)' } }),
 

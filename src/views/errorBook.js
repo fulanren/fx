@@ -51,7 +51,7 @@ export function renderErrorBook() {
             const contentInput = el('textarea', { placeholder: '请输入错题内容（题目）...', style: { width: '100%', minHeight: '80px', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '10px', outline: 'none', resize: 'vertical' } });
             const explainInput = el('textarea', { placeholder: '请输入解析/答案（可选）...', style: { width: '100%', minHeight: '80px', padding: '10px', borderRadius: '8px', border: '1px solid rgba(0,0,0,.1)', marginBottom: '10px', outline: 'none', resize: 'vertical' } });
 
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '450px' } }, [
+            const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '450px' } }, [
               el('h3', { text: '➕ 新增错题' }),
               el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '错题会自动进入专属收集箱，并打上易错标记。' }),
               contentInput,

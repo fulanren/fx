@@ -106,7 +106,7 @@ export function parseLinks(html) {
 // ============ 导出格式选择菜单 ============
 function showExportMenu(scope, id) {
   const mask = el('div', { class: 'confirm-mask' }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '340px' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px' } }, [
       el('h3', { text: '选择导出格式' }),
       el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' } }, [
         fmtBtn('📄 PDF（打印/阅读）', 'pdf'),
@@ -206,7 +206,7 @@ window.openCardSorter = function (folderId) {
   outlines.forEach(o => collapsedOutlines.add(o.id)); // 默认全收起
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '90%', padding: '12px', display: 'flex', flexDirection: 'column', maxHeight: '85vh' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '90%', padding: '12px', display: 'flex', flexDirection: 'column', maxHeight: '85vh' } });
 
   const renderPanel = () => {
     clear(box);
@@ -535,30 +535,69 @@ window.openCardSorter = function (folderId) {
   document.body.appendChild(mask);
 };
 
+/** 从当前 URL 里取正在浏览的文件夹 ID（#/folder/xxx） */
+function folderIdFromLocation() {
+  try {
+    const m = String(location.hash || '').match(/^#\/folder\/([^/?]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 原地刷新文件夹页：优先用调用方显式给的 ID，其次看当前 URL，最后退到最近浏览过的文件夹。
+ * 顺手把 URL 同步成该文件夹，保证「侧边栏高亮 = 页面内容 = 地址栏」三者一致。
+ */
+export function refreshFolderById(explicitId = null) {
+  const urlId = folderIdFromLocation();
+  const id = explicitId || urlId || __lastValidFolderId || null;
+  if (!id) { navigate('#/'); return; }
+  // 只在「地址栏不是这个文件夹」时才改写 URL，避免把 ?focusId= 之类的参数抹掉
+  if (urlId !== id) {
+    try { window.history.replaceState(null, '', `#/folder/${id}`); } catch (e) { }
+  }
+  renderFolderDetail({ params: { taskId: id }, query: {} });
+}
+
 export function renderFolderDetail({ params, query }) {
   // 本次渲染共用一份卡片池快照，避免 pointCard 逐卡 JSON.parse 整个 kg_points（O(N²) 卡顿）
   const _allPtsCache = store.getPoints() || [];
 
-  // 把当前页面的刷新能力暴露给全局
-  window.renderFolderGlobal = () => renderFolderDetail({ params, query });
+  // 刷新能力统一走 refreshFolderById：以「当前 URL 的文件夹」为准，
+  // 不再闭包捕获渲染时的 params（否则从搜索/待复习/首页回来会刷成上一次的文件夹，表现为“跳到第一个文件夹”）
+  window.renderFolderGlobal = () => refreshFolderById();
+  window.__currentFolderRefresh = () => refreshFolderById();
+  window.__refreshFolderById = (id) => refreshFolderById(id);
 
-  // 挂载当前页面的刷新能力，供 pointCard 的按钮调用
-  window.__currentFolderRefresh = () => renderFolderDetail({ params, query });
-
-  // 1. 强行锁死 URL 传来的 ID
-  let folderId = params.taskId;
+  // 1. 优先用路由传来的 ID；缺失时退回地址栏上的文件夹，避免空 ID 触发「跳回第一个文件夹」
+  let folderId = (params && params.taskId) || folderIdFromLocation() || null;
 
   // 2. 绝对不查什么 getChapters，直接找文件夹
   let currentFolder = store.getTask(folderId);
 
-  // 3. 找不到才回首页
+  // 3. 找不到才回首页（优先退回最近一次浏览的文件夹，避免跳到第一个文件夹）
   if (!currentFolder || currentFolder.deletedAt) {
+    let fallback = __lastValidFolderId || null;
+    if (!fallback) { try { fallback = sessionStorage.getItem('kg_last_folder_id'); } catch (e) { } }
+    if (fallback && fallback !== folderId) {
+      const t = store.getTask(fallback);
+      if (t && !t.deletedAt) { navigate(`#/folder/${fallback}`); return; }
+    }
     navigate('#/');
     return;
   }
 
   // 加上这一行，记录当前正在浏览的合法文件夹
   __lastValidFolderId = folderId;
+  try { sessionStorage.setItem('kg_last_folder_id', folderId); } catch (e) { }
+
+  // 直接调用重绘时地址栏可能还停在上一个文件夹，同步一下，避免侧边栏高亮跟着错位
+  try {
+    if (folderIdFromLocation() !== folderId) {
+      window.history.replaceState(null, '', `#/folder/${folderId}`);
+    }
+  } catch (e) { }
 
   // 【选择过滤】批量选择只保留本文件夹的卡片与 PDF：
   // 在别处勾选的东西绝不能跟着本站的「批量删除/移动」一起被处理。
@@ -645,7 +684,7 @@ export function renderFolderDetail({ params, query }) {
           title: '打开撤销历史列表',
           onClick: () => {
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' } }, [
+            const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' } }, [
               el('h3', { text: '↩️ 排版历史记录', style: { marginBottom: '12px', fontSize: '16px' } }),
               el('div', { style: { flex: '1', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '4px' } },
                 globalUndoStack.map((snapshot, idx) => {
@@ -741,7 +780,7 @@ export function renderFolderDetail({ params, query }) {
           const selectedPoints = [...ptSelected].map(id => store.getPoint(id)).filter(Boolean);
 
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '95%', padding: '12px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '95%', padding: '12px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '8px' } }, [
 
             // 1. 头部
             el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '4px' } }, [
@@ -1351,7 +1390,7 @@ export function renderFolderDetail({ params, query }) {
         onClick: () => {
           if (points.length === 0) return toastError('当前文件夹没有卡片，无法复习');
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', textAlign: 'center' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', textAlign: 'center' } }, [
             el('h3', { text: '选择复习模式', style: { marginBottom: '16px' } }),
             el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } }, [
               el('button', { class: 'btn btn-primary', text: '🖥️ 沉浸式模式 (全屏大字)', onClick: () => { mask.remove(); if (typeof startReviewMode === 'function') startReviewMode(points, folderId); } }),
@@ -1369,7 +1408,7 @@ export function renderFolderDetail({ params, query }) {
         style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
         onClick: () => {
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
           const close = () => mask.remove();
 
           const doSort = (type) => {
@@ -1641,7 +1680,7 @@ export function renderFolderDetail({ params, query }) {
             el('span', { text: String(val == null ? '—' : val), style: { fontWeight: '600', textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis' } })
           ]);
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
             el('h3', { text: '📄 PDF 详情', style: { margin: '0 0 12px', fontSize: '15px' } }),
             el('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } }, [
               infoRow('名称', pdf.name || '未命名 PDF'),

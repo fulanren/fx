@@ -120,7 +120,7 @@ export function patternCropModal(file) {
         class: 'confirm-mask', style: { zIndex: '500' },
       }, [
         el('div', {
-          class: 'confirm-box', style: { maxWidth: '90vw', maxHeight: '90vh', overflow: 'auto', padding: '20px' },
+          class: 'confirm-box confirm-box--compact', style: { maxWidth: '90vw', maxHeight: '90vh', overflow: 'auto', padding: '20px' },
         }, [
           el('h3', { text: '裁剪花样', style: { marginBottom: '12px' } }),
           el('p', { text: '拖动 8 个控制点调整裁剪区域，拖动框内移动', style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' } }),

@@ -543,7 +543,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     }
   }, [
     el('div', {
-      class: 'confirm-box',
+      class: 'confirm-box confirm-box--compact',
       style: { maxWidth: '520px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
       onPointerdown: (e) => e.stopPropagation()
     }, [
@@ -1297,7 +1297,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
 
     // --- 4. 组装弹窗 ---
     const box = el('div', {
-      class: 'confirm-box',
+      class: 'confirm-box confirm-box--compact',
       style: { maxWidth: '420px', padding: '12px', display: 'flex', flexDirection: 'row', gap: '12px', alignItems: 'stretch' },
       onPointerdown: e => e.stopPropagation()
     }, [
@@ -1438,7 +1438,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
       }
     }
   }, [
-    el('div', { class: 'confirm-box', style: { width: '95vw', maxWidth: '1000px', height: '92vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', borderRadius: '12px' }, onPointerDown: e => e.stopPropagation() }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { width: '95vw', maxWidth: '1000px', height: '92vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', borderRadius: '12px' }, onPointerDown: e => e.stopPropagation() }, [
 
       //  顶部工具栏
       el('div', { style: { padding: '8px 12px', background: '#fff', borderBottom: '1px solid #eaeaea', display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' } }, [
@@ -1456,7 +1456,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
         // 替换后的粘贴按钮（支持选择模式）
         createBtn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`, '粘贴', async () => {
           const maskPaste = el('div', { class: 'confirm-mask', style: { zIndex: 100001 }, onClick: (e) => { if (e.target === maskPaste) maskPaste.remove(); } });
-          const boxPaste = el('div', { class: 'confirm-box', style: { maxWidth: '300px', padding: '16px', textAlign: 'center' } }, [
+          const boxPaste = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '300px', padding: '16px', textAlign: 'center' } }, [
             el('h3', { text: '选择粘贴模式', style: { fontSize: '15px', marginBottom: '16px' } }),
             el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, [
               el('button', {
@@ -1554,7 +1554,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
           title: '说明',
           onClick: () => {
             const tipMask = el('div', { class: 'confirm-mask', style: { zIndex: 100002 }, onClick: (e) => { if (e.target === tipMask) tipMask.remove(); } });
-            const tipBox = el('div', { class: 'confirm-box', style: { maxWidth: '380px', padding: '20px', lineHeight: '1.6' } }, [
+            const tipBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', padding: '20px', lineHeight: '1.6' } }, [
               el('h3', { text: '💡 排版小提示', style: { marginTop: 0, fontSize: '16px' } }),
               el('p', { text: '您可以在这里直接使用快捷键 Ctrl+V 粘贴内容。', style: { fontSize: '13px' } }),
               el('div', { style: { background: 'var(--bg)', padding: '10px', borderRadius: '6px', borderLeft: '3px solid var(--primary)', fontSize: '13px' } }, [

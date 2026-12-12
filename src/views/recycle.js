@@ -142,7 +142,7 @@ export function renderRecycle() {
       style: { marginLeft: '6px' },
       onClick: () => {
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
         const close = () => mask.remove();
 
         const doSort = (type) => {

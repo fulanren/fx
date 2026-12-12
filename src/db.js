@@ -138,6 +138,17 @@ export async function dbAll(store) {
   return Promise.all(rows.map(r => pdfGet(r)));
 }
 
+/** 不做本地文件还原的原始读取（统计占用用，避免逐个读磁盘） */
+export async function dbAllRaw(store) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).getAll();
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+
 export async function storageSelfCheck() {
   try {
     await dbPut('backups', { id: '__sc__', at: Date.now() });

@@ -2,7 +2,7 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
-import { dbGet, dbPut } from '../db.js';
+import { dbGet, dbPut, dbAllRaw } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
 import { THEMES, FONTS, getTheme, getFont, setTheme, setFont } from '../ui/theme.js';
@@ -78,7 +78,7 @@ function showCustomColorManager(savedColors, onSave) {
   renderList();
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 10005 }, onClick: (e) => { if (e.target === mask) mask.remove(); } }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px', width: '100%' }, onPointerdown: e => e.stopPropagation() }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '280px', padding: '12px', width: '100%' }, onPointerdown: e => e.stopPropagation() }, [
 
       el('h3', { text: '🎨 管理自定义颜色', style: { margin: '0 0 10px 0', fontSize: '14px' } }),
 
@@ -379,6 +379,13 @@ export function renderSettings() {
       el('div', { id: 'storage-usage', style: { fontSize: '13px', color: 'var(--text-1)', marginBottom: '6px', fontWeight: '500' }, text: '正在计算…' }),
       el('div', { style: { width: '100%', height: '8px', background: 'rgba(0,0,0,0.06)', borderRadius: '4px', overflow: 'hidden' } }, [
         el('div', { id: 'storage-progress', style: { width: '0%', height: '100%', background: 'var(--success)', borderRadius: '4px', transition: 'width 0.3s' } })
+      ]),
+      el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '4px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '📊 占用明细',
+          style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '11px' },
+          onClick: () => openStorageBreakdown()
+        })
       ])
     ]),
     (() => {
@@ -867,3 +874,100 @@ async function syncWebDAV(action) {
 export { openExportModal, doExport, quickBackup } from './settingsExport.js';
 export { openImportModal } from './settingsImport.js';
 export { showCustomColorManager, getCustomColors, MODULES };
+
+// ============ 存储占用明细 ============
+async function openStorageBreakdown() {
+  const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
+      el('h3', { text: '📊 占用明细' }),
+      el('p', { text: '浏览器已用空间的大致构成（不含本地文件夹里的 PDF）。', style: { fontSize: '12px', color: 'var(--text-2)' } }),
+      el('div', { id: 'storage-breakdown', style: { margin: '10px 0', fontSize: '13px' }, text: '统计中…' }),
+      el('div', { class: 'confirm-actions' }, [
+        el('button', { class: 'btn btn-primary', text: '关闭', onClick: () => mask.remove() })
+      ])
+    ])
+  ]);
+  mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  document.body.appendChild(mask);
+
+  const body = mask.querySelector('#storage-breakdown');
+  const rows = [];
+  const add = (label, bytes, hint) => { if (bytes > 0) rows.push({ label, bytes, hint }); };
+
+  let lsBytes = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || '';
+      lsBytes += (k.length + v.length) * 2;
+    }
+  } catch (e) { }
+  add('卡片/设置文本', lsBytes, 'localStorage');
+
+  const specs = [
+    ['images', '图片与标注'],
+    ['pdfs', 'PDF 本体'],
+    ['attachments', '附件'],
+    ['audios', '录音'],
+    ['backups', '自动备份'],
+  ];
+  for (const [storeName, label] of specs) {
+    try {
+      const list = await dbAllRaw(storeName);
+      let bytes = 0, localCount = 0;
+      (list || []).forEach(r => {
+        if (!r) return;
+        ['annotatedBlob', 'originalBlob', 'blob', 'strokeBlob'].forEach(k => {
+          const b = r[k];
+          if (b && typeof b.size === 'number') bytes += b.size;
+        });
+        if (typeof r.fileSize === 'number') bytes += r.fileSize;
+        if (r.localFile) localCount++;
+      });
+      if (localCount > 0) add(label, bytes, `${localCount} 份已存本地文件夹`);
+      else add(label, bytes);
+    } catch (e) { }
+  }
+
+  const info = await getStorageInfo();
+  const accounted = rows.reduce((s, r) => s + r.bytes, 0);
+  if (info && info.usage > accounted) {
+    add('离线缓存与其他', info.usage - accounted, 'Service Worker 缓存：JS / CSS / 字体 / OCR 语言包');
+  }
+
+  rows.sort((a, b) => b.bytes - a.bytes);
+  const totalRef = Math.max(info ? info.usage : 0, accounted, 1);
+  body.innerHTML = '';
+  if (!info) {
+    body.appendChild(el('div', { text: '当前浏览器读不到总配额，仅显示可统计部分。', style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '6px' } }));
+  }
+  if (rows.length === 0) {
+    body.appendChild(el('div', { text: '暂无可统计的数据。', style: { color: 'var(--text-2)' } }));
+  }
+  rows.forEach((r, i) => {
+    const pct = Math.max(1, Math.round(r.bytes / totalRef * 100));
+    body.appendChild(el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '5px 0', borderBottom: '1px solid rgba(0,0,0,.06)' }
+    }, [
+      el('div', { style: { minWidth: '0', flex: '1' } }, [
+        el('div', { text: `${i === 0 ? '🔺 ' : ''}${r.label}`, style: i === 0 ? { fontWeight: '700', color: 'var(--danger)' } : {} }),
+        r.hint ? el('div', { text: r.hint, style: { fontSize: '11px', color: 'var(--text-2)' } }) : null,
+        el('div', { style: { height: '3px', marginTop: '3px', borderRadius: '2px', background: 'rgba(0,0,0,.06)', overflow: 'hidden' } }, [
+          el('div', { style: { width: `${pct}%`, height: '100%', background: i === 0 ? 'var(--danger)' : 'var(--primary)', borderRadius: '2px' } }),
+        ]),
+      ]),
+      el('div', { style: { textAlign: 'right', whiteSpace: 'nowrap' } }, [
+        el('div', { text: formatBytes(r.bytes), style: { fontWeight: '600' } }),
+        el('div', { text: `${pct}%`, style: { fontSize: '11px', color: 'var(--text-2)' } }),
+      ])
+    ]));
+  });
+  if (info) {
+    body.appendChild(el('div', {
+      style: { display: 'flex', justifyContent: 'space-between', paddingTop: '8px', fontWeight: '700', color: 'var(--primary-dark)' }
+    }, [
+      el('div', { text: '浏览器总占用' }),
+      el('div', { text: formatBytes(info.usage) })
+    ]));
+  }
+}

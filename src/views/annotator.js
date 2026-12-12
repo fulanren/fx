@@ -334,7 +334,7 @@ export async function renderAnnotator({ params, query }) {
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
         el('h3', { text: '工具栏管理' }),
         list,
         el('div', { class: 'confirm-actions' }, [
@@ -973,7 +973,8 @@ export async function renderAnnotator({ params, query }) {
     // 画胶带
     mctx.drawImage(tapeCanvas, 0, 0, W, H);
 
-    const annotatedBlob = await new Promise((r) => merged.toBlob(r, 'image/png'));
+    // 合成图底层是不透明原图，用 JPEG 比 PNG 小很多（标注层仍单独存 PNG）
+    const annotatedBlob = await new Promise((r) => merged.toBlob(r, 'image/jpeg', 0.9));
 
     // 4. 存入数据库
     const { dbPut } = await import('../db.js');
@@ -2134,7 +2135,7 @@ export async function renderAnnotator({ params, query }) {
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
         el('h3', { text: '管理自定义形状' }),
         el('div', { style: { display: 'flex', gap: '6px', marginBottom: '8px' } }, [
           el('button', {
@@ -2436,7 +2437,7 @@ export async function renderAnnotator({ params, query }) {
       })
     ]);
 
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
       el('h3', { text: '🗂 画布列表' }),
       el('p', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '点击纸张行选中，可拖动、删除。' }),
       toolBar, //插入工具条
@@ -2472,7 +2473,7 @@ export async function renderAnnotator({ params, query }) {
     colorSelect.onchange = () => { customColorField.style.display = colorSelect.value === 'custom' ? 'block' : 'none'; };
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
         el('h3', { text: '扩展画布' }),
         el('div', { style: { marginBottom: '12px' } }, [el('label', { text: '方向', style: { fontSize: '12px', color: 'var(--text-2)' } }), dirSelect]),
         el('div', { style: { marginBottom: '12px' } }, [el('label', { text: '扩展像素大小', style: { fontSize: '12px', color: 'var(--text-2)' } }), pxInput]),
@@ -3047,7 +3048,7 @@ export async function renderAnnotator({ params, query }) {
   // ============ 清除 ============
   async function clearAll() {
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '320px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px' } }, [
         el('h3', { text: '清除' }),
         el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', margin: '12px 0' } }, [
           el('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } }, [
@@ -3278,7 +3279,7 @@ export async function renderAnnotator({ params, query }) {
     renderList();
 
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '380px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px' } }, [
         el('h3', { text: '图层顺序' }),
         el('p', { text: '长按拖动调整顺序，越靠上，层级越高', style: { fontSize: '13px', color: 'var(--text-2)' } }),
         list,

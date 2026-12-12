@@ -337,7 +337,7 @@ export function globalImportDocModal(presetFolderId = null) {
   };
 
   const mask = el('div', { class: 'confirm-mask' }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '440px' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '440px' } }, [
       el('h3', { text: '📄 文档导入 / 批量解析' }),
       el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择导入模式：' }),
 
@@ -403,7 +403,7 @@ function confirmFileImport(file, modeLabel, targetName) {
     ]);
 
     const mask = el('div', { class: 'confirm-mask' });
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '460px', textAlign: 'left' } }, [
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '460px', textAlign: 'left' } }, [
       el('h3', { text: '👀 导入文件预览', style: { marginBottom: '12px' } }),
       info('📄 文件名：', file.name),
       info('📦 大小：', sizeText),
@@ -892,7 +892,7 @@ function chooseTargetChapter(taskOnly, callback) {
             style: { padding: '6px 10px', background: 'var(--bg)', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', marginTop: '2px' },
             text: `📁 ${t.name}`, onClick: () => pickParent(t.id, t.name)
           })));
-          const pb = el('div', { class: 'confirm-box', style: { maxWidth: '380px' } }, [
+          const pb = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px' } }, [
             el('h3', { text: '选择父级文件夹', style: { fontSize: '15px' } }), pl,
             el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: () => pm.remove() })])
           ]);
@@ -953,7 +953,7 @@ function chooseTargetChapter(taskOnly, callback) {
     onClick: () => { newArea.style.display = newArea.style.display === 'none' ? 'flex' : 'none'; }
   });
 
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '440px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '440px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } }, [
     el('h3', { text: '📁 选择导入到的文件夹', style: { marginBottom: '4px' } }),
     el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }, text: '点「选它」即可导入到该文件夹；也可在下方新建。' }),
     tree,
@@ -1054,7 +1054,7 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
               }
             }));
           });
-          const box = el('div', { class: 'confirm-box', style: { maxWidth: '380px', padding: '12px' } }, [
+          const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', padding: '12px' } }, [
             el('h3', { text: '选择目标文件夹', style: { margin: '0 0 8px 0', fontSize: '15px' } }), list,
             el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: () => mask.remove() })])
           ]);
@@ -1114,7 +1114,7 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
                 }));
               });
 
-              const parentBox = el('div', { class: 'confirm-box', style: { maxWidth: '380px', padding: '12px' } }, [
+              const parentBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', padding: '12px' } }, [
                 el('h3', { text: '选择父级位置', style: { margin: '0 0 8px 0', fontSize: '15px' } }),
                 parentList,
                 el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-sm btn-ghost', text: '取消', onClick: (ev) => { ev.stopPropagation(); parentMask.remove(); } })])
@@ -1131,7 +1131,7 @@ export function showPasteOptionsModal(onConfirm, defaultChapterId, defaultTaskId
   renderTargetOptions();
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999 } }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '440px', padding: '16px' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '440px', padding: '16px' } }, [
       el('h3', { text: `📥 ${actionText}目标`, style: { margin: '0 0 4px 0', fontSize: '16px' } }),
       el('p', { text: '请选择归档位置', style: { fontSize: '12px', color: 'var(--text-2)', margin: '0 0 12px 0' } }),
       targetSection,
@@ -1245,7 +1245,7 @@ function openBatchPasteFormatModal(onPaste) {
     el('input', { type: 'radio', name: 'batchCleanMode', value, checked, onChange: () => cleanMode = value }), label
   ]);
 
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
     el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' } }, [
       el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '0' } }),
       el('button', {
@@ -1356,7 +1356,7 @@ function openDirectBatchParser() {
             }));
           });
 
-          const pBox = el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+          const pBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
             el('h3', { text: '选择父级目录' }), pList,
             el('div', { class: 'confirm-actions' }, [el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => pMask.remove() })])
           ]);
@@ -1415,7 +1415,7 @@ function openDirectBatchParser() {
     document.execCommand('insertHTML', false, rich);
   });
 
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '650px', width: '90vw' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '650px', width: '90vw' } }, [
     el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' } }, [
       el('h3', { text: '🍉 批量解析并生成卡片', style: { marginBottom: '0' } }),
       el('button', {

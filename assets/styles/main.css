@@ -566,30 +566,85 @@ input[type="color"] {
 
 .confirm-box {
   background: var(--card);
-  border-radius: 16px;
+  border-radius: 14px;
   width: 100%;
   max-width: 400px;
-  padding: 24px;
+  padding: 15px;
   box-shadow: var(--shadow-lg);
   animation: slideUp .25s;
 }
 
 .confirm-box h3 {
-  font-size: 17px;
-  margin-bottom: 12px;
+  font-size: 15px;
+  margin-bottom: 6px;
 }
 
 .confirm-box p {
   color: var(--text-2);
-  font-size: 14px;
-  margin-bottom: 20px;
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 10px;
 }
 
 .confirm-box .confirm-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   justify-content: flex-end;
   flex-wrap: wrap;
+}
+
+/* 弹窗内按钮统一压小：默认 44px 在面板里太占空间 */
+.confirm-box .btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  border-radius: 9px;
+}
+
+.confirm-box .btn-sm {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+/* ============ 紧凑弹窗：列表类、设置类面板用 ============ */
+.confirm-box--compact {
+  padding: 12px 14px;
+  border-radius: 12px;
+  max-width: 380px;
+}
+
+.confirm-box--compact h3 {
+  font-size: 14px;
+  margin: 0 0 3px;
+}
+
+.confirm-box--compact p {
+  font-size: 11px;
+  line-height: 1.4;
+  margin: 0 0 6px;
+}
+
+.confirm-box--compact .confirm-actions {
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.confirm-box--compact .btn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 12px;
+}
+
+.confirm-box--compact .btn-sm {
+  min-height: 22px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 11px;
 }
 
 @keyframes slideUp {

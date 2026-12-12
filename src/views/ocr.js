@@ -109,7 +109,7 @@ export function renderOcrResult(imageId, text, pointId) {
       class: 'ocr-textarea',
     });
     const mask = el('div', { class: 'confirm-mask' }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '560px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '560px' } }, [
         el('h3', { text: '识别结果' }),
         el('p', { text: '可编辑后插入', style: { fontSize: '13px', color: 'var(--text-2)' } }),
         textarea,

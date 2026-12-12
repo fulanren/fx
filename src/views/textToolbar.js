@@ -221,7 +221,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         count = Math.max(1, parseInt(e.target.value) || 1);
       });
 
-      const box = el('div', { class: 'confirm-box', style: { maxWidth: '280px', padding: '12px 16px', textAlign: 'center' } }, [
+      const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '280px', padding: '12px 16px', textAlign: 'center' } }, [
         el('h3', { text: '插入空格', style: { fontSize: '14px', marginBottom: '10px' } }),
 
         // 快捷选择按钮
@@ -444,7 +444,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       waitPasteAndInsert(withFormat, cleanMode, internal);
     };
 
-    const box = el('div', { class: 'confirm-box', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
+    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', padding: '16px', textAlign: 'center' } }, [
       el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' } }, [
         el('h3', { text: '选择粘贴格式', style: { fontSize: '15px', marginBottom: '0' } }),
         el('button', {
@@ -786,7 +786,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           }
         };
 
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } }, [
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', width: '90%', padding: '12px 16px', display: 'flex', flexDirection: 'column' } }, [
           el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } }, [
             el('h3', { text: '📋 剪切板完整内容', style: { fontSize: '14px', margin: 0 } })
           ]),

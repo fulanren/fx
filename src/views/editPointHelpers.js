@@ -67,7 +67,7 @@ function openFolderSelectModal(onSelect) {
   const tasks = store.getTasks();
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
     el('h3', { text: '选择归属文件夹' }),
     el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要归入的文件夹：' }),
   ]);

@@ -173,7 +173,7 @@ export function patternCropModal(file) {
       }
 
       const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: (displayW + 40) + 'px', maxHeight: '90vh', overflow: 'auto' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: (displayW + 40) + 'px', maxHeight: '90vh', overflow: 'auto' } }, [
           el('h3', { text: '框选花样区域' }),
           el('p', { text: '拖动框或边角调整，松手后裁剪', style: { fontSize: '12px', color: 'var(--text-2)' } }),
           imgWrapper,

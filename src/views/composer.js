@@ -849,7 +849,8 @@ export function renderComposer({ params, query }) {
         }
       });
 
-      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      // 合并图背景已填充，不需要透明通道：用 JPEG 比 PNG 小一个数量级
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
       const newId = uuid();
       await putImageCached({
         id: newId,
@@ -865,7 +866,7 @@ export function renderComposer({ params, query }) {
       let savedToPoint = false;
       await new Promise(resolve => {
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-          el('div', { class: 'confirm-box', style: { maxWidth: '360px' } }, [
+          el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px' } }, [
             el('h3', { text: '✅ 合并完成' }),
             el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '8px' }, text: '已合并，请选择操作：' }),
             el('div', { class: 'confirm-actions', style: { flexDirection: 'column', gap: '8px', marginTop: '12px', alignItems: 'stretch' } }, [

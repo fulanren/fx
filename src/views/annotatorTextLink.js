@@ -7,7 +7,7 @@ async function openTextLinkModal(textItem) {
   if (!textItem) return;
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '450px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '450px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' } });
   mask.appendChild(box);
 
   box.appendChild(el('h3', { text: '🔗 文字连接设置' }));

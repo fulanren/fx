@@ -11,7 +11,7 @@ import { MODULES } from './settings.js';
 // ============ 导入弹窗 ============
 export function openImportModal() {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } }, [
-    el('div', { class: 'confirm-box', style: { maxWidth: '480px', textAlign: 'center' } }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '480px', textAlign: 'center' } }, [
       el('h3', { text: '📥 导入数据' }),
 
       // 导入提示
@@ -77,7 +77,7 @@ async function doImportParse(file, mask) {
     const selected = new Set(availableModules.map(m => m.key));
 
     const confirmMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '400px' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '400px' } }, [
         el('h3', { text: '恢复哪些数据？' }),
         el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选你要恢复的模块：' }),
         el('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' } },
@@ -750,7 +750,7 @@ async function doImportFile(file, mask) {
   }
   else if (ext === 'pdf') {
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
-      el('div', { class: 'confirm-box', style: { maxWidth: '340px', textAlign: 'center' } }, [
+      el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', textAlign: 'center' } }, [
         el('h3', { text: '📄 正在解析 PDF' }),
         el('div', { id: 'pdf-import-status', style: { fontSize: '13px', color: 'var(--text-2)', margin: '16px 0' }, text: '准备中...' }),
         el('div', { style: { width: '100%', height: '8px', background: '#eee', borderRadius: '4px', overflow: 'hidden' } }, [
@@ -1157,7 +1157,7 @@ function showConflictResolver(conflicts, footerButtons = []) {
   return new Promise((resolve) => {
     const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
     const box = el('div', {
-      class: 'confirm-box',
+      class: 'confirm-box confirm-box--compact',
       style: { maxWidth: '680px', width: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: '16px' }
     });
 

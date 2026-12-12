@@ -25,7 +25,7 @@ export function attachmentModal(entity, entityId, onDone) {
     };
 
     const mask = el('div', { class: 'confirm-mask' }, [
-        el('div', { class: 'confirm-box', style: { maxWidth: '420px' } }, [
+        el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
             el('h3', { text: '添加附件' }),
             el('div', { class: 'field' }, [
                 el('label', { text: '选择文件' }),

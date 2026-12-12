@@ -268,7 +268,7 @@ export function pointCard(p, folderId, allPtsCache = null) {
 
         // 5. 弹出详情面板
         const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
-        const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
           el('h3', { text: '💡 卡片详情', style: { marginTop: 0, marginBottom: '12px', fontSize: '16px' } }),
           el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' } }, [
             el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '内容字数:', style: { color: 'var(--text-2)' } }), el('span', { text: `${plainContent.length} 字` })]),
@@ -304,9 +304,12 @@ export function pointCard(p, folderId, allPtsCache = null) {
       onClick: async (e) => {
         e.stopPropagation();
         if (await confirmBox({ title: '删除卡片', message: '确定删除这张卡片吗？', danger: true, confirmText: '删除' })) {
+          const backFid = folderId || p.taskId || p.chapterId || null;
           store.deletePoint(p.id);
           toastSuccess('已移入回收站');
-          renderFolderDetail({ params: { taskId: folderId } });
+          // 原地留在当前文件夹：显式传回所属文件夹，不再依赖闭包里的旧 params
+          if (typeof window.__refreshFolderById === 'function') window.__refreshFolderById(backFid);
+          else renderFolderDetail({ params: { taskId: backFid }, query: {} });
 
           // 广播大纲更新，强制刷新侧边栏
           window.dispatchEvent(new Event('kg-outline-changed'));
@@ -557,7 +560,7 @@ export function showCardTagManager(pointId) {
   let editorRef = null;
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 999999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-  const box = el('div', { class: 'confirm-box', style: { maxWidth: '460px', width: '95%', padding: '20px', maxHeight: '90vh', overflowY: 'auto' } });
+  const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '460px', width: '95%', padding: '20px', maxHeight: '90vh', overflowY: 'auto' } });
 
   const saveSelection = () => {
     const sel = window.getSelection();
@@ -637,7 +640,7 @@ export function showCardTagManager(pointId) {
             }
 
             const wordMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.4)' } });
-            const wordBox = el('div', { class: 'confirm-box', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', background: 'var(--bg)' } });
+            const wordBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', background: 'var(--bg)' } });
 
             const insertChar = (w) => {
               wordMask.remove();
@@ -1557,7 +1560,7 @@ export function taskCard(task, currentFolderId, depth = 0) {
 
               // 4. 弹窗详情
               const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 }, onClick: (ev) => { if (ev.target === mask) mask.remove(); } });
-              const box = el('div', { class: 'confirm-box', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
+              const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', padding: '16px' }, onPointerdown: ev => ev.stopPropagation() }, [
                 el('h3', { text: '📁 文件夹详情', style: { marginTop: 0, marginBottom: '12px', fontSize: '16px' } }),
                 el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' } }, [
                   el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { text: '名称:', style: { color: 'var(--text-2)' } }), el('span', { text: task.name, fontWeight: 'bold' })]),
@@ -1810,7 +1813,7 @@ export function showStatusTagManager(task, opts) {
 
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
   const box = el('div', {
-    class: 'confirm-box',
+    class: 'confirm-box confirm-box--compact',
     style: {
       maxWidth: '420px', // 稍微收窄一点
       width: '95%',
@@ -1933,7 +1936,7 @@ export function showStatusTagManager(task, opts) {
             let externalChars = JSON.parse(localStorage.getItem('kg_external_chars')) || []; // 弹窗内单独的副本
 
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
-            const box = el('div', { class: 'confirm-box', style: { maxWidth: '420px', width: '95%', padding: '12px 16px', maxHeight: '85vh', overflowY: 'auto' } });
+            const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px', width: '95%', padding: '12px 16px', maxHeight: '85vh', overflowY: 'auto' } });
             const insertChar = (w) => {
               mask.remove(); // 关闭弹窗
 
