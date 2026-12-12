@@ -602,21 +602,11 @@ window.attachSwipeAction = function (container, onDelete, onStar) {
   }, true);
 };
 
-// ============ 全局：回到顶部火箭 ============
-const globalBackToTop = document.createElement('button');
-globalBackToTop.id = 'global-back-to-top';
-globalBackToTop.innerHTML = '🚀';
-globalBackToTop.title = '回到顶部';
-globalBackToTop.style.cssText = `position: fixed; right: 20px; bottom: calc(80px + env(safe-area-inset-bottom)); width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.95); box-shadow: 0 4px 12px rgba(0,0,0,0.15); border: 1px solid rgba(0,0,0,0.05); font-size: 20px; z-index: 999; cursor: pointer; display: none; align-items: center; justify-content: center; transition: transform 0.2s, opacity 0.2s; opacity: 0;`;
-document.body.appendChild(globalBackToTop);
-
-globalBackToTop.onclick = () => {
-  const pdfContainer = document.querySelector('.pdf-scroll-container');
-  const viewContainer = document.getElementById('view');
-  if (pdfContainer && pdfContainer.scrollTop > 0) pdfContainer.scrollTo({ top: 0, behavior: 'smooth' });
-  else if (viewContainer && viewContainer.scrollTop > 0) viewContainer.scrollTo({ top: 0, behavior: 'smooth' });
-  else window.scrollTo({ top: 0, behavior: 'smooth' });
-};
+// ============ 全局：回到顶部火箭（已取消） ============
+// 原先右下角的 🚀 悬浮按钮与 fab 抽屉里的「回到顶部」功能重复，
+// 且会在没有 fab 的页面单独冒出来，故移除创建逻辑；顺手清掉可能残留的旧节点。
+const staleRocket = document.getElementById('global-back-to-top');
+if (staleRocket) staleRocket.remove();
 
 function updateBackToTopVisibility() {
   // 如果用户设置里隐藏了回到顶部，就直接返回
@@ -686,22 +676,7 @@ function updateBackToTopVisibility() {
     }
   }
 
-  // ================= 3. 旧火箭逻辑 =================
-  if (!fabBackToTop) {
-    if (globalBackToTop) {
-      if (scrollTop > 50) {
-        if (globalBackToTop.style.display !== 'flex') {
-          globalBackToTop.style.display = 'flex';
-          setTimeout(() => globalBackToTop.style.opacity = '1', 10);
-        }
-      } else {
-        if (globalBackToTop.style.display !== 'none') {
-          globalBackToTop.style.opacity = '0';
-          setTimeout(() => globalBackToTop.style.display = 'none', 200);
-        }
-      }
-    }
-  }
+  // ================= 3. 旧火箭逻辑（已移除，改为 fab 抽屉内的「回到顶部」） =================
 }
 
 window.addEventListener('scroll', updateBackToTopVisibility, true);
@@ -2963,3 +2938,14 @@ window.addEventListener('kg-outline-changed', () => {
 });
 
 window.store = store;
+
+// 控制台诊断：kgStorageReport() 打印每个分区 / 每个缓存 / 缓存里最大的文件
+window.kgStorageReport = () => import('./utils/storageBudget.js').then(m => m.storageReport());
+
+// 离线缓存兜底：超过 40MB 自动裁到 28MB（只动跨源、可再下载的资源；每会话一次）
+setTimeout(() => {
+  import('./utils/storageBudget.js')
+    .then(m => m.autoTrimCacheOnBoot && m.autoTrimCacheOnBoot(40 * 1024 * 1024, 28 * 1024 * 1024))
+    .catch(() => { });
+}, 5000);
+

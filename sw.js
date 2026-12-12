@@ -20,10 +20,10 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v1';                  // 6 种配色+3 档字号；主题面板移入内容区第一行；版本按用户要求重置为 v1
+const VERSION = 'v2';                  // v2：跨源缓存去重 + 条目上限收紧，activate 会清掉 v1 的旧缓存（释放 70MB+）
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
-const RUNTIME_MAX = 500;               // 运行时缓存条目上限，超出按先进先出清
+const RUNTIME_MAX = 200;               // 运行时缓存条目上限，超出按先进先出清
 
 /** 相对 SW 自身位置解析绝对 URL：缓存 key 的规范形态，子目录部署安全 */
 const abs = (p) => new URL(p, self.location.href).href;
@@ -227,6 +227,11 @@ self.addEventListener('fetch', (e) => {
   /* 2) 跨源请求（万一某处还残留 CDN 硬编码）：Stale-While-Revalidate */
   if (!sameOrigin) {
     if (!STATIC_RE.test(url.pathname)) return;
+
+    /* 2a) 大体积资源（OCR 语言包 / core wasm）仍然缓存，保证断网也能识别，
+     *     但入缓存前统一去掉 query 串、并配合页面侧的「缓存体积上限」自动裁剪，
+     *     避免同一个文件因 ?v= 不同被重复存成多份（这是缓存膨胀到 70MB+ 的主因）。 */
+
     e.respondWith((async () => {
       const cache = await caches.open(RUNTIME);
       const hit = await cache.match(req, { ignoreSearch: true });
@@ -234,7 +239,10 @@ self.addEventListener('fetch', (e) => {
         // CDN 脚本以 no-cors 加载，响应是 opaque（res.ok 恒为 false）——必须一并缓存，
         // 否则离线时 PDF / OCR / 导出等第三方库全部加载失败。
         if (res && (res.ok || res.type === 'opaque')) {
-          cache.put(req, res.clone()).then(() => trim(RUNTIME, RUNTIME_MAX)).catch(() => { });
+          // 统一去掉 query 再入缓存：CDN / OCR 每次带的 ?v= / ?t= 不同，
+          // 按原样 put 会为同一个文件堆出多份副本（卡片多、OCR 多时尤其明显）。
+          const keyUrl = url.origin + url.pathname;
+          cache.put(keyUrl, res.clone()).then(() => trim(RUNTIME, RUNTIME_MAX)).catch(() => { });
         }
         return res;
       }).catch(() => hit);

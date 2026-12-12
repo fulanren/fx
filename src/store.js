@@ -62,10 +62,34 @@ let lastMirrorPermOk = null;
 function warnMirrorPaused(perm) {
   try {
     import('./ui/toast.js').then(t => {
-      t.toastError(
-        (perm === 'denied' ? '本地文件夹权限被拒绝' : '本地文件夹授权已失效') + '，卡片镜像已暂停。请到「设置 → 存储用量与瘦身」重新授权。',
-        { duration: 8000, action: { label: '去设置', onClick: () => { location.hash = '#/settings'; } } }
-      );
+      if (perm === 'prompt') {
+        // 刷新后浏览器要求重新确认一次：不用跑设置页，点一下就能恢复
+        t.toastError('本地文件夹待授权（刷新后浏览器要求确认一次），卡片镜像暂停中', {
+          duration: 8000,
+          action: {
+            label: '立即恢复',
+            onClick: async () => {
+              try {
+                const lf = _lfMirror || await import('./utils/localFolder.js');
+                const ok = await lf.ensureLocalFolderPermission();
+                if (ok) {
+                  lastMirrorPermOk = true;
+                  lastMirrorSig = '';
+                  localMirrorTick();
+                  t.toastSuccess('已恢复授权，卡片快照继续同步');
+                } else {
+                  t.toastError('仍未获得授权，可到「设置 → 存储用量与瘦身」重新绑定文件夹');
+                }
+              } catch (e) { }
+            }
+          }
+        });
+        return;
+      }
+      t.toastError('本地文件夹权限被拒绝，卡片镜像已暂停。请到「设置 → 存储用量与瘦身」重新授权。', {
+        duration: 8000,
+        action: { label: '去设置', onClick: () => { location.hash = '#/settings'; } }
+      });
     }).catch(() => { });
   } catch (e) { }
 }
@@ -99,12 +123,32 @@ function scheduleLocalMirror() {
   mirrorTimer = setTimeout(() => { mirrorTimer = null; localMirrorTick(); }, 1500);
 }
 
+/** 权限刚恢复时立即补写一次快照（设置页「重新授权」、提示条「立即恢复」用） */
+export function flushLocalMirrorNow() {
+  lastMirrorPermOk = null;
+  lastMirrorSig = '';
+  scheduleLocalMirror();
+}
+
 // 兜底：覆盖不经过 write() 的直接 localStorage.setItem
 setInterval(() => { localMirrorTick(); }, 30000);
 
+// 刷新后浏览器会把文件系统权限退回 'prompt'：
+// 用户第一次点击/按键时自动申请恢复（手势内申请才有效），成功后立即续写快照
+if (typeof window !== 'undefined') {
+  import('./utils/localFolder.js').then(lf => {
+    if (!lf.isLocalFolderBound()) return;
+    lf.installAutoPermissionRestore(() => {
+      lastMirrorPermOk = null;   // 重新判定，避免重复弹暂停提醒
+      lastMirrorSig = '';        // 强制重写一次
+      localMirrorTick();
+      import('./ui/toast.js').then(t => t.toastSuccess('本地文件夹授权已恢复，卡片快照继续同步')).catch(() => { });
+    });
+  }).catch(() => { });
+}
+
 /** 从本地文件夹的 JSON 快照恢复卡片（设置页按钮用） */
-export async function restoreCardsFromLocalFolder() {
-  if (!_lfMirror) _lfMirror = await import('./utils/localFolder.js');
+export async function restoreCardsFromLocalFolder() {  if (!_lfMirror) _lfMirror = await import('./utils/localFolder.js');
   const snap = await _lfMirror.readLocalJson(CARD_MIRROR_FILE);
   if (!snap || !snap.data || typeof snap.data !== 'object') {
     return { ok: false, msg: '本地文件夹里没有找到「卡片数据.json」，或没有读取权限。' };

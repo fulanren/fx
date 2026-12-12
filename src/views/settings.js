@@ -2,11 +2,11 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
-import { dbGet, dbPut, dbAllRaw } from '../db.js';
+import { dbGet, dbPut, dbAllRaw, dbDelete } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
 import { THEMES, FONTS, getTheme, getFont, setTheme, setFont } from '../ui/theme.js';
-import { getStorageInfo, requestPersist, formatBytes, quotaHint } from '../utils/storageBudget.js';
+import { getStorageInfo, requestPersist, formatBytes, quotaHint, estimateRecordBytes, cacheStats, trimCaches } from '../utils/storageBudget.js';
 import * as localFolder from '../utils/localFolder.js';
 
 
@@ -408,9 +408,13 @@ export function renderSettings() {
             if (p === 'granted') {
               permTip.style.color = 'var(--success)';
               permTip.textContent = '✅ 权限正常，卡片快照自动同步中';
-            } else {
+            } else if (p === 'denied') {
               permTip.style.color = 'var(--danger)';
-              permTip.textContent = '⚠️ ' + (p === 'denied' ? '权限被拒绝' : '授权已失效') + '，卡片镜像已暂停。请点「重新授权」。';
+              permTip.textContent = '⛔ 权限被拒绝，卡片镜像已暂停。请点「重新授权」（浏览器会再次询问）。';
+            } else {
+              // 'prompt'：正常现象，浏览器刷新后一定会退回待确认
+              permTip.style.color = '#8A6D1B';
+              permTip.textContent = '⏳ 待授权：浏览器刷新后需再确认一次。点「重新授权」或页面任意处即可恢复，卡片本身不受影响。';
             }
           }).catch(() => { });
         }
@@ -429,8 +433,11 @@ export function renderSettings() {
             class: 'btn btn-sm btn-ghost', text: '重新授权',
             onClick: async () => {
               const ok = await localFolder.ensureLocalFolderPermission();
-              if (ok) { toastSuccess('已重新授权，卡片镜像继续同步'); render(); }
-              else toastError('未获得文件夹读写权限');
+              if (ok) {
+                try { store.flushLocalMirrorNow(); } catch (e) { }
+                toastSuccess('已重新授权，卡片镜像继续同步');
+                render();
+              } else toastError('未获得文件夹读写权限');
             }
           }) : null,
           bound ? el('button', {
@@ -880,9 +887,27 @@ async function openStorageBreakdown() {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
     el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
       el('h3', { text: '📊 占用明细' }),
-      el('p', { text: '浏览器已用空间的大致构成（不含本地文件夹里的 PDF）。', style: { fontSize: '12px', color: 'var(--text-2)' } }),
+      el('p', { text: '各分区真实体积 + 离线缓存分开算（不含本地文件夹里的 PDF）。要逐文件清单：F12 → Console 运行 kgStorageReport()。', style: { fontSize: '11px', color: 'var(--text-2)' } }),
       el('div', { id: 'storage-breakdown', style: { margin: '10px 0', fontSize: '13px' }, text: '统计中…' }),
       el('div', { class: 'confirm-actions' }, [
+        el('button', {
+          class: 'btn btn-ghost', text: '🧹 折中瘦身',
+          title: '清理废弃图片/附件、失效的 OCR 与录音残留，并把可再下载的跨源缓存裁到 48MB',
+          onClick: async (e) => {
+            const btn = e.currentTarget;
+            const old = btn.textContent;
+            btn.disabled = true; btn.textContent = '清理中…';
+            try {
+              const r = await slimStorage();
+              toastSuccess(`已清理 ${r.count} 项，释放约 ${formatBytes(r.freed)}`);
+              mask.remove();
+              openStorageBreakdown();
+            } catch (err) {
+              toastError('清理失败：' + (err.message || err));
+              btn.disabled = false; btn.textContent = old;
+            }
+          }
+        }),
         el('button', { class: 'btn btn-primary', text: '关闭', onClick: () => mask.remove() })
       ])
     ])
@@ -905,34 +930,52 @@ async function openStorageBreakdown() {
   add('卡片/设置文本', lsBytes, 'localStorage');
 
   const specs = [
-    ['images', '图片与标注'],
-    ['pdfs', 'PDF 本体'],
-    ['attachments', '附件'],
-    ['audios', '录音'],
-    ['backups', '自动备份'],
+    ['images', '图片与标注', '原图 + 标注合成图（已转 JPEG）'],
+    ['pdfs', 'PDF 本体', '未绑定本地文件夹时保存在浏览器里'],
+    ['attachments', '附件', ''],
+    ['audios', '录音', ''],
+    ['audio_chunks', '录音分片残留', '合并完成后本应自动删除，残留可清理'],
+    ['patterns', '标注图案模板', '裁切 / 和纸图案，用于标注贴图'],
+    ['ocr_cache', 'OCR 文本缓存', '识别出来的文字，体积很小'],
+    ['backups', '自动备份', '最近一次全量 zip'],
+    ['versions', '版本快照', ''],
   ];
-  for (const [storeName, label] of specs) {
+  for (const [storeName, label, hint] of specs) {
     try {
       const list = await dbAllRaw(storeName);
       let bytes = 0, localCount = 0;
       (list || []).forEach(r => {
         if (!r) return;
-        ['annotatedBlob', 'originalBlob', 'blob', 'strokeBlob'].forEach(k => {
-          const b = r[k];
-          if (b && typeof b.size === 'number') bytes += b.size;
-        });
-        if (typeof r.fileSize === 'number') bytes += r.fileSize;
+        bytes += estimateRecordBytes(r);
         if (r.localFile) localCount++;
       });
-      if (localCount > 0) add(label, bytes, `${localCount} 份已存本地文件夹`);
-      else add(label, bytes);
+      if (localCount > 0) add(label, bytes, `${localCount} 份 PDF 已存本地文件夹，仅余元数据`);
+      else add(label, bytes, hint);
     } catch (e) { }
   }
 
   const info = await getStorageInfo();
+
+  // 离线缓存单独量：Cache Storage 里到底装了多少，不再靠减法猜
+  let cache = { total: 0, parts: [] };
+  try { cache = await cacheStats(); } catch (e) { }
+  if (cache.total > 0) {
+    const shellPart = cache.parts.find(p => /shell/i.test(p.name));
+    const rtPart = cache.parts.find(p => /runtime/i.test(p.name));
+    const bits = [];
+    if (shellPart) bits.push(`外壳 ${formatBytes(shellPart.bytes)}`);
+    if (rtPart) bits.push(`运行时 ${formatBytes(rtPart.bytes)}（vendor / OCR 语言包 / wasm）`);
+    // 同一类缓存出现多个版本号 = 有旧版本残留，刷新一次会被 activate 自动清掉
+    const vers = new Set(cache.parts.map(p => (p.name.match(/-v(\d+)$/) || [])[1]).filter(Boolean));
+    if (vers.size > 1) bits.push('发现旧版本缓存，刷新一次页面会自动清掉');
+    add('离线缓存（Service Worker）', cache.total, bits.join(' · ') || '可安全清理，联网后按需重新下载');
+  }
+
   const accounted = rows.reduce((s, r) => s + r.bytes, 0);
-  if (info && info.usage > accounted) {
-    add('离线缓存与其他', info.usage - accounted, 'Service Worker 缓存：JS / CSS / 字体 / OCR 语言包');
+  const residual = (info ? info.usage : 0) - accounted;
+  // 只把「明显说不清」的差额单列，2MB 以内视为统计误差
+  if (residual > 2 * 1024 * 1024) {
+    add('未归类（浏览器未回收）', residual, '已删除但浏览器尚未压缩回收的空间；清理后会自动收拢');
   }
 
   rows.sort((a, b) => b.bytes - a.bytes);
@@ -970,4 +1013,67 @@ async function openStorageBreakdown() {
       el('div', { text: formatBytes(info.usage) })
     ]));
   }
+}
+
+/**
+ * 折中瘦身：只删「一定安全」和「可再下载」的东西
+ *  - 废弃图片 / PDF / 附件（未被任何卡片引用）
+ *  - 失效的 OCR 文本缓存、录音分片残留
+ *  - 跨源离线缓存裁到 48MB（OCR 语言包 / wasm / CDN 库，联网后按需重下）
+ * 不碰卡片、不碰自动备份、不碰应用外壳与 vendor，保证离线仍能开页面。
+ */
+async function slimStorage() {
+  if (window.__importing) throw new Error('导入进行中，稍后再清理');
+
+  const before = await getStorageInfo();
+  let count = 0;
+
+  // 1) 废弃图片 / PDF / 附件
+  try { count += await store.cleanOrphanImages(); } catch (e) { }
+
+  // 2) 失效的 OCR 缓存（对应图片已不存在）
+  try {
+    const imgs = new Set((await dbAllRaw('images')).map(r => r.id));
+    const rows = await dbAllRaw('ocr_cache');
+    for (const r of rows) {
+      if (!imgs.has(r.id)) { await dbDelete('ocr_cache', r.id); count++; }
+    }
+  } catch (e) { }
+
+  // 3) 录音分片残留（对应录音已合并/删除）
+  try {
+    const audios = new Set((await dbAllRaw('audios')).map(r => r.id));
+    const chunks = await dbAllRaw('audio_chunks');
+    for (const c of chunks) {
+      if (!audios.has(c.audioId)) { await dbDelete('audio_chunks', c.id); count++; }
+    }
+  } catch (e) { }
+
+  // 4) 跨源离线缓存裁剪（大头通常是 OCR 语言包，可再下载）
+  let freed = 0;
+  try { freed = await trimCaches(48 * 1024 * 1024); } catch (e) { }
+
+  // 5) 用 estimate 的差值补充（IndexedDB 回收有延迟，只取正数）
+  try {
+    await new Promise(r => setTimeout(r, 600));
+    const after = await getStorageInfo();
+    if (before && after && after.usage < before.usage) {
+      freed = Math.max(freed, before.usage - after.usage);
+    }
+  } catch (e) { }
+
+  // 刷新设置页上的用量条
+  try {
+    const info = await getStorageInfo();
+    const usageEl = document.getElementById('storage-usage');
+    const progEl = document.getElementById('storage-progress');
+    if (info && usageEl && progEl) {
+      const isPWA = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+      usageEl.textContent = quotaHint(info, isPWA);
+      progEl.style.width = `${info.percent}%`;
+      progEl.style.background = info.percent > 80 ? 'var(--danger)' : 'var(--success)';
+    }
+  } catch (e) { }
+
+  return { count, freed };
 }

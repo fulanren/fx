@@ -171,3 +171,44 @@ export async function ensureLocalFolderPermission() {
     return false;
   }
 }
+
+/**
+ * 刷新后自愈：文件系统权限是会话级的，浏览器重开/刷新后会退回 'prompt'。
+ * 这里挂一个一次性监听，用户第一次点击/按键时立刻申请恢复（手势内 requestPermission 才有效），
+ * 已授权时它直接返回 'granted'、不会弹窗，所以无副作用。
+ */
+let autoRestoreInstalled = false;
+export function installAutoPermissionRestore(onRestored) {
+  if (autoRestoreInstalled || typeof document === 'undefined') return;
+  if (!isLocalFolderBound()) return;
+  // 用户在本次会话里已拒绝过，就不再反复弹窗打扰
+  try { if (sessionStorage.getItem('kg_lf_perm_skip') === '1') return; } catch (e) { }
+  autoRestoreInstalled = true;
+
+  getLocalFolderHandle(); // 预热句柄，让手势里能同步拿到
+
+  let finished = false;
+  const onGesture = () => {
+    if (finished) return;
+    const h = cachedHandle;
+    if (!h || !h.requestPermission) return; // 句柄还没读出来，等下一次手势
+    finished = true;
+    remove();
+    Promise.resolve(h.requestPermission({ mode: 'readwrite' }))
+      .then((p) => {
+        if (p === 'granted') {
+          try { sessionStorage.removeItem('kg_lf_perm_skip'); } catch (e) { }
+          if (typeof onRestored === 'function') onRestored();
+        } else {
+          try { sessionStorage.setItem('kg_lf_perm_skip', '1'); } catch (e) { }
+        }
+      })
+      .catch(() => { });
+  };
+  const remove = () => {
+    document.removeEventListener('pointerdown', onGesture, true);
+    document.removeEventListener('keydown', onGesture, true);
+  };
+  document.addEventListener('pointerdown', onGesture, true);
+  document.addEventListener('keydown', onGesture, true);
+}
