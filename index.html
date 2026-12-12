@@ -130,6 +130,12 @@
       // 仅在非安全上下文（例如直接双击 file:// 打开）时跳过，浏览器本身不允许注册 SW。
       if (!isSecure) return;
 
+      // 用户在「设置 → 存储用量与瘦身 → 离线缓存」里关掉后，不再注册 SW。
+      // 关掉 = 完全不往 Cache Storage 里写东西，占用只剩卡片/图片数据本身。
+      try {
+        if (localStorage.getItem('kg_offline_cache') === '0') return;
+      } catch (e) { }
+
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').then(reg => {
           if (reg.waiting) {

@@ -2,11 +2,11 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
-import { dbGet, dbPut, dbAllRaw, dbDelete } from '../db.js';
+import { dbGet, dbPut, dbAllRaw, dbDelete, compactDatabase } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
 import { THEMES, FONTS, getTheme, getFont, setTheme, setFont } from '../ui/theme.js';
-import { getStorageInfo, requestPersist, formatBytes, quotaHint, estimateRecordBytes, cacheStats, trimCaches } from '../utils/storageBudget.js';
+import { getStorageInfo, requestPersist, formatBytes, quotaHint, estimateRecordBytes, cacheStats } from '../utils/storageBudget.js';
 import * as localFolder from '../utils/localFolder.js';
 
 
@@ -380,14 +380,107 @@ export function renderSettings() {
       el('div', { style: { width: '100%', height: '8px', background: 'rgba(0,0,0,0.06)', borderRadius: '4px', overflow: 'hidden' } }, [
         el('div', { id: 'storage-progress', style: { width: '0%', height: '100%', background: 'var(--success)', borderRadius: '4px', transition: 'width 0.3s' } })
       ]),
-      el('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '4px' } }, [
+      el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '4px', flexWrap: 'wrap' } }, [
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '📊 占用明细',
           style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '11px' },
           onClick: () => openStorageBreakdown()
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '🗜 压缩回收',
+          title: '重建数据库，让浏览器把「已删除但没回收」的空间真正吐出来',
+          style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '11px' },
+          onClick: async (e) => {
+            const ok = await confirmBox({
+              title: '压缩回收空间',
+              message: '数据不会丢：把现有记录整体读出、删库重建、原样写回，让浏览器释放"已删除未回收"的空间。\n请先确认：① 已导出备份；② 其它标签页没有打开本应用（否则会被阻塞）。\n若绑定过本地文件夹，压缩后可能需要再点一次「重新授权」。完成后页面会自动刷新。'
+            });
+            if (!ok) return;
+            const btn = e.currentTarget;
+            btn.disabled = true; btn.textContent = '处理中…';
+            try {
+              const r = await compactDatabase();
+              toastSuccess(`已重写 ${r.restored}/${r.total} 条记录，正在刷新…`);
+              setTimeout(() => location.reload(), 900);
+            } catch (err) {
+              toastError('压缩失败：' + (err.message || err));
+              btn.disabled = false; btn.textContent = '🗜 压缩回收';
+            }
+          }
         })
       ])
     ]),
+    // ===== 离线缓存开关：要不要缓存，由用户决定 =====
+    (() => {
+      const box = el('div', { style: { border: '1px solid var(--border)', borderRadius: '6px', padding: '8px', marginBottom: '8px', background: 'var(--bg)' } });
+      const render = async () => {
+        clear(box);
+        let off = false;
+        try { off = localStorage.getItem('kg_offline_cache') === '0'; } catch (e) { }
+        const supported = ('serviceWorker' in navigator);
+
+        box.appendChild(el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', flexWrap: 'wrap' } }, [
+          el('div', { style: { fontSize: '13px', fontWeight: '600' }, text: '📴 离线缓存' }),
+          el('span', {
+            text: off ? '已关闭' : '已开启',
+            style: {
+              fontSize: '11px', padding: '1px 6px', borderRadius: '10px',
+              background: off ? 'rgba(0,0,0,.06)' : 'rgba(46,160,67,.12)',
+              color: off ? 'var(--text-2)' : 'var(--success)',
+            },
+          }),
+        ]));
+        box.appendChild(el('div', {
+          style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px', lineHeight: '1.5' },
+          text: off
+            ? '关闭状态：不注册 Service Worker、不写 Cache Storage。代价是每次打开都要联网加载代码，断网打不开，OCR 也必须联网。'
+            : '开启状态：页面 / 代码 / 三方库缓存在本机，断网也能打开与标注。缓存体积见下方。',
+        }));
+
+        const sizeEl = el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '6px' }, text: '正在统计缓存体积…' });
+        box.appendChild(sizeEl);
+        cacheStats().then(s => {
+          if (!sizeEl.isConnected) return;
+          sizeEl.textContent = s.total > 0
+            ? `当前离线缓存占用 ${formatBytes(s.total)}（关掉能省的也就这么多）`
+            : '当前没有离线缓存（0 B）';
+        }).catch(() => { });
+
+        box.appendChild(el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, [
+          el('button', {
+            class: 'btn btn-sm ' + (off ? 'btn-primary' : 'btn-ghost'),
+            text: off ? '开启离线缓存' : '关闭并清空离线缓存',
+            onClick: async () => {
+              if (!supported) { toastError('当前浏览器不支持 Service Worker'); return; }
+              if (!off) {
+                const ok = await confirmBox({
+                  title: '关闭离线缓存',
+                  message: '会注销 Service Worker 并清空 Cache Storage（通常几 MB，你现在这块只有 1.2MB）。关闭后必须联网才能打开，断网打不开。确定关闭吗？'
+                });
+                if (!ok) return;
+                try { localStorage.setItem('kg_offline_cache', '0'); } catch (e) { }
+                try {
+                  const regs = await navigator.serviceWorker.getRegistrations();
+                  await Promise.all(regs.map(r => r.unregister()));
+                } catch (e) { }
+                try {
+                  const ks = await caches.keys();
+                  await Promise.all(ks.map(k => caches.delete(k)));
+                } catch (e) { }
+                toastSuccess('已关闭并清空离线缓存，正在刷新…');
+                setTimeout(() => location.reload(), 700);
+              } else {
+                try { localStorage.removeItem('kg_offline_cache'); } catch (e) { }
+                toastSuccess('已开启离线缓存，正在刷新并重新注册…');
+                setTimeout(() => location.reload(), 700);
+              }
+            }
+          }),
+        ]));
+      };
+      render();
+      return box;
+    })(),
     (() => {
       const box = el('div', { style: { border: '1px solid var(--border)', borderRadius: '6px', padding: '8px', marginBottom: '8px', background: 'var(--bg)' } });
       const supported = localFolder.isLocalFolderSupported();
@@ -891,8 +984,8 @@ async function openStorageBreakdown() {
       el('div', { id: 'storage-breakdown', style: { margin: '10px 0', fontSize: '13px' }, text: '统计中…' }),
       el('div', { class: 'confirm-actions' }, [
         el('button', {
-          class: 'btn btn-ghost', text: '🧹 折中瘦身',
-          title: '清理废弃图片/附件、失效的 OCR 与录音残留，并把可再下载的跨源缓存裁到 48MB',
+          class: 'btn btn-ghost', text: '🧹 清理废弃数据',
+          title: '删除未被任何卡片引用的图片 / PDF / 附件，以及失效的 OCR 与录音残留',
           onClick: async (e) => {
             const btn = e.currentTarget;
             const old = btn.textContent;
@@ -975,7 +1068,7 @@ async function openStorageBreakdown() {
   const residual = (info ? info.usage : 0) - accounted;
   // 只把「明显说不清」的差额单列，2MB 以内视为统计误差
   if (residual > 2 * 1024 * 1024) {
-    add('未归类（浏览器未回收）', residual, '已删除但浏览器尚未压缩回收的空间；清理后会自动收拢');
+    add('未归类（浏览器未回收）', residual, '已删除但浏览器还没还回去的旧数据（反复改图片/标注会留下）；点上面的「🗜 压缩回收」可真正释放');
   }
 
   rows.sort((a, b) => b.bytes - a.bytes);
@@ -1049,11 +1142,8 @@ async function slimStorage() {
     }
   } catch (e) { }
 
-  // 4) 跨源离线缓存裁剪（大头通常是 OCR 语言包，可再下载）
+  // 4) 用 estimate 的差值估算释放量（IndexedDB 回收有延迟，只取正数）
   let freed = 0;
-  try { freed = await trimCaches(48 * 1024 * 1024); } catch (e) { }
-
-  // 5) 用 estimate 的差值补充（IndexedDB 回收有延迟，只取正数）
   try {
     await new Promise(r => setTimeout(r, 600));
     const after = await getStorageInfo();

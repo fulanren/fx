@@ -117,71 +117,6 @@ export async function cacheStats() {
 }
 
 /**
- * 折中清理：只删「可再下载」的跨源缓存（OCR 语言包 / wasm / CDN 库），
- * 同源应用外壳与 vendor 一律不动，保证离线仍能开页面。
- * @param {number} maxBytes 清理目标：清到不超过这个体积
- * @returns {Promise<number>} 实际释放字节
- */
-export async function trimCaches(maxBytes = 64 * MB) {
-  if (typeof caches === 'undefined') return 0;
-  let freed = 0;
-  try {
-    const origin = self.location.origin;
-    const items = [];
-    const names = await caches.keys();
-    for (const name of names) {
-      const cache = await caches.open(name);
-      const reqs = await cache.keys();
-      for (const req of reqs) {
-        // 同源（应用代码 / vendor / 图标）不参与清理
-        let sameOrigin = false;
-        try { sameOrigin = new URL(req.url).origin === origin; } catch (e) { sameOrigin = true; }
-        if (sameOrigin) continue;
-        let size = 0;
-        try {
-          const res = await cache.match(req);
-          if (res) {
-            const len = parseInt(res.headers.get('content-length') || '', 10);
-            size = (Number.isFinite(len) && len > 0) ? len : ((await res.clone().blob()).size || 0);
-          }
-        } catch (e) { }
-        items.push({ cache, req, size });
-      }
-    }
-    items.sort((a, b) => b.size - a.size);
-    // 只按「可删除的跨源部分」计算总量：同源外壳与 vendor 一律保留
-    let current = items.reduce((s, it) => s + it.size, 0);
-    for (const it of items) {
-      if (current <= maxBytes) break;
-      try {
-        await it.cache.delete(it.req);
-        current -= it.size;
-        freed += it.size;
-      } catch (e) { }
-    }
-  } catch (e) { }
-  return freed;
-}
-
-/**
- * 启动兜底：离线缓存超过阈值就裁到目标体积（只删跨源、可再下载的资源）。
- * 每会话只跑一次；OCR 语言包会在下次识别时按需重新下载，不会长期堆到 70MB+。
- */
-export async function autoTrimCacheOnBoot(limitBytes = 40 * MB, targetBytes = 28 * MB) {
-  if (typeof caches === 'undefined') return 0;
-  try {
-    if (sessionStorage.getItem('kg_cache_trimmed') === '1') return 0;
-    const s = await cacheStats();
-    if (s.total <= limitBytes) return 0;
-    const freed = await trimCaches(targetBytes);
-    sessionStorage.setItem('kg_cache_trimmed', '1');
-    return freed;
-  } catch (e) {
-    return 0;
-  }
-}
-
-/**
  * 控制台诊断：一条命令打印「每个 IndexedDB 分区 + 每个缓存 + 缓存里最大的 15 个文件」。
  * 用法：F12 → Console → kgStorageReport()
  */
@@ -190,34 +125,70 @@ export async function storageReport() {
   const lines = [];
   lines.push(`===== 总占用 ${info ? formatBytes(info.usage) + ' / 配额 ' + formatBytes(info.quota) : '读不到配额'} =====`);
 
-  const stores = ['images', 'pdfs', 'attachments', 'audios', 'audio_chunks', 'patterns', 'ocr_cache', 'backups', 'versions'];
-  lines.push('\n--- IndexedDB 分区 ---');
+  // 浏览器自己给出的分项（Chrome 121+ 有 usageDetails，能直接看出 indexedDB / caches / localStorage）
   try {
-    const { dbAllRaw } = await import('../db.js');
-    for (const s of stores) {
-      try {
-        const rows = await dbAllRaw(s);
-        let bytes = 0;
-        const fieldBytes = {};
-        rows.forEach(r => {
-          bytes += estimateRecordBytes(r);
-          // 记一下最大的字段，方便判断是原图还是标注图占的
-          for (const k of ['originalBlob', 'annotatedBlob', 'strokeBlob', 'blob', 'fileSize', 'text']) {
-            const v = r && r[k];
-            const b = v && typeof v.size === 'number' ? v.size : (typeof v === 'string' ? v.length * 2 : 0);
-            if (b > 0) fieldBytes[k] = (fieldBytes[k] || 0) + b;
-          }
-        });
-        const top = Object.entries(fieldBytes).sort((a, b) => b[1] - a[1]).slice(0, 3)
-          .map(([k, v]) => `${k} ${formatBytes(v)}`).join(' / ');
-        lines.push(`${s.padEnd(14)} ${formatBytes(bytes).padStart(9)}  ${String(rows.length).padStart(4)} 条  ${top}`);
-      } catch (e) {
-        lines.push(`${s.padEnd(14)} 读取失败`);
-      }
+    const est = await navigator.storage.estimate();
+    if (est && est.usageDetails) {
+      lines.push('--- 浏览器自报分项 (usageDetails) ---');
+      Object.entries(est.usageDetails).forEach(([k, v]) => {
+        lines.push(`${k.padEnd(14)} ${formatBytes(v)}`);
+      });
     }
+  } catch (e) { }
+
+  // 枚举本 origin 下所有 IndexedDB 数据库（不只本应用），把"别人的"也找出来
+  lines.push('\n--- IndexedDB 数据库 ---');
+  const openNamed = (name) => new Promise((res, rej) => {
+    const r = indexedDB.open(name);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  let anyDb = false;
+  try {
+    const dbs = (indexedDB.databases ? await indexedDB.databases() : []) || [];
+    for (const d of dbs) {
+      if (!d || !d.name) continue;
+      anyDb = true;
+      let db = null;
+      try { db = await openNamed(d.name); } catch (e) { lines.push(`[${d.name}] 打不开`); continue; }
+      const names = [...db.objectStoreNames];
+      let dbBytes = 0;
+      const detail = [];
+      for (const s of names) {
+        try {
+          const rows = await new Promise((res, rej) => {
+            const tx = db.transaction(s, 'readonly');
+            const r = tx.objectStore(s).getAll();
+            r.onsuccess = () => res(r.result);
+            r.onerror = () => rej(r.error);
+          });
+          let bytes = 0;
+          const fieldBytes = {};
+          (rows || []).forEach(r => {
+            bytes += estimateRecordBytes(r);
+            for (const k of ['originalBlob', 'annotatedBlob', 'strokeBlob', 'blob', 'fileSize', 'text', 'data', 'value']) {
+              const v = r && r[k];
+              const b = v && typeof v.size === 'number' ? v.size : (typeof v === 'string' ? v.length * 2 : 0);
+              if (b > 0) fieldBytes[k] = (fieldBytes[k] || 0) + b;
+            }
+          });
+          dbBytes += bytes;
+          const top = Object.entries(fieldBytes).sort((a, b) => b[1] - a[1]).slice(0, 3)
+            .map(([k, v]) => `${k} ${formatBytes(v)}`).join(' / ');
+          detail.push(`    ${String(s).padEnd(18)} ${formatBytes(bytes).padStart(9)}  ${String((rows || []).length).padStart(4)} 条  ${top}`);
+        } catch (e) {
+          detail.push(`    ${String(s).padEnd(18)} 读取失败`);
+        }
+      }
+      lines.push(`[${d.name}] 合计 ${formatBytes(dbBytes)}`);
+      detail.forEach(l => lines.push(l));
+      try { db.close(); } catch (e) { }
+    }
+    if (!anyDb) lines.push('（浏览器不支持枚举数据库，请用 Chrome/Edge 打开）');
   } catch (e) {
-    lines.push('IndexedDB 读取失败：' + (e.message || e));
+    lines.push('IndexedDB 枚举失败：' + (e.message || e));
   }
+
 
   lines.push('\n--- Cache Storage（离线缓存） ---');
   try {

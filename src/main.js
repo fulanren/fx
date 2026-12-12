@@ -2942,10 +2942,3 @@ window.store = store;
 // 控制台诊断：kgStorageReport() 打印每个分区 / 每个缓存 / 缓存里最大的文件
 window.kgStorageReport = () => import('./utils/storageBudget.js').then(m => m.storageReport());
 
-// 离线缓存兜底：超过 40MB 自动裁到 28MB（只动跨源、可再下载的资源；每会话一次）
-setTimeout(() => {
-  import('./utils/storageBudget.js')
-    .then(m => m.autoTrimCacheOnBoot && m.autoTrimCacheOnBoot(40 * 1024 * 1024, 28 * 1024 * 1024))
-    .catch(() => { });
-}, 5000);
-

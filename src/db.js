@@ -158,3 +158,56 @@ export async function storageSelfCheck() {
     return { ok: false, error: e };
   }
 }
+
+/**
+ * 压缩回收：IndexedDB 删记录后不会立刻把磁盘空间还回去，
+ * 反复改图片/标注会让「浏览器已用空间」里留下几十 MB 的"已删除未回收"区。
+ * 做法：把所有分区读进内存（本应用数据通常只有几 MB）→ 删库 → 重建 → 原样写回。
+ * 数据不丢，只是重新落盘一遍，让浏览器把废页真正释放。
+ * 注意：必须关掉其它标签页，否则删库会被阻塞。
+ */
+export async function compactDatabase() {
+  const db = await openDB();
+  const names = [...db.objectStoreNames];
+  const dump = {};
+  let total = 0;
+  for (const n of names) {
+    try {
+      dump[n] = await dbAllRaw(n);
+      total += (dump[n] || []).length;
+    } catch (e) {
+      dump[n] = [];
+    }
+  }
+
+  // 1) 关库
+  await new Promise(res => { try { db.close(); } catch (e) { } res(); });
+  dbPromise = null;
+
+  // 2) 删库（被其它标签页占用会 blocked，这里先等 1.2s 再看）
+  await new Promise((res, rej) => {
+    const r = indexedDB.deleteDatabase(DB_NAME);
+    let done = false;
+    const finish = (err) => { if (done) return; done = true; err ? rej(err) : res(); };
+    r.onsuccess = () => finish();
+    r.onerror = () => finish(r.error || new Error('删除数据库失败'));
+    r.onblocked = () => setTimeout(() => finish(new Error('有其它标签页正在使用数据库，请关掉后重试')), 1200);
+  });
+
+  // 3) 重建并回写
+  const ndb = await openDB();
+  let restored = 0;
+  for (const n of names) {
+    const rows = dump[n] || [];
+    if (!rows.length) continue;
+    await new Promise((res, rej) => {
+      const tx = ndb.transaction(n, 'readwrite');
+      const os = tx.objectStore(n);
+      rows.forEach(r => { try { os.put(r); } catch (e) { } });
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    restored += rows.length;
+  }
+  return { total, restored };
+}
