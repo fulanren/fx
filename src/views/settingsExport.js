@@ -1634,7 +1634,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
   }, 100);
 }
 
-export async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all', targetPointIds = [], exportStyles = {}, excludePdfIds = []) {
+export async function doExport(exportType, keysToExport, targetTaskIds, targetChapterIds, onlyError, includeImagesInDoc, imageExportVersion = 'all', targetPointIds = [], exportStyles = {}, excludePdfIds = [], exportOpts = {}) {
 
   // 范围树里被单独取消勾选的文件夹 PDF（空数组 = 全部导出）
   const excludedPdfIds = new Set(Array.isArray(excludePdfIds) ? excludePdfIds : []);
@@ -2408,10 +2408,15 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
       });
     } catch (e) { console.warn('自动留存备份失败（不影响导出）', e); }
 
+    return { ok: true };
   } catch (err) {
     console.error('导出详细错误:', err);
-    toastError('导出失败: ' + (err.message || '未知错误'));
-    alert('导出失败详情：\n' + err.stack);
+    // silent：供「导入前自动备份」这类后台调用使用，不弹窗、不打断主流程
+    if (!(exportOpts && exportOpts.silent)) {
+      toastError('导出失败: ' + (err.message || '未知错误'));
+      alert('导出失败详情：\n' + err.stack);
+    }
+    return { ok: false, error: err };
   }
 }
 
@@ -2563,18 +2568,22 @@ async function downloadBlob(blob, filename) {
 }
 
 // ============ 一键备份：免选格式/范围，直接全量导出并留存一份可恢复 ============
-export async function quickBackup() {
+export async function quickBackup(opts = {}) {
+  const silent = !!(opts && opts.silent);
   try {
-    toastSuccess('正在生成全量备份...');
+    if (!silent) toastSuccess('正在生成全量备份...');
     const allKeys = MODULES.map(m => m.key);
-    await doExport('zip', allKeys, [], [], false, false, 'all', [], {});
+    const r = await doExport('zip', allKeys, [], [], false, false, 'all', [], {}, [], { silent });
+    if (r && r.ok === false) throw (r.error || new Error('导出失败'));
     localStorage.setItem('kg_last_backup_at', new Date().toISOString());
     localStorage.removeItem('kg_backup_dismissed_at');
     const bar = document.getElementById('kg-backup-warning');
     if (bar) bar.remove();
-    toastSuccess('✅ 备份完成，文件已下载，并留存一份可一键恢复');
+    if (!silent) toastSuccess('✅ 备份完成，文件已下载，并留存一份可一键恢复');
+    return { ok: true };
   } catch (e) {
-    toastError('备份失败：' + (e && e.message ? e.message : '未知错误'));
+    if (!silent) toastError('备份失败：' + (e && e.message ? e.message : '未知错误'));
+    return { ok: false, error: e };
   }
 }
 

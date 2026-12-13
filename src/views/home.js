@@ -112,6 +112,10 @@ export function renderHome() {
 
   // 获取数据
   const tasks = store.getTasks();
+  const taskIdSet = new Set(tasks.map(t => t.id));
+  // 父级已不存在的「孤儿文件夹」当作根节点渲染：导入的旧 id、父被删都会走到这里，
+  // 否则它们既不是根（parentId 非空）又找不到父，整片从主栏消失（侧边栏却能显示）。
+  const isRootTask = (t) => !t.parentId || !taskIdSet.has(t.parentId);
   const scatteredPoints = store.getPoints(null).filter(p => !p.chapterId);
 
   // ================== 如果是管理模式 ==================
@@ -216,7 +220,7 @@ export function renderHome() {
 
     // 渲染文件夹列表
     const list = el('div', { id: 'task-list', style: { marginBottom: '0px', paddingBottom: '0px' } });
-    const rootTasks = tasks.filter(t => !t.parentId);
+    const rootTasks = tasks.filter(isRootTask);
     rootTasks.forEach(t => {
       list.appendChild(taskCard(t, null, 0));
     });
@@ -570,7 +574,7 @@ export function renderHome() {
     ]));
 
     const list = el('div', { id: 'task-list', style: { marginTop: '0' } }); // 确保列表也没缝隙
-    const rootTasks = tasks.filter(t => !t.parentId);
+    const rootTasks = tasks.filter(isRootTask);
     rootTasks.forEach(t => { list.appendChild(taskCard(t, null, 0)); });
     view.appendChild(list);
   } else if (scatteredPoints.length === 0) {

@@ -21,7 +21,9 @@ export function openImportModal() {
         el('strong', { text: '💡 提示：' }),
         el('span', { text: '为了100%还原所有文字、图片和PDF，请上传由本系统导出的 .zip 包。' }),
         el('br'),
-        el('span', { text: '如果导入 .md / .txt / .pdf 等外部文件，系统会尝试提取文字，但无法还原图片。' })
+        el('span', { text: '如果导入 .md / .txt / .pdf 等外部文件，系统会尝试提取文字，但无法还原图片。' }),
+        el('br'),
+        el('span', { text: '开始导入后会先自动备份一次；同名文件夹默认「覆盖」，用于修复上次导入的层级问题。' })
       ]),
 
       el('div', {
@@ -46,7 +48,24 @@ export function openImportModal() {
         el('div', { style: { fontSize: '32px', marginBottom: '8px' }, text: '📁' }),
         el('div', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '点击选择或拖拽文件到此处' }),
       ]),
-      el('div', { class: 'confirm-actions', style: { justifyContent: 'center' } }, [
+      el('div', { class: 'confirm-actions', style: { justifyContent: 'center', gap: '8px' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '⚡ 先备份一次',
+          title: '立即导出全量 zip 并在本机留存一份，可在设置页一键恢复',
+          onClick: async (e) => {
+            const btn = e.currentTarget;
+            if (btn.disabled) return;
+            btn.disabled = true;
+            const old = btn.textContent;
+            btn.textContent = '备份中…';
+            try {
+              const { quickBackup } = await import('./settingsExport.js');
+              await quickBackup();
+            } catch (err) { }
+            btn.disabled = false;
+            btn.textContent = old;
+          }
+        }),
         el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
       ])
     ])
@@ -111,6 +130,19 @@ async function doImportParse(file, mask) {
 async function doImportApply(zip, meta, selectedModules) {
   window.__importing = true;
   try {
+    // 0. 导入前自动全量备份：覆盖同名文件夹会改写原有记录，先留一份退路
+    try {
+      const { quickBackup } = await import('./settingsExport.js');
+      const bk = await quickBackup({ silent: true });
+      if (bk && bk.ok) {
+        toastSuccess('已在本机留存导入前备份，可在「设置 → 数据备份」一键恢复', { duration: 4000 });
+      } else {
+        toastError('自动备份失败，建议先手动「一键备份」再导入');
+      }
+    } catch (e) {
+      console.warn('导入前自动备份失败', e);
+    }
+
     // 1. 取出当前所有的本地数据
     const currentTasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]');
     const currentChapters = JSON.parse(localStorage.getItem('kg_chapters') || '[]');
@@ -244,6 +276,10 @@ async function doImportApply(zip, meta, selectedModules) {
     window.__customImportNames = customNames;
 
     // ============ 2. 处理任务 ============
+    // 两遍走：第一遍只定 id / 决策，祖先一律先置空；第二遍再回填 parentId。
+    // 旧包的 parentId 是「备份里的 id」，必须换成新 id —— 直接沿用会让子文件夹指向
+    // 本机不存在的父级：主栏树（按 parentId 递归）里整片消失，只剩第一个根文件夹，
+    // 而侧边栏（孤儿提升为根）却全都能显示，看上去就是「层级错位 + 主栏缺项」。
     for (const t of importTasks) {
       const decision = window.__finalDecisions?.tasks?.get(t.id) || 'rename';
       if (decision === 'skip') { taskIdMap[t.id] = null; continue; }
@@ -251,7 +287,7 @@ async function doImportApply(zip, meta, selectedModules) {
       const existing = currentTasks.find(x => !x.deletedAt && (x.parentId || null) === (t.parentId || null) && x.name === t.name);
 
       if (decision === 'overwrite' && existing) {
-        Object.assign(existing, t, { id: existing.id, parentId: t.parentId || null, updatedAt: new Date().toISOString() });
+        Object.assign(existing, t, { id: existing.id, updatedAt: new Date().toISOString() });
         taskIdMap[t.id] = existing.id;
         continue;
       }
@@ -261,7 +297,21 @@ async function doImportApply(zip, meta, selectedModules) {
       const siblingNames = currentTasks.filter(x => !x.deletedAt && (x.parentId || null) === (t.parentId || null)).map(x => x.name);
       const uniqueName = window.__customImportNames?.get(t.id) || getUniqueName(t.name, siblingNames);
 
-      currentTasks.push({ ...t, id: newId, name: uniqueName, parentId: t.parentId || null });
+      currentTasks.push({ ...t, id: newId, name: uniqueName, parentId: null, deletedAt: null });
+    }
+
+    // 第二遍：parentId 换成新 id；父级被忽略 / 找不到时落到根，至少不会凭空消失
+    for (const t of importTasks) {
+      const newId = taskIdMap[t.id];
+      if (!newId) continue;
+      const oldParent = t.parentId || null;
+      let finalParent = null;
+      if (oldParent) {
+        if (taskIdMap[oldParent] !== undefined) finalParent = taskIdMap[oldParent];      // 备份内的父级：走映射
+        else if (currentTasks.some(x => x.id === oldParent)) finalParent = oldParent;    // 本来就是本机现有文件夹
+      }
+      const rec = currentTasks.find(x => x.id === newId);
+      if (rec) rec.parentId = finalParent;
     }
 
     // ============ 3. 处理章节 ============
@@ -698,7 +748,7 @@ async function doImportApply(zip, meta, selectedModules) {
     localStorage.setItem('kg_points', JSON.stringify(currentPoints));
 
     window.__importing = false;
-    toastSuccess('安全合并成功！1秒后刷新…');
+    toastSuccess('合并成功，文件夹层级已按备份对齐，1 秒后刷新…');
     setTimeout(() => window.location.reload(), 1000);
 
   } catch (err) {
@@ -1164,8 +1214,21 @@ function showConflictResolver(conflicts, footerButtons = []) {
     const decisions = { tasks: new Map(), chapters: new Map(), points: new Map() };
     const customNames = new Map();
 
+    const isRealConflict = (it) => !!(it.existing && it.existing.id !== 'PLACEHOLDER');
+
+    // 同名项的默认处理方式：记住上次的选择（首次保守用「另存 (1)」）。
+    // 真冲突才套用这个默认值，全新内容始终新建。
+    const MODE_KEY = 'kg_import_conflict_mode';
+    let curMode = (() => {
+      try {
+        const v = localStorage.getItem(MODE_KEY);
+        return (v === 'overwrite' || v === 'rename') ? v : 'rename';
+      } catch (e) { return 'rename'; }
+    })();
+    const saveMode = (m) => { try { localStorage.setItem(MODE_KEY, m); } catch (e) { } };
+
     const initDecision = (type, items) => {
-      items.forEach(it => decisions[type].set(it.incoming.id, 'rename'));
+      items.forEach(it => decisions[type].set(it.incoming.id, isRealConflict(it) ? curMode : 'rename'));
     };
     initDecision('tasks', conflicts.tasks);
     initDecision('chapters', conflicts.chapters);
@@ -1184,21 +1247,58 @@ function showConflictResolver(conflicts, footerButtons = []) {
 
     // 说明文字
     box.appendChild(el('div', {
-      text: isFirstStep ? '选好文件夹的处理方式后，请点“下一步”检查卡片。' : '可以在这里对卡片改名、忽略，或覆盖原有卡片。',
-      style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '10px' }
+      text: isFirstStep
+        ? '下方每一项都可以单独选「覆盖」或「另存 (1)」，也可以先用下面两个按钮一次性设好。'
+        : '同名卡片同理：可逐项选覆盖或另存，也可以整批设置。',
+      style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }
     }));
+
+    // 本次处理方式：两个明确的单选按钮，一键切全部，并记住上次选择
+    const modeHint = el('span', { style: { fontSize: '11px', color: 'var(--text-2)', marginLeft: '4px' } });
+    const modeBtnRename = el('button', { class: 'btn btn-sm btn-ghost', text: '另存为 (1)', onClick: () => applyMode('rename') });
+    const modeBtnOverwrite = el('button', { class: 'btn btn-sm btn-ghost', text: '覆盖旧项', onClick: () => applyMode('overwrite') });
+    const modeRow = el('div', {
+      style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '8px', padding: '6px 8px', background: 'rgba(142,202,230,.08)', border: '1px solid rgba(142,202,230,.25)', borderRadius: '6px' }
+    }, [
+      el('span', { style: { fontSize: '12px', fontWeight: '600' }, text: '同名项统一处理：' }),
+      modeBtnRename, modeBtnOverwrite, modeHint,
+    ]);
+    const paintMode = () => {
+      const on = 'btn btn-sm btn-primary', off = 'btn btn-sm btn-ghost';
+      modeBtnRename.className = curMode === 'rename' ? on : off;
+      modeBtnOverwrite.className = curMode === 'overwrite' ? on : off;
+      modeHint.textContent = curMode === 'overwrite'
+        ? '→ 用备份里的版本更新旧项，卡片不删除，层级会一并修正'
+        : '→ 旧项保持不动，导入内容另存为「名字 (1)」';
+    };
+    function applyMode(m) {
+      curMode = m;
+      saveMode(m);
+      ['tasks', 'chapters', 'points'].forEach(type => conflicts[type].forEach(it => {
+        decisions[type].set(it.incoming.id, isRealConflict(it) ? m : 'rename');
+      }));
+      paintMode();
+      renderList();
+    }
+    paintMode();
+    box.appendChild(modeRow);
 
     // 全局工具栏
     const toolbar = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px', borderBottom: '1px dashed rgba(0,0,0,.1)', paddingBottom: '10px' } });
     const makeBatchBtn = (label, value, color) => el('button', {
       class: 'btn btn-sm btn-ghost', text: label, style: { fontSize: '12px', padding: '4px 10px', background: color || 'var(--bg)' },
       onClick: () => {
-        ['tasks', 'chapters', 'points'].forEach(type => conflicts[type].forEach(it => decisions[type].set(it.incoming.id, value)));
+        ['tasks', 'chapters', 'points'].forEach(type => conflicts[type].forEach(it => {
+          // 「覆盖」只作用于已存在同名项；全新内容保持新建，避免显示成「覆盖旧项目」
+          if (value === 'overwrite' && !isRealConflict(it)) return;
+          decisions[type].set(it.incoming.id, value);
+        }));
+        if (value !== 'skip') { curMode = value; saveMode(value); paintMode(); }
         renderList();
       }
     });
-    toolbar.appendChild(makeBatchBtn('✅ 全部新建(附名)', 'rename', 'rgba(142,202,230,.15)'));
-    toolbar.appendChild(makeBatchBtn('🔄 全部覆盖旧项', 'overwrite', 'rgba(255,209,102,.15)'));
+    toolbar.appendChild(makeBatchBtn('✅ 全部另存 (1)', 'rename', 'rgba(142,202,230,.15)'));
+    toolbar.appendChild(makeBatchBtn('🔄 全部覆盖旧项（修正层级用这个）', 'overwrite', 'rgba(255,209,102,.28)'));
     toolbar.appendChild(makeBatchBtn('⏭ 全部忽略', 'skip', 'rgba(239,71,111,.1)'));
     box.appendChild(toolbar);
 
@@ -1211,7 +1311,11 @@ function showConflictResolver(conflicts, footerButtons = []) {
 
       const groupCb = el('input', {
         type: 'checkbox', checked: true, style: { width: '16px', height: '16px', cursor: 'pointer', margin: 0 },
-        onChange: (e) => { items.forEach(it => decisions[type].set(it.incoming.id, e.target.checked ? 'rename' : 'skip')); renderList(); }
+        onChange: (e) => {
+          items.forEach(it => decisions[type].set(it.incoming.id,
+            e.target.checked ? (isRealConflict(it) ? curMode : 'rename') : 'skip'));
+          renderList();
+        }
       });
       headRow.appendChild(groupCb);
       headRow.appendChild(el('span', { text: `${title} (${items.length})`, style: { fontWeight: '600', fontSize: '13px', flex: '1' } }));
@@ -1232,7 +1336,7 @@ function showConflictResolver(conflicts, footerButtons = []) {
 
         const row = el('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 4px 4px 12px', borderTop: '1px dashed rgba(0,0,0,.04)', fontSize: '12px', cursor: 'pointer', opacity: isChecked ? '1' : '0.5' } });
 
-        row.appendChild(el('input', { type: 'checkbox', checked: isChecked, style: { width: '14px', height: '14px', cursor: 'pointer', margin: 0 }, onChange: (e) => { decisions[type].set(it.incoming.id, e.target.checked ? 'rename' : 'skip'); renderList(); } }));
+        row.appendChild(el('input', { type: 'checkbox', checked: isChecked, style: { width: '14px', height: '14px', cursor: 'pointer', margin: 0 }, onChange: (e) => { decisions[type].set(it.incoming.id, e.target.checked ? (isRealConflict ? curMode : 'rename') : 'skip'); renderList(); } }));
 
         const titleBox = el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', overflow: 'hidden' } });
         titleBox.innerHTML = `<div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; ${customName ? 'color:var(--primary-dark);' : ''}">
@@ -1245,14 +1349,14 @@ function showConflictResolver(conflicts, footerButtons = []) {
 
         if (isChecked) {
           // 根据类型，定制绝对无歧义的文案
-          let optRename = '作为新项目并自动加(1)';
+          let optRename = '另存为新项目「名字 (1)」';
           let optOverwrite = '覆盖同名旧项目';
 
           if (type === 'tasks') {
-            optRename = '新建文件夹 (自动附名)';
+            optRename = '另存为「名字 (1)」';
             optOverwrite = '覆盖旧文件夹';
           } else if (type === 'points') {
-            optRename = '作为新卡片 (保留原名)';
+            optRename = '另存为新卡片「名字 (1)」';
             optOverwrite = '覆盖旧卡片';
           }
 

@@ -2942,3 +2942,29 @@ window.store = store;
 // 控制台诊断：kgStorageReport() 打印每个分区 / 每个缓存 / 缓存里最大的文件
 window.kgStorageReport = () => import('./utils/storageBudget.js').then(m => m.storageReport());
 
+/**
+ * 一次性修复：把「父级已不存在」的孤儿文件夹提升为根。
+ * 导入旧备份时如果 parentId 沿用了备份里的旧 id，子文件夹就会既不是根、又找不到父，
+ * 结果主栏整片消失（侧边栏因为做了孤儿兜底所以还能看见）。
+ * 用法：F12 → kgFixOrphanFolders()
+ */
+window.kgFixOrphanFolders = () => {
+  let raw = [];
+  try { raw = JSON.parse(localStorage.getItem('kg_tasks') || '[]'); } catch (e) { return 0; }
+  const ids = new Set(raw.map(t => t.id));
+  let fixed = 0;
+  raw.forEach(t => {
+    if (t.parentId && !ids.has(t.parentId)) {
+      t.parentId = null;
+      t.updatedAt = new Date().toISOString();
+      fixed++;
+    }
+  });
+  if (fixed > 0) {
+    localStorage.setItem('kg_tasks', JSON.stringify(raw));
+    try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch (e) { }
+  }
+  console.log(`✅ 已把 ${fixed} 个孤儿文件夹提升到根层级，刷新后生效`);
+  return fixed;
+};
+

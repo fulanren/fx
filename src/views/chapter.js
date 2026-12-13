@@ -620,7 +620,10 @@ export function renderFolderDetail({ params, query }) {
   const view = document.getElementById('view');
   clear(view);
 
-  document.getElementById('page-title').textContent = ptMulti ? '批量选择' : currentFolder.name;
+  const titleEl = document.getElementById('page-title');
+  titleEl.textContent = ptMulti ? '批量选择' : currentFolder.name;
+  // 长名字会被顶栏裁掉，挂个 title 至少能悬停看全文
+  titleEl.title = ptMulti ? '' : currentFolder.name;
   document.getElementById('btn-back').classList.remove('hidden');
 
   // 返回上一级逻辑
