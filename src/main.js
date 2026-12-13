@@ -1760,10 +1760,12 @@ function openBatchCreateModal(folderId) {
 // ================= 全局大纲管理器 =================
 window.openOutlineManagerGlobal = function () {
   // 1. 初始化数据
-  let outlineData = [];
+  // allOutlines = 全量（所有文件夹），outlineData = 当前文件夹可见的那一份。
+  // 管理器只操作本文件夹，落盘时再与全量合并，别的文件夹的大纲不会被写掉。
+  let allOutlines = [];
   try {
-    outlineData = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
-    outlineData.forEach(node => {
+    allOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]');
+    allOutlines.forEach(node => {
       if (!node.id) node.id = 'ol_' + Math.random().toString(36).substr(2, 9);
       if (node.linkId && !node.links) {
         node.links = [{ startId: node.linkId, startName: node.linkName, startType: node.linkType, endId: null, endName: null, endType: null }];
@@ -1771,14 +1773,85 @@ window.openOutlineManagerGlobal = function () {
       } else if (!node.links) { node.links = []; }
       if (node.parentId === undefined) node.parentId = null;
     });
-  } catch (e) { outlineData = []; }
+  } catch (e) { allOutlines = []; }
+
+  // ================= 按文件夹隔离 =================
+  // 每个文件夹只显示自己的大纲：优先看 node.taskId（新建时绑定），
+  // 老数据没有 taskId 就按 links/卡片归属推断。
+  const resolveFolderId = () => {
+    const hash = window.location.hash || '';
+    const mFolder = hash.match(/#\/folder\/([^/?#]+)/);
+    if (mFolder) return decodeURIComponent(mFolder[1]);
+    const mPoint = hash.match(/#\/edit-point\/([^/?#]+)/);
+    if (mPoint) {
+      try {
+        const p = (store.getPoints() || []).find(x => x.id === decodeURIComponent(mPoint[1]));
+        if (p && p.taskId) return p.taskId;
+      } catch (e) { }
+    }
+    return null;
+  };
+  const folderId = resolveFolderId();
+  const folderCardIds = folderId
+    ? new Set(((store.getPoints && store.getPoints()) || []).filter(p => p.taskId === folderId).map(p => p.id))
+    : null;
+
+  const inFolderScope = (n) => {
+    if (!folderId) return true;                       // 首页 / 非文件夹页：不隔离
+    if (n.taskId) return n.taskId === folderId;       // 有归属就看归属
+    if (!n.links || n.links.length === 0) return false; // 无归属又没链接：留给创建它的文件夹
+    return n.links.some(l => {
+      if (Array.isArray(l.cardIds)) return l.cardIds.some(id => folderCardIds.has(id));
+      if (l.startType === 'point' && l.startId && folderCardIds.has(l.startId)) return true;
+      if (l.endType === 'point' && l.endId && folderCardIds.has(l.endId)) return true;
+      return false;
+    });
+  };
+
+  let outlineData = [];
+  if (!folderId) {
+    outlineData = allOutlines.slice();
+  } else {
+    // 命中的节点 + 祖先 + 子孙都保留，避免大纲树被拦腰截断
+    const byId = new Map(allOutlines.map(o => [o.id, o]));
+    const keepIds = new Set();
+    allOutlines.forEach(o => { if (inFolderScope(o)) keepIds.add(o.id); });
+    Array.from(keepIds).forEach(id => {
+      let cur = byId.get(id), guard = 0;
+      while (cur && guard++ < 200) {
+        const pid = cur.parentId || cur.parentOutlineId;
+        if (!pid) break;
+        keepIds.add(pid);
+        cur = byId.get(pid);
+      }
+    });
+    let grew = true;
+    while (grew) {
+      grew = false;
+      allOutlines.forEach(o => {
+        const pid = o.parentId || o.parentOutlineId;
+        if (pid && keepIds.has(pid) && !keepIds.has(o.id)) { keepIds.add(o.id); grew = true; }
+      });
+    }
+    outlineData = allOutlines.filter(o => keepIds.has(o.id));
+  }
+
+  // 落盘：本文件夹的（含改/删）+ 其它文件夹原样保留
+  const writeOutlines = () => {
+    if (folderId) outlineData.forEach(n => { if (!n.taskId) n.taskId = folderId; });
+    const keepIds = new Set(outlineData.map(n => n.id));
+    const others = allOutlines.filter(n => !keepIds.has(n.id) && !inFolderScope(n));
+    allOutlines = [...others, ...outlineData];
+    localStorage.setItem('kg_custom_outlines', JSON.stringify(allOutlines));
+  };
 
   const isEditPage = window.location.hash.includes('/edit-point/');
   const activeEditor = isEditPage ? (document.querySelector('.rich-text-editor') || null) : null;
 
   const msk = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
   const mBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '480px', padding: '16px' } });
-  const saveOutline = () => localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+  // 一律走作用域合并写入，绝不能直接写 outlineData（会丢掉别的文件夹的大纲）
+  const saveOutline = writeOutlines;
 
   let batchSelectedIds = new Set();
   let selectedOutlineId = null;
@@ -1814,11 +1887,8 @@ window.openOutlineManagerGlobal = function () {
     const finalName = name.trim();
     if (isDuplicateName(finalName, parentId)) return toastError('同级目录下已存在同名大纲');
 
-    // 自动从当前 URL 提取文件夹 ID，赋给大纲
-    let currentFolderId = null;
-    if (window.location.hash.includes('#/folder/')) {
-      currentFolderId = window.location.hash.split('#/folder/')[1].split('?')[0];
-    }
+    // 归属当前文件夹（folderId 已按 hash / 卡片所属文件夹解析好，编辑页也能正确绑定）
+    const currentFolderId = folderId;
 
     const newNode = {
       // 加入随机后缀，防止 Date.now() 在同一毫秒内生成相同 ID
@@ -1853,7 +1923,7 @@ window.openOutlineManagerGlobal = function () {
     selectedOutlineId = newNode.id;
 
     // 创建后立刻存盘
-    localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+    writeOutlines();
 
     renderManager();
     // 通知侧边栏和底层页面实时刷新
@@ -2127,7 +2197,7 @@ window.openOutlineManagerGlobal = function () {
                   });
 
                   // 1. 强行落盘
-                  localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+                  writeOutlines();
 
                   rangeMask.remove();
                   selectorMask.remove();
@@ -2534,7 +2604,7 @@ window.openOutlineManagerGlobal = function () {
           onClick: () => {
             const isAnyOpen = outlineData.some(n => n.showOnList);
             outlineData.forEach(n => { n.showOnList = !isAnyOpen; });
-            localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+            writeOutlines();
             renderManager();
             window.__renderedCardIds = null;
             for (let i = 0; i < localStorage.length; i++) {
@@ -2853,7 +2923,7 @@ window.openOutlineManagerGlobal = function () {
           outlineData = [...allNodes, ...orphanNodes];
 
           // 1. 强行落盘
-          localStorage.setItem('kg_custom_outlines', JSON.stringify(outlineData));
+          writeOutlines();
 
           // 2. 关闭弹窗
           msk.remove();
