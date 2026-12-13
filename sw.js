@@ -56,6 +56,7 @@ const SHELL = [
   './src/utils/pdfQuality.js',
   './src/utils/storageBudget.js',
   './src/utils/localFolder.js',
+  './src/utils/floatPanel.js',
   './src/utils/pasteClean.js',
   './src/ui/toast.js',
   './src/ui/confirm.js',

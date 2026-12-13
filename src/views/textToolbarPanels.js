@@ -2,6 +2,7 @@ import { el } from '../utils/dom.js';
 import { confirmBox } from '../ui/confirm.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
+import { refreshFloatingPanels } from '../utils/floatPanel.js';
 
 // ==================== 通用颜色收藏管理弹窗（顶层独立函数，原样搬运）====================
 function openGlobalFavColorManager() {
@@ -1152,22 +1153,9 @@ export function createPanelBuilders(api) {
     }));
 
     panel.appendChild(footer);
-    // 渲染完成后，强行计算并限制它的高度
-    setTimeout(() => {
-      const rect = panel.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.top;
-
-      // 如果下方空间不足以放下面板，就强制把面板往上顶，并开启内部滚动
-      if (rect.height > spaceBelow) {
-        panel.style.maxHeight = (spaceBelow - 20) + 'px';
-        panel.style.overflowY = 'auto';
-
-        // 如果还是太靠下，直接固定位置
-        if (rect.top > 100) {
-          panel.style.top = Math.max(10, window.innerHeight - rect.height - 20) + 'px';
-        }
-      }
-    }, 10);
+    // 内容重建后高度会变（收藏色块增减）：让统一摆放重新计算位置与可用高度，
+    // 避免面板越过底部操作栏或掉到键盘下面（见 src/utils/floatPanel.js）
+    refreshFloatingPanels();
   };
 
   // 收藏颜色管理器

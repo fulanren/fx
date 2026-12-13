@@ -113,7 +113,18 @@ async function doImportParse(file, mask) {
             onClick: async () => {
               if (selected.size === 0) { toastError('至少选一项'); return; }
               confirmMask.remove();
-              await doImportApply(zip, meta, Array.from(selected));
+              // 恢复前要不要备份，交给用户自己决定。
+              // 以前这里无条件调 quickBackup()，结果一点「确定恢复」就被拽去系统的「另存为」窗口，
+              // 像是被强制导出了一份包；现在改成三选一：先备份 / 直接恢复 / 取消。
+              const choice = await confirmBox({
+                title: '恢复前是否先备份当前数据？',
+                message: '安全合并模式一般不会丢数据。选择「先备份」会再弹出「另存为」窗口，把现有内容另存一份 zip 备用。',
+                confirmText: '先备份再恢复',
+                cancelText: '取消',
+                extra: { label: '直接恢复', value: 'skip' }
+              });
+              if (!choice) return;                       // 取消，什么都不做
+              await doImportApply(zip, meta, Array.from(selected), { backup: choice !== 'skip' });
             }
           })
         ])
@@ -127,20 +138,28 @@ async function doImportParse(file, mask) {
   }
 }
 
-async function doImportApply(zip, meta, selectedModules) {
+async function doImportApply(zip, meta, selectedModules, opts = {}) {
+  // 是否在导入前自动做一次全量备份：由调用方（恢复前询问框）决定，默认保留旧行为
+  const doBackup = opts.backup !== false;
   window.__importing = true;
   try {
-    // 0. 导入前自动全量备份：覆盖同名文件夹会改写原有记录，先留一份退路
-    try {
-      const { quickBackup } = await import('./settingsExport.js');
-      const bk = await quickBackup({ silent: true });
-      if (bk && bk.ok) {
-        toastSuccess('已在本机留存导入前备份，可在「设置 → 数据备份」一键恢复', { duration: 4000 });
-      } else {
-        toastError('自动备份失败，建议先手动「一键备份」再导入');
+    // 0. 导入前全量备份（可选）：覆盖同名文件夹会改写原有记录，先留一份退路
+    if (doBackup) {
+      let backupOk = false;
+      try {
+        const { quickBackup } = await import('./settingsExport.js');
+        const bk = await quickBackup({ silent: true });
+        backupOk = !!(bk && bk.ok);
+      } catch (e) {
+        console.warn('导入前自动备份失败', e);
       }
-    } catch (e) {
-      console.warn('导入前自动备份失败', e);
+      if (!backupOk) {
+        // 用户明确选了「先备份再恢复」，备份没成（多为在「另存为」里按了取消）就不能偷偷继续
+        window.__importing = false;
+        toastError('备份没有完成，已中止恢复（现有数据未改动）。若仍要恢复，请重新点「确定恢复」并选「直接恢复」。', { duration: 6000 });
+        return;
+      }
+      toastSuccess('已在本机留存导入前备份，可在「设置 → 数据备份」一键恢复', { duration: 4000 });
     }
 
     // 1. 取出当前所有的本地数据

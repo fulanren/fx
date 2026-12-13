@@ -12,6 +12,7 @@ import { isMobile } from '../utils/platform.js';
 import { audioRecorderModal, getAudiosForPoint, renderAudioList } from './audio.js';
 import { renderImageList } from './imageList.js';
 import { dbPut, dbAll, getImageCached } from '../db.js';
+import { placeFloatingPanel } from '../utils/floatPanel.js';
 import { createPanelBuilders } from './textToolbarPanels.js';
 import { createContentOps } from './textToolbarContent.js';
 import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from '../utils/pasteClean.js';
@@ -622,19 +623,10 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     // 平板：主动让编辑器失焦以收起软键盘，避免遮挡面板（选区已由 saveExplainRange 保存）
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     ctx.isPanelOpen = true;
-    const rect = btn.getBoundingClientRect();
     panel.style.display = 'flex'; panel.style.visibility = 'hidden'; panel.innerHTML = ''; htmlBuilder(panel);
-    const panelRect = panel.getBoundingClientRect();
-    const panelHeight = panelRect.height || 200;
-    // 软键盘弹出时 innerHeight 仍含键盘区，用 visualViewport 高度才不会被挡
-    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-    const spaceBelow = vh - rect.bottom;
-    let top = rect.bottom + 8;
-    if (spaceBelow < panelHeight && rect.top > panelHeight) top = rect.top - panelHeight - 8;
-    let left = rect.left;
-    if (left + 200 > window.innerWidth) left = window.innerWidth - 210;
-    panel.style.top = Math.max(10, top) + 'px';
-    panel.style.left = Math.max(10, left) + 'px';
+    // 统一摆放：避开底部操作栏（保存/退出那排）、按 visualViewport 计算键盘占用、
+    // 空间不足时压缩高度并内部滚动。详见 src/utils/floatPanel.js
+    placeFloatingPanel(panel, btn, { gap: 8, minSide: 170 });
     panel.style.visibility = 'visible';
   };
 

@@ -1414,3 +1414,84 @@ span[style*="color"] {
     text-decoration: underline !important;
   }
 }
+/* ============================================================
+   编辑页底部操作栏 + 浮动工具面板
+   ------------------------------------------------------------
+   1) .edit-footer 常驻在可视区底部（sticky），保存 / 退出永远点得到，
+      软键盘弹出、正文再长也不会把它顶出屏幕；
+   2) 浮动面板（字号 / 行距 / 颜色 / 符号 / 智能选择…）由
+      src/utils/floatPanel.js 统一摆放，会自动避开这块区域的上沿；
+   3) 纵向空间紧张时面板带 data-dense="1"，自动收紧内边距与按钮高度。
+   ============================================================ */
+.edit-footer {
+  position: sticky;
+  /* #view 有 16px 内边距，sticky 的贴边基准在这层内边距内侧，所以用 -16px 让它真正贴住屏幕底边 */
+  bottom: -16px;
+  z-index: 60;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  /* 抵消 #view 的 16px 内边距，让底栏贴满整条边；底部再让出安全区（刘海屏手势条） */
+  margin: 8px -16px -16px;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--card);
+  border-top: 1px solid rgba(0, 0, 0, .07);
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, .05);
+}
+
+/* 底栏里的状态文字（已保存 / 未保存）不要挤掉按钮 */
+.edit-footer>div:first-child {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+@media (max-width: 560px) {
+  .edit-footer {
+    gap: 6px;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+    margin: 8px -16px -16px;
+  }
+
+  .edit-footer .btn {
+    min-height: 34px;
+    font-size: 12.5px;
+    padding: 0 8px;
+    flex: 1 1 auto;
+  }
+
+  /* 状态文字退成窄条，把宽度让给按钮（放不下时按钮自然换行，不裁字） */
+  .edit-footer>div:first-child {
+    max-width: 30%;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* ---------- 浮动面板通用 ---------- */
+[data-float-panel] {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 空间紧张：收紧内边距 / 间距 / 按钮高度，多换一点可用内容区 */
+[data-float-panel][data-dense="1"] {
+  padding: 6px !important;
+  gap: 4px !important;
+}
+
+[data-float-panel][data-dense="1"] .btn {
+  min-height: 24px !important;
+  font-size: 11.5px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* 直接 Ctrl+P 打印编辑页时不要把操作栏印上去 */
+@media print {
+  .edit-footer {
+    display: none !important;
+  }
+}

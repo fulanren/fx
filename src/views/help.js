@@ -377,10 +377,11 @@ export function renderHelp() {
       </tbody>
     </table>
     <div style="margin-top: 8px; color: var(--danger); font-size: 12px; font-weight: bold;">💡 小提示：所有的格式操作，系统都会自动记住当前正在操作的是「内容区」还是「解释区」，绝对不会串台。</div>
+    <div style="margin-top: 8px;"><b>👉 手机上键盘挡住按钮怎么办？</b><br>底部「图/PDF、删除该卡片、退出、保存」这一排是<b>固定在屏幕底部</b>的，软键盘弹起来也留在键盘上方，不会跟着正文滚走；而工具栏弹出的各种面板（字号、行距、颜色、符号、公式、智能选择…）会自动避开这一排——下方放不下就往上翻、还放不下就压缩高度在面板内部滚动，<b>绝不会再压住保存按钮</b>。</div>
   `));
 
   container.appendChild(createSection('🔄 14. 如何安全更新至最新版本（保证数据不丢失）', `
-    <div style="margin-bottom: 10px;"><b>核心结论：</b><br>你的文件夹树和卡片全部存在浏览器的 <b>localStorage</b>（<code>kg_tasks</code>、<code>kg_points</code> 等键）里；而 <code>resourceOverview.js</code>、<code>help.js</code> 只是逻辑代码。<b>换代码 = 只换“怎么读数据”，不动“数据本身”</b>，所以正常更新不会丢数据。</div>
+    <div style="margin-bottom: 10px;"><b>核心结论：</b><br>你的文件夹树和卡片正文存在浏览器的 <b>IndexedDB</b>（<code>kaogong_db</code> 的 <code>cards</code> 分区，旧版本存放在 <code>localStorage</code>，启动时会自动迁移）；而 <code>resourceOverview.js</code>、<code>help.js</code> 只是逻辑代码。<b>换代码 = 只换“怎么读数据”，不动“数据本身”</b>，所以正常更新不会丢数据。</div>
     <div style="margin-bottom: 8px; color: var(--danger);"><b>⚠️ 真正会丢数据的是这几件事，更新时务必绕开：</b></div>
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px;">
       <thead><tr style="background: rgba(239,71,111,.08);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">危险操作</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 5px 6px; text-align: left;">为什么危险</th></tr></thead>
