@@ -300,6 +300,32 @@ async function boot() {
   initShortcuts();
   initSidebar();
 
+  // ===== 弹窗遮罩跟随「可见视口」=====
+  // 手机上地址栏/底部工具栏会盖掉布局视口的一部分，position:fixed + inset:0 铺的是布局视口，
+  // 弹窗按它居中就会整体偏下（底部几乎贴边）。CSS 已改用 100dvh，这里再用 visualViewport 兜底，
+  // 兼容不认 dvh 的旧 WebView，也顺手处理键盘弹出后弹窗被挡住的情况。
+  (function syncConfirmMaskHeight() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const apply = (mask) => {
+      if (!mask || !mask.classList || !mask.classList.contains('confirm-mask')) return;
+      const h = Math.round(vv.height);
+      if (h > 0 && mask.style.height !== h + 'px') mask.style.height = h + 'px';
+    };
+    const applyAll = () => document.querySelectorAll('.confirm-mask').forEach(apply);
+    vv.addEventListener('resize', applyAll);
+    vv.addEventListener('scroll', applyAll);
+    // 新插入的遮罩也要同步（弹窗都是 body 下动态加的）
+    new MutationObserver((muts) => {
+      muts.forEach(m => m.addedNodes && m.addedNodes.forEach(n => {
+        if (n.nodeType !== 1) return;
+        if (n.classList && n.classList.contains('confirm-mask')) apply(n);
+        else if (n.querySelectorAll) n.querySelectorAll('.confirm-mask').forEach(apply);
+      }));
+    }).observe(document.body, { childList: true, subtree: true });
+    applyAll();
+  })();
+
   window.addEventListener('resize', () => {
     if (location.hash === '' || location.hash === '#/') renderSidebar();
   });
@@ -2626,7 +2652,11 @@ window.openOutlineManagerGlobal = function () {
     ]));
 
     const listContainer = el('div', {
-      style: { maxHeight: '400px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px', marginBottom: '8px', padding: '0' }
+      style: {
+        // 矮屏（手机可见区 ~650px）不要硬顶 400px，否则底部「全选/确认并保存」被顶出屏幕
+        maxHeight: 'min(400px, calc(100dvh - 200px))',
+        overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px', marginBottom: '8px', padding: '0'
+      }
     });
 
     const renderTree = (parentId, depth = 0) => {
