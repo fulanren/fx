@@ -1,6 +1,8 @@
 import { uuid } from './utils/id.js';
 import { now, addDays, todayStart, isDue } from './utils/date.js';
 import { dbAll, dbDelete } from './db.js';
+// 卡片/文件夹/章节正文改由 IndexedDB 承载（localStorage 只有 5~10MB，几千张卡片就写满）
+import { CARD_KEYS, isCardKey, getCardArray, setCardArray, cardStoreReady, cardRevision, flushCardStore } from './cardStore.js';
 
 // 回收站自动清理入口，由 main.js 在 boot 阶段调用
 export function autoCleanRecycleBin() {
@@ -36,10 +38,21 @@ const K = {
 };
 
 function read(key) {
+  if (cardStoreReady() && isCardKey(key)) {
+    const arr = getCardArray(key);
+    if (arr) return arr;
+  }
   try { return JSON.parse(localStorage.getItem(key) || '[]'); }
   catch { return []; }
 }
 function write(key, val) {
+  // 卡片类键：内存 + IndexedDB（不受 localStorage 5MB 限制，失败会弹提示）
+  if (cardStoreReady() && isCardKey(key)) {
+    setCardArray(key, val);
+    setSaveStatus('saved');
+    scheduleLocalMirror();
+    return true;
+  }
   try {
     localStorage.setItem(key, JSON.stringify(val));
     setSaveStatus('saved');
@@ -107,10 +120,21 @@ async function localMirrorTick() {
     const snap = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('kg_')) snap[k] = localStorage.getItem(k);
+      if (!k || !k.startsWith('kg_')) continue;
+      if (CARD_KEYS.includes(k)) continue;   // 卡片走版本号，不参与上面的序列化
+      snap[k] = localStorage.getItem(k);
     }
-    const sig = JSON.stringify(snap);
+    // 签名用「卡片版本号 + 其它键的 JSON」：几万张卡片时不必把几十 MB 全序列化一遍
+    const sig = cardRevision() + '|' + JSON.stringify(snap);
     if (sig === lastMirrorSig) return;
+    // 卡片三键已搬到 IndexedDB，localStorage 里可能已删掉；从门面同步取，
+    // 保证「卡片数据.json」这份兜底快照仍然是全量
+    CARD_KEYS.forEach(k => {
+      try {
+        const v = localStorage.getItem(k);
+        if (typeof v === 'string') snap[k] = v;
+      } catch (e) { }
+    });
     const ok = await _lfMirror.writeLocalJson(CARD_MIRROR_FILE, {
       version: 1, savedAt: Date.now(), data: snap
     });
@@ -188,7 +212,7 @@ export function flushNow() {
   for (const [k, v] of pending) { write(k, v); notify(k, v); }
   pending.clear();
 }
-export function flushAll() { flushNow(); }
+export function flushAll() { flushNow(); flushCardStore().catch(() => { }); }
 
 const listeners = [];
 function notify(key, val) { listeners.forEach(fn => fn(key, val)); }
@@ -499,6 +523,18 @@ export function purgeRecycle(id) {
   const bin = read(K.recycle);
   const item = bin.find(x => x.id === id);
   write(K.recycle, bin.filter(x => x.id !== id));
+
+  // 彻底删除一张卡片：回收站条目删掉后，那条软删记录也要从 kg_points 里真正移除。
+  // 否则它永远留在数组里（界面看不见），几万张规模下白占体积，还会被一起导出。
+  if (item && item.type === 'point' && item.payload && item.payload.id) {
+    const pid = item.payload.id;
+    const list = read(K.points);
+    const next = list.filter(p => p.id !== pid);
+    if (next.length !== list.length) {
+      write(K.points, next);
+      if (typeof cleanOutlinesForDeletedPoints === 'function') cleanOutlinesForDeletedPoints([pid]);
+    }
+  }
 
   // 彻底删除文件夹/章节条目时，连带物理删除里面已软删的卡片，避免留下看不到、占空间的孤儿
   if (item && item.payload && (item.type === 'task' || item.type === 'chapter')) {

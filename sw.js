@@ -7,8 +7,8 @@
  *   activate 删除旧版本缓存并立即接管已打开页面
  *   fetch    导航 NetworkFirst（断网回落 index.html）
  *            应用代码/样式（src/ assets/）NetworkFirst：改了立即生效，断网回落缓存
- *            vendor / 字体 / wasm / 语言包 CacheFirst（体量大、很少变）
- *            跨源残留请求 Stale-While-Revalidate
+ *            字体 / wasm / 语言包 CacheFirst（体量大、很少变）
+ *            跨源第三方库（CDN）与残留请求 Stale-While-Revalidate
  *            非 GET 一律放行
  *
  * 三条硬规矩
@@ -20,7 +20,11 @@
  *      （这是"明明改了却没生效"的第一嫌疑）。
  * ============================================================ */
 
-const VERSION = 'v2';                  // v2：跨源缓存去重 + 条目上限收紧，activate 会清掉 v1 的旧缓存（释放 70MB+）
+/* 缓存版本号：缓存名由它派生（kg-shell-vN / kg-runtime-vN）。
+ * 规则：改了任何 JS/CSS 就把 N 加一号，新 SW 接管时 activate 会自动删掉旧缓存。
+ * 注意回退：从高版本改回小号（例如 v3→v1）时，如果老机器上还留着同名的 kg-shell-v1，
+ * 可能命中其中过期条目 —— 装完硬刷新一次（Ctrl+Shift+R）即可清掉。 */
+const VERSION = 'v1';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 200;               // 运行时缓存条目上限，超出按先进先出清
@@ -39,6 +43,7 @@ const SHELL = [
   './src/main.js',
   './src/router.js',
   './src/store.js',
+  './src/cardStore.js',
   './src/db.js',
   './src/autosave.js',
   './src/migrate.js',
@@ -73,18 +78,10 @@ const SHELL = [
   './src/ui/attachmentModal.js',
   './src/utils/searchEngine.js',
 
-  /* 第三方库：只预缓存"没它就白屏"的这几个 */
-  './vendor/pdfjs/pdf.min.js',
-  './vendor/pdfjs/pdf.worker.min.js',
-  './vendor/pdf-lib/pdf-lib.min.js',
-  './vendor/jszip/jszip.min.js',
-  './vendor/katex/katex.min.js',
-  './vendor/katex/katex.min.css',
-  './vendor/jspdf/jspdf.umd.min.js',
-  './vendor/html2canvas/html2canvas.min.js',
-  './vendor/html2pdf/html2pdf.bundle.min.js',
-  './vendor/html-docx/html-docx.js',
-  './vendor/mammoth/mammoth.browser.min.js',
+  /* 第三方库不再进预缓存清单：全部改走 CDN（见 src/utils/deps.js 与 index.html 的 <script>），
+   * 首次联网使用时由下面 fetch 的第 2 条规则（跨源 Stale-While-Revalidate，兼容 opaque 响应）
+   * 自动落进 kg-runtime，之后断网照样可用。这里原来那 11 条 ./vendor/* 指向的目录已不存在，
+   * 每次 install 都是 404 被 catch 跳过，纯属噪音，已移除。 */
 
   /* ==== 由 sw_check.py 自动补齐 ==== */
   './src/ui/colorPicker.js',
@@ -131,6 +128,20 @@ const SHELL = [
   './src/views/textToolbar.js',
   './src/views/textToolbarContent.js',
   './src/views/textToolbarPanels.js',
+
+  /* ==== 静态依赖闭包（断网必修）====
+   * 下面 5 个是被已预缓存页面「静态 import」的：chapter.js → chapterCard/chapterReview，
+   * editPoint.js → linkBtn，settings/settingsExport/settingsImport → richtext/richimg。
+   * 缺了它们不是"某个功能用不了"，而是断网点进这些页直接模块解析失败、整页白屏。 */
+  './src/views/chapterCard.js',      // 卡片列表（149 KB，卡片页主体）
+  './src/views/chapterReview.js',    // 复习模式（61 KB）
+  './src/views/linkBtn.js',          // 卡片内链接按钮
+  './src/utils/richtext.js',         // 富文本 ↔ Markdown（导出/导入/设置都在用）
+  './src/utils/richimg.js',          // 解析里的图片转 objectURL
+
+  /* ==== 高频动态页 ==== */
+  './src/utils/outlineStore.js',     // PDF 大纲/书签：导入导出时动态引用，失败会被 catch 吞掉，断网会静默丢大纲
+  './src/ui/dataDoctor.js',          // 设置里的「🩺 数据体检」
 
   /* tesseract 的 core wasm（约 3.9MB）与中英文语言包（约 4.6MB）故意不预缓存：
    * 它们只在第一次用 OCR 时才需要，交给下面的 CacheFirst 在联网期间自动落盘即可。

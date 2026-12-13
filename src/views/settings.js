@@ -1016,6 +1016,8 @@ async function openStorageBreakdown() {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
+      // 卡片/文件夹/章节正文已搬到 IndexedDB（下面 kv 分区单独统计），别重复计
+      if (k === 'kg_points' || k === 'kg_tasks' || k === 'kg_chapters') continue;
       const v = localStorage.getItem(k) || '';
       lsBytes += (k.length + v.length) * 2;
     }
@@ -1023,6 +1025,8 @@ async function openStorageBreakdown() {
   add('卡片/设置文本', lsBytes, 'localStorage');
 
   const specs = [
+    ['cards', '卡片数据（IndexedDB）', '一张卡片一条记录：改一张只写这一条，不再整库重写'],
+    ['kv', '元数据（kv）', '迁移标记与统计，几 KB'],
     ['images', '图片与标注', '原图 + 标注合成图（已转 JPEG）'],
     ['pdfs', 'PDF 本体', '未绑定本地文件夹时保存在浏览器里'],
     ['attachments', '附件', ''],
@@ -1033,6 +1037,7 @@ async function openStorageBreakdown() {
     ['backups', '自动备份', '最近一次全量 zip'],
     ['versions', '版本快照', ''],
   ];
+  let idbBytes = 0;   // 本页能逐条读出来的 IndexedDB 体积（不含未回收旧页）
   for (const [storeName, label, hint] of specs) {
     try {
       const list = await dbAllRaw(storeName);
@@ -1042,12 +1047,21 @@ async function openStorageBreakdown() {
         bytes += estimateRecordBytes(r);
         if (r.localFile) localCount++;
       });
+      idbBytes += bytes;
       if (localCount > 0) add(label, bytes, `${localCount} 份 PDF 已存本地文件夹，仅余元数据`);
       else add(label, bytes, hint);
     } catch (e) { }
   }
 
   const info = await getStorageInfo();
+
+  // 浏览器自报分项（Chrome 121+）：indexedDB 的真实占用含「未回收的旧页」，和本页可读出的量对照看
+  let idbReal = 0;
+  try {
+    const est = await navigator.storage.estimate();
+    const d = est && est.usageDetails;
+    if (d) idbReal = Number(d.indexedDB || 0);
+  } catch (e) { }
 
   // 离线缓存单独量：Cache Storage 里到底装了多少，不再靠减法猜
   let cache = { total: 0, parts: [] };
@@ -1068,7 +1082,14 @@ async function openStorageBreakdown() {
   const residual = (info ? info.usage : 0) - accounted;
   // 只把「明显说不清」的差额单列，2MB 以内视为统计误差
   if (residual > 2 * 1024 * 1024) {
-    add('未归类（浏览器未回收）', residual, '已删除但浏览器还没还回去的旧数据（反复改图片/标注会留下）；点上面的「🗜 压缩回收」可真正释放');
+    let hint = '已删除但浏览器还没还回去的旧数据（反复改图片/标注会留下）；点上面的「🧹 清理废弃数据」可真正释放';
+    if (idbReal > 0) {
+      const gap = Math.max(0, idbReal - idbBytes);
+      hint = gap >= residual * 0.6
+        ? `浏览器自报 IndexedDB ${formatBytes(idbReal)} · 本页可读出 ${formatBytes(idbBytes)} · 差 ${formatBytes(gap)} 是库内未回收的旧页 → 点「🧹 清理废弃数据」释放`
+        : `浏览器自报 IndexedDB 仅 ${formatBytes(idbReal)}（本页可读出 ${formatBytes(idbBytes)}），差额不在这个库，多半是其它库/旧版本残留 → F12 跑 kgStorageReport() 定位`;
+    }
+    add('未归类（浏览器未回收）', residual, hint);
   }
 
   rows.sort((a, b) => b.bytes - a.bytes);

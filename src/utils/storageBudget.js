@@ -92,7 +92,8 @@ export async function cacheStats() {
       const cache = await caches.open(name);
       const reqs = await cache.keys();
       let bytes = 0;
-      let blobProbe = 0;      // 兜底读 blob 的次数上限，避免大缓存把页面卡住
+      let blobProbe = 0;      // 兜底读 blob 的次数上限，避免超大缓存把页面卡住
+      let unmeasured = 0;
       for (const req of reqs) {
         try {
           const res = await cache.match(req);
@@ -102,13 +103,15 @@ export async function cacheStats() {
             bytes += len;
             continue;
           }
-          if (blobProbe >= 60) continue;
+          // 没有 content-length 就必须读 blob 才知道大小；上限放宽到 400 条，
+          // 否则 sanity 里那些没带长度的条目会被当成 0，总量严重低估
+          if (blobProbe >= 400) { unmeasured++; continue; }
           blobProbe++;
           const blob = await res.clone().blob();
           bytes += blob.size || 0;
-        } catch (e) { }
+        } catch (e) { unmeasured++; }
       }
-      if (bytes > 0) parts.push({ name, bytes, entries: reqs.length });
+      if (bytes > 0) parts.push({ name, bytes, entries: reqs.length, unmeasured });
       total += bytes;
     }
   } catch (e) { }
@@ -194,6 +197,7 @@ export async function storageReport() {
   try {
     const names = await caches.keys();
     const big = [];
+    let cacheSum = 0, unmeasured = 0;
     for (const name of names) {
       const cache = await caches.open(name);
       const reqs = await cache.keys();
@@ -206,13 +210,28 @@ export async function storageReport() {
           if (!res) continue;
           const len = parseInt(res.headers.get('content-length') || '', 10);
           if (Number.isFinite(len) && len > 0) size = len;
-          else if (probe < 80) { probe++; size = (await res.clone().blob()).size || 0; }
-        } catch (e) { }
-        bytes += size;
-        big.push({ name, url: req.url, size });
+          else if (probe < 400) { probe++; size = (await res.clone().blob()).size || 0; }
+          else { size = -1; unmeasured++; }   // -1 = 读不出大小，下面单独提示
+        } catch (e) { unmeasured++; }
+        bytes += Math.max(0, size);
+        big.push({ name, url: req.url, size: Math.max(0, size) });
       }
       lines.push(`${name.padEnd(18)} ${formatBytes(bytes).padStart(9)}  ${reqs.length} 条`);
+      cacheSum += bytes;
     }
+    // 和浏览器自报的 usageDetails.caches 对照：差出来的部分就是「已删除未回收」的空间
+    try {
+      const est = await navigator.storage.estimate();
+      const reported = Number((est && est.usageDetails && est.usageDetails.caches) || 0);
+      if (reported > 0) {
+        const gap = reported - cacheSum;
+        lines.push(`\n合计：本页可读出 ${formatBytes(cacheSum)} / 浏览器自报 caches ${formatBytes(reported)}` +
+          (gap > 1024 * 1024
+            ? ` → 差 ${formatBytes(gap)} 是「已删除未回收」的旧缓存页，删缓存或 Clear site data 才会真正还回去`
+            : '（基本一致）'));
+      }
+      if (unmeasured > 0) lines.push(`有 ${unmeasured} 条读不出大小，合计值会偏低`);
+    } catch (e) { }
     big.sort((a, b) => b.size - a.size);
     lines.push('\n单文件 Top 15：');
     big.slice(0, 15).forEach((it, i) => {

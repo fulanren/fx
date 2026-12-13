@@ -1,5 +1,5 @@
 ﻿const DB_NAME = 'kaogong_db';
-const DB_VERSION = 5;
+const DB_VERSION = 7;   // v7：卡片从 kv 的「整数组一条记录」改成 cards 的「一张卡片一条记录」
 let dbPromise = null;
 
 // ---- 存储后端适配：本地文件夹（桌面） + 写入前预算检查 ----
@@ -50,15 +50,33 @@ export function openDB() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
-      ['images', 'patterns', 'audios', 'audio_chunks', 'ocr_cache', 'backups', 'attachments', 'versions', 'local_folder_handle'].forEach(name => {
+      // kv：应用级大对象（卡片/文件夹/章节正文），从 localStorage 搬来，避免 5MB 限制
+      ['images', 'patterns', 'audios', 'audio_chunks', 'ocr_cache', 'backups', 'attachments', 'versions', 'local_folder_handle', 'kv'].forEach(name => {
         if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
       });
       if (!db.objectStoreNames.contains('pdfs')) {
         db.createObjectStore('pdfs', { keyPath: 'id' });
       }
+      // v7：卡片按 id 分条存。改写一张卡片只写一条记录（几百字节），
+      // 不再把整个数组结构化克隆重写一遍（几万张时每次保存要几百 ms）
+      if (!db.objectStoreNames.contains('cards')) {
+        const os = db.createObjectStore('cards', { keyPath: 'id' });
+        os.createIndex('kind', 'kind', { unique: false });
+      } else {
+        const os = e.target.transaction.objectStore('cards');
+        if (!os.indexNames.contains('kind')) os.createIndex('kind', 'kind', { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    // 版本升级时若还有旧标签页占着数据库，浏览器会阻塞升级。这里给个提示，
+    // 不 reject：用户关掉旧标签页后升级会自动继续，不必重刷。
+    req.onblocked = () => {
+      console.warn('[db] 数据库升级被其它标签页阻塞');
+      import('./ui/toast.js').then(t => {
+        t.toastError('还有其它标签页开着旧版本，正在等待它关闭以完成存储升级（关闭后自动继续）', { duration: 12000 });
+      }).catch(() => { });
+    };
   });
   return dbPromise;
 }
@@ -70,6 +88,56 @@ export async function dbPut(store, value) {
     const tx = db.transaction(store, 'readwrite');
     const r = tx.objectStore(store).put(v);
     r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+
+/** 批量写：单事务提交，几百条一起落盘比逐条 dbPut 快一个数量级 */
+export async function dbBulkPut(store, rows) {
+  if (!rows || !rows.length) return 0;
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    const os = tx.objectStore(store);
+    rows.forEach(r => { try { os.put(r); } catch (e) { } });
+    tx.oncomplete = () => res(rows.length);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('批量写入被中止'));
+  });
+}
+
+/** 批量删：同样走一个事务 */
+export async function dbDeleteMany(store, keys) {
+  if (!keys || !keys.length) return 0;
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    const os = tx.objectStore(store);
+    keys.forEach(k => { try { os.delete(k); } catch (e) { } });
+    tx.oncomplete = () => res(keys.length);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('批量删除被中止'));
+  });
+}
+
+/** 按索引取一批（cards 按 kind 取某一类卡片） */
+export async function dbAllByIndex(store, indexName, key) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).index(indexName).getAll(key);
+    r.onsuccess = () => res(r.result || []);
+    r.onerror = () => rej(r.error);
+  });
+}
+
+/** 按索引计数（迁移后校验条数用，不读记录本体） */
+export async function dbCountByIndex(store, indexName, key) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).index(indexName).count(key);
+    r.onsuccess = () => res(r.result || 0);
     r.onerror = () => rej(r.error);
   });
 }
@@ -167,6 +235,13 @@ export async function storageSelfCheck() {
  * 注意：必须关掉其它标签页，否则删库会被阻塞。
  */
 export async function compactDatabase() {
+  // 先把内存里防抖未落库的卡片数据刷进 IndexedDB，否则读出来的是一份旧快照，
+  // 重建 + 刷新之后这几秒内的修改就白丢了
+  try {
+    const cs = await import('./cardStore.js');
+    if (cs.flushCardStore) await cs.flushCardStore();
+  } catch (e) { }
+
   const db = await openDB();
   const names = [...db.objectStoreNames];
   const dump = {};
@@ -208,6 +283,21 @@ export async function compactDatabase() {
       tx.onerror = () => rej(tx.error);
     });
     restored += rows.length;
+  }
+  // 卡片正文现在只存在这里，条数对不上必须显式报错，让用户去「本地文件夹 / 备份」恢复
+  const kvWant = (dump['kv'] || []).length;
+  if (kvWant) {
+    const kvGot = (await dbAllRaw('kv')).length;
+    if (kvGot !== kvWant) {
+      throw new Error(`重写后元数据条数不一致（${kvGot}/${kvWant}），请用本地文件夹的「卡片数据.json」或备份恢复`);
+    }
+  }
+  const cardWant = (dump['cards'] || []).length;
+  if (cardWant) {
+    const cardGot = (await dbAllRaw('cards')).length;
+    if (cardGot !== cardWant) {
+      throw new Error(`重写后卡片记录数不一致（${cardGot}/${cardWant}），请用本地文件夹的「卡片数据.json」或备份恢复`);
+    }
   }
   return { total, restored };
 }

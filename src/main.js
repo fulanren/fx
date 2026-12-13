@@ -54,6 +54,15 @@ window.addEventListener('error', (e) => {
 });
 
 async function boot() {
+  // 0. 卡片/文件夹/章节正文已搬到 IndexedDB（localStorage 只有 5~10MB）：
+  //    必须先把数据灌进内存再跑迁移，否则后面的 migrate() 会读到空数组
+  try {
+    const { hydrateCardStore } = await import('./cardStore.js');
+    const r = await hydrateCardStore();
+    if (r && r.migrated) console.log(`[cardStore] 已迁移 ${r.migrated} 条到 IndexedDB`);
+    if (r && r.error) toastError('卡片数据初始化失败，已退回 localStorage：' + ((r.error && r.error.message) || r.error));
+  } catch (e) { console.warn('[cardStore] hydrate 失败', e); }
+
   // 1. 基础数据迁移与清理
   migrate();
   // 章节层 → 子文件夹（一次性；跑完 kg_chapters 恒为空，系统只剩「文件夹 + 卡片」）
@@ -1077,34 +1086,24 @@ boot().catch(e => {
 })();
 
 // ============ 每日数据自动快照机制 ============
-function autoSnapshot() {
+async function autoSnapshot() {
   const today = new Date().toISOString().split('T')[0];
   const lastSnap = localStorage.getItem('kg_last_snapshot');
-
-  if (lastSnap !== today) {
-    try {
-      const snapshotData = {
-        tasks: JSON.parse(localStorage.getItem('kg_tasks') || '[]'),
-        chapters: JSON.parse(localStorage.getItem('kg_chapters') || '[]'),
-        points: JSON.parse(localStorage.getItem('kg_points') || '[]'),
-        timestamp: new Date().toISOString()
-      };
-
-      localStorage.setItem(`kg_snapshot_${today}`, JSON.stringify(snapshotData));
-      localStorage.setItem('kg_last_snapshot', today);
-      // 清理 3 天前的旧快照
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (key.startsWith('kg_snapshot_')) {
-          const dateStr = key.replace('kg_snapshot_', '');
-          const snapDate = new Date(dateStr);
-          if (!isNaN(snapDate) && (new Date() - snapDate) > 3 * 86400000) {
-            localStorage.removeItem(key);
-          }
-        }
-      }
-    } catch (e) {
-    }
+  if (lastSnap === today) return;
+  try {
+    // 快照改存 IndexedDB（backups 分区，只留最近一份）：
+    // 以前是写 kg_snapshot_<日期> 到 localStorage，几万张卡片一份就几十 MB，
+    // 会直接把 localStorage 顶爆，而且这些键没有任何读取方。
+    const snapshotData = {
+      tasks: JSON.parse(localStorage.getItem('kg_tasks') || '[]'),
+      chapters: JSON.parse(localStorage.getItem('kg_chapters') || '[]'),
+      points: JSON.parse(localStorage.getItem('kg_points') || '[]'),
+      timestamp: new Date().toISOString()
+    };
+    await dbPut('backups', { id: 'snap_latest', at: Date.now(), data: snapshotData });
+    localStorage.setItem('kg_last_snapshot', today);
+  } catch (e) {
+    console.warn('[snapshot] 每日快照失败：', e && e.message);
   }
 }
 
