@@ -3,13 +3,13 @@
  * ============================================================
  * 解决「输入框 / 工具面板 / 底部操作栏」三者互相压住的问题：
  *
- *  1. 软键盘弹出时 window.innerHeight 仍包含键盘区，面板按它定位会掉到键盘下面
- *     或被顶出屏幕 → 改用 visualViewport（含 offsetTop 换算）。
- *  2. 面板向下展开时盖住底部操作栏（图/PDF、删除该卡片、退出、保存），按钮点不到
- *     → 自动识别底部禁区（.edit-footer / [data-float-avoid]），面板最多铺到它上沿。
- *  3. 纵向空间不足时不再让面板溢出屏幕，而是压缩高度 + 内部滚动；
- *     空间特别紧时给面板打上 data-dense，样式自动收紧内边距与按钮高度。
- *  4. 键盘弹起/收起、旋转屏幕、页面（#view）滚动后位置会失效
+ *  1. 位置基准一律用**布局视口**（window.innerHeight）：工具面板打开前会 blur
+ *     主动收软键盘，visualViewport 高度要 200~300ms 才稳定；跟它算，面板会先矮
+ *     后高、先上后下抽一下 —— 用户反馈的「打开闪一下」就是它。
+ *  2. 面板可以压住底部保存栏（用户明确要求）：不再识别 .edit-footer 禁区。
+ *  3. **不再压缩高度 + 内部滚动**：只有「面板比整屏还高」这种真放不下的情况才钳制。
+ *     下方空间不够时整体上移（宁可盖住工具栏 / 保存栏，也不给滚动框）。
+ *  4. 旋转屏幕、页面（#view）滚动、面板内容异步变高后位置会失效
  *     → 统一监听并重新摆放；面板被移除后自动从注册表里清掉。
  *
  * 用法：
@@ -19,13 +19,21 @@
 
 const GAP = 8;          // 面板与锚点 / 屏幕边缘的最小间距
 const MIN_SIDE = 180;   // 某一侧至少能放下这么多像素，才值得往那一侧展开
-const MIN_HEIGHT = 88;  // 极限高度：再紧也要留出这么多（超出部分内部滚动）
 
 const registry = new Set();
 let listening = false;
 let rafId = 0;
 
-/** 可见视口（软键盘弹出后 visualViewport 会缩水，窗口尺寸不会） */
+/** 布局视口：fixed 元素的定位基准。刻意不看 visualViewport（原因见文件头） */
+export function layoutViewport() {
+  return {
+    top: 0, left: 0,
+    width: window.innerWidth, height: window.innerHeight,
+    right: window.innerWidth, bottom: window.innerHeight
+  };
+}
+
+/** 可见视口（仅供需要键盘感知的调用方取用，摆放本身不再依赖它） */
 export function viewportRect() {
   const vv = window.visualViewport;
   if (vv && vv.height) {
@@ -45,19 +53,9 @@ export function viewportRect() {
   };
 }
 
-/** 面板能铺到的最低位置：屏幕底边，或者底部操作栏的上沿（取更靠上的那个） */
-function lowerLimit(anchorRect, vp, opts) {
-  let limit = vp.bottom - opts.gap;
-  if (!opts.avoid) return limit;
-  let nodes = [];
-  try { nodes = document.querySelectorAll(opts.avoid); } catch (e) { return limit; }
-  nodes.forEach(node => {
-    const r = node.getBoundingClientRect();
-    if (r.height <= 0) return;
-    // 只在「禁区位于锚点下方」时才算数，避免误伤锚点上方的元素
-    if (r.top >= anchorRect.bottom - 1) limit = Math.min(limit, r.top - opts.gap);
-  });
-  return limit;
+/** 面板能铺到的最低位置：屏幕底边（保存栏不再算禁区，允许被压住） */
+function lowerLimit(vp, opts) {
+  return vp.bottom - opts.gap;
 }
 
 function compute(item) {
@@ -72,7 +70,7 @@ function compute(item) {
   const a = node.getBoundingClientRect();
   if (a.width === 0 && a.height === 0) return;                   // 锚点不可见
 
-  const vp = viewportRect();
+  const vp = layoutViewport();
   const gap = opts.gap;
 
   // ---------- 1. 宽度：不超出视口 ----------
@@ -80,60 +78,53 @@ function compute(item) {
   if (opts.width) panel.style.width = Math.min(opts.width, maxW) + 'px';
   else if (panel.offsetWidth > maxW + 0.5) panel.style.width = maxW + 'px';
 
-  // ---------- 2. 可用纵向区间 ----------
+  // ---------- 2. 可用纵向区间 + 自然高度 ----------
   const limitTop = vp.top + gap;
-  const limitBottom = lowerLimit(a, vp, opts);
-
-  // ---------- 3. 量自然高度 ----------
+  const limitBottom = lowerLimit(vp, opts);
   // 用 scrollHeight 而不是“先把 maxHeight 清掉再量”：不用改动渲染盒子就不会触发
   // ResizeObserver 重入，也不会在滚动时反复强制重排（滚动事件很密）。
   const natural0 = Math.max(panel.scrollHeight, panel.offsetHeight) || 0;
   if (!natural0) return;
 
-  // ---------- 4. 选边：优先下方（像下拉菜单，不挡正在看的内容） ----------
-  const below = limitBottom - (a.bottom + gap);
-  const above = (a.top - gap) - limitTop;
+  // ---------- 3. 选边：优先下方（像下拉菜单，不挡正在看的内容） ----------
+  const belowRoom = limitBottom - (a.bottom + gap);            // 到屏幕底的空间（保存栏不再扣）
+  const aboveRoom = (a.top - gap) - limitTop;
   const need = Math.min(natural0, opts.minSide);
 
   let useBelow;
-  if (opts.prefer === 'above') {
-    useBelow = above >= need ? false : (below >= need);
+  if (opts.side === 'below') {
+    // 用户明确要求：工具面板只往下展开。只有按钮已经贴在屏幕最底（下面不足 40px）
+    // 才被迫翻上 —— 否则一律至少在按钮下方起头，放不下就整体上移（见第 5 步）。
+    useBelow = belowRoom >= 40;
+  } else if (opts.prefer === 'above') {
+    useBelow = aboveRoom >= need ? false : (belowRoom >= need);
   } else {
-    useBelow = below >= need ? true : (above >= need ? false : below >= above);
+    useBelow = belowRoom >= need ? true : (aboveRoom >= need ? false : belowRoom >= aboveRoom);
   }
 
-  // ---------- 5. 是否收紧样式 + 高度钳制 ----------
-  const avail = Math.max(MIN_HEIGHT, useBelow ? below : above);
-
-  // 「收紧」只看可用空间，不看内容高度：否则 收紧→变矮→不变矮就松→又长高 会来回跳。
-  // 切换后内容高度会变，需要重新量一次再算钳制。
-  const wantDense = avail < 340;
-  let natural = natural0;
-  if (wantDense !== (panel.dataset.dense === '1')) {
-    if (wantDense) panel.dataset.dense = '1';
-    else delete panel.dataset.dense;
-    natural = Math.max(panel.scrollHeight, panel.offsetHeight) || natural0;
-  }
-
-  // 只在真的放不下时才写 maxHeight：一旦给一个“刚好够”的值，面板后续被填充内容时
-  // 盒子长不高、ResizeObserver 也就不响，会卡在一个很矮的滚动条里。
-  const clamp = natural > avail + 1;
-  const height = Math.round(clamp ? avail : natural);
-  const maxH = clamp ? height + 'px' : 'none';
+  // ---------- 4. 高度：不再压缩、不再内部滚动 ----------
+  // 用户要求「面板可以压住保存，不想要滚动框」。这里平时一律 max-height:none；
+  // 只有面板比整屏还高（真的没法同时显示）才钳制 —— 那时滚动是唯一出路。
+  // 也不再按可用空间切 data-dense：尺寸一变就会在屏幕上跳一下，正是“打开闪一下”的来源。
+  const screenRoom = vp.height - gap * 2;
+  const clamp = natural0 > screenRoom + 1;
+  const maxH = clamp ? Math.round(screenRoom) + 'px' : 'none';
   if (panel.style.maxHeight !== maxH) panel.style.maxHeight = maxH;
   const wantOverflow = clamp ? 'auto' : 'visible';
   if (panel.style.overflowY !== wantOverflow) panel.style.overflowY = wantOverflow;
+  // 被压矮（内容要内部滚动）时打个标记：面板里的【⇩ 内联展开】会高亮，提示可以手动铺开
+  if (clamp) panel.dataset.clipped = '1';
+  else delete panel.dataset.clipped;
+  delete panel.dataset.dense;
 
-  // ---------- 6. 落地：top / left（fixed 以布局视口为基准，需加 vp.offsetTop） ----------
-  // 高度基准：
-  // · 未钳制时用算出来的高度（刚改过 dense/maxHeight 的盒子读回来可能是另一套样式，不读）；
-  // · 钳制时必须读真实盒子高度：max-height 量的是**内容盒**，面板普遍 content-box，
-  //   真实盒子还要再加 padding + border（通常 20~22px），否则会多伸出这么多、
-  //   压到工具栏或底部操作栏上。
-  const panelH = clamp ? (panel.offsetHeight || height) : height;
+  // ---------- 5. 落地：top / left ----------
+  // 高度基准：钳制时必须读真实盒子高度（max-height 量的是内容盒）；
+  // 未钳制时直接用量出来的内容高度，避免多读一次布局。
+  const panelH = clamp ? (panel.offsetHeight || natural0) : natural0;
   let top;
   if (useBelow) {
     top = a.bottom + gap;
+    // 下方放不下就整体上移：可以盖住工具栏 / 底部保存栏，但绝不再改成内部滚动
     if (top + panelH > limitBottom) top = limitBottom - panelH;
   } else {
     top = a.top - gap - panelH;
@@ -196,10 +187,12 @@ function ensureListeners() {
  * @param {object} opts
  *   gap        与锚点/屏幕边缘间距，默认 8
  *   minSide    一侧至少多少像素才值得展开，默认 180
+ *   side       'below' 时只往下展开（放不下才翻上），工具面板默认就是 below
+ *   temp       true 表示临时浮层（面板 = 关闭），打开别的面板时会被直接移除
  *   align      'left' | 'right'，水平对齐方式，默认 left
  *   alignRef   右对齐时用来取"右边缘"的元素，默认取锚点本身（锚点在行首时请传整条工具栏）
  *   prefer     'below' | 'above'，默认 below 优先
- *   avoid      底部禁区选择器，默认 '.edit-footer, [data-float-avoid]'
+ *   avoid      底部禁区选择器，默认 null（不设禁区，面板可以压住保存栏）
  *   width      强制宽度（仍受视口宽度限制）
  */
 export function placeFloatingPanel(panel, anchor, opts = {}) {
@@ -209,6 +202,14 @@ export function placeFloatingPanel(panel, anchor, opts = {}) {
   // 定位时不会再莫名多伸出 padding + border（20~22px）压到工具栏 / 底栏上。
   panel.style.boxSizing = 'border-box';
   panel.dataset.floatPanel = '1';
+
+  // ---------- 同一时刻只允许一个工具面板 ----------
+  // 这里做 DOM 层的兜底（各按钮的 onClick 也会调 closePanels 同步 ctx 状态）：
+  //  · 临时浮层（智能选择 / 引用 / 公式 / 遮罩）直接移除，打 data-float-temp 标记；
+  //  · 常驻面板（字号 / 行距 / 颜色 / 修饰…）只收起 display，DOM 要复用不能删。
+  document.querySelectorAll('[data-float-temp="1"]').forEach(p => { if (p !== panel) { try { p.remove(); } catch (e) { } } });
+  document.querySelectorAll('.edit-point-panel').forEach(p => { if (p !== panel) p.style.display = 'none'; });
+  if (opts.temp) panel.dataset.floatTemp = '1';
 
   // 面板里的按钮一律不抢焦点：否则点一下按钮，正在编辑的输入框就失焦、选区被浏览器清掉，
   // 手机上还会连带收起再重弹键盘（观感上是"闪一下"）。只拦 button，输入框 / 数字微调照常。
@@ -223,7 +224,8 @@ export function placeFloatingPanel(panel, anchor, opts = {}) {
   const cfg = {
     gap: GAP,
     minSide: MIN_SIDE,
-    avoid: '.edit-footer, [data-float-avoid]',
+    side: 'below',          // 默认只往下方展开（用户要求：不要跳到上方盖住输入框）
+    avoid: null,            // 不再给底部保存栏让位：面板可以压住它（用户要求）
     ...opts
   };
 
@@ -248,11 +250,13 @@ export function placeFloatingPanel(panel, anchor, opts = {}) {
   try { compute(item); } catch (e) { }
 
   // 面板内容通常是 append 之后才填进去的（标题 + 一堆按钮），尺寸会变两次：
-  // 下一帧补一次，再在 80ms / 320ms 各补一次（图片、字体等异步撑高也能兜住）。
+  // 下一帧补一次，再在 80ms / 320ms / 600ms 各补一次（图片、字体等异步撑高也能兜住）。
+  // 摆放只看布局视口、也不再钳制高度，所以这几次补排通常算出的结果完全一样（不会看出抖动）。
   const again = () => { if (panel.isConnected) { try { compute(item); } catch (e) { } } };
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(again);
   setTimeout(again, 80);
   setTimeout(again, 320);
+  setTimeout(again, 600);
 
   return () => { if (item.ro) item.ro.disconnect(); registry.delete(item); };
 }

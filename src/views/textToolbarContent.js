@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { fmtDate } from '../utils/date.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
-import { placeFloatingPanel } from '../utils/floatPanel.js';
+import { placeFloatingPanel, refreshFloatingPanels } from '../utils/floatPanel.js';
 import { isMobile } from '../utils/platform.js';
 
 // ==================== 内容操作工厂 ====================
@@ -11,8 +11,12 @@ import { isMobile } from '../utils/platform.js';
 export function createContentOps(api) {
   const { el, clear, ctx, createToolBtn, execFormat, closePanels,
           toolbarInner, toolbarWrapper, copyBtn,
-          addFavoriteColor, getFavoriteColors, openFavoriteManager,
           toastSuccess, toastError, confirmBox, store, fmtDate } = api;
+  // 颜色收藏的三个函数由 panels 提供（textToolbar.js 里补进 api）。
+  // 这里再兜一层：万一来的是旧入口，缺函数也只是没有收藏项，不能让整块面板抛错。
+  const getFavoriteColors = typeof api.getFavoriteColors === 'function' ? api.getFavoriteColors : () => [];
+  const addFavoriteColor = typeof api.addFavoriteColor === 'function' ? api.addFavoriteColor : () => {};
+  const openFavoriteManager = typeof api.openFavoriteManager === 'function' ? api.openFavoriteManager : () => {};
   const { queueSave, saveExplainRange, syncActiveForm, explainInput, contentInput } = ctx;
 
   const quoteBtn = el('button', {
@@ -49,8 +53,8 @@ export function createContentOps(api) {
       ]));
       document.body.appendChild(quotePanel);
 
-      // 统一摆放：避开底部操作栏 + 键盘遮挡，空间不足时内部滚动
-      placeFloatingPanel(quotePanel, quoteBtn, { width: 240 });
+      // 统一摆放：避开底部操作栏 + 键盘遮挡，空间不足时内部滚动。temp = 打开别的面板时直接撤掉
+      placeFloatingPanel(quotePanel, quoteBtn, { width: 240, temp: true });
 
       setTimeout(() => {
         document.addEventListener('pointerdown', function closeQuotePanel(ev) {
@@ -194,8 +198,8 @@ export function createContentOps(api) {
       });
       document.body.appendChild(maskPanel);
 
-      // 统一摆放：避开底部操作栏 + 键盘遮挡，空间不足时内部滚动
-      placeFloatingPanel(maskPanel, maskBtn, { width: 240 });
+      // 统一摆放：避开底部操作栏 + 键盘遮挡，空间不足时内部滚动。temp = 打开别的面板时直接撤掉
+      placeFloatingPanel(maskPanel, maskBtn, { width: 240, temp: true });
 
       setTimeout(() => {
         document.addEventListener('pointerdown', function closeMaskPanel(ev) {
@@ -423,7 +427,7 @@ export function createContentOps(api) {
       document.body.appendChild(formulaPanel);
 
       // 统一摆放：避开底部操作栏 + 键盘遮挡，空间不足时内部滚动（公式库条目多，必须能滚）
-      placeFloatingPanel(formulaPanel, formulaBtn, { width: 280, minSide: 200 });
+      placeFloatingPanel(formulaPanel, formulaBtn, { width: 280, minSide: 200, temp: true });
 
       setTimeout(() => {
         document.addEventListener('pointerdown', function closeFormulaPanel(ev) {
@@ -936,6 +940,9 @@ export function createContentOps(api) {
       const oldPanel = document.getElementById('smart-select-panel');
       if (oldPanel) { oldPanel.remove(); return; }
 
+      // 与字号 / 行距 / 颜色 / 文字修饰等面板互斥：开这个之前先把别的收掉（含 ctx.isPanelOpen 状态）
+      if (typeof closePanels === 'function') closePanels();
+
       const targetEditor = (typeof activeEditor !== 'undefined' ? activeEditor : ctx.activeEditor);
       if (!targetEditor) return toastError('未找到编辑器');
 
@@ -948,13 +955,14 @@ export function createContentOps(api) {
         if (ae && ae.isContentEditable && ae.blur) ae.blur();
       }
 
-      // 创建面板：高度与位置交给统一摆放（自动避开底部操作栏 / 键盘，超长内部滚动）
+      // 创建面板：高度与位置交给统一摆放（可以压住底部保存栏，但不出内部滚动条）
       const panel = el('div', {
         id: 'smart-select-panel',
         style: {
-          position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px',
+          // 内边距与行距收紧，省下来的高度都给内容：面板整体更矮胖、同屏能多露出一行
+          position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '8px',
           borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', display: 'flex',
-          flexDirection: 'column', width: '220px', gap: '6px', border: '1px solid rgba(0,0,0,.1)',
+          flexDirection: 'column', width: '216px', gap: '3px', border: '1px solid rgba(0,0,0,.1)',
           overscrollBehavior: 'contain'
         }
       });
@@ -963,29 +971,66 @@ export function createContentOps(api) {
       // 统一摆放：水平贴住 ☑️ 按钮本身。
       // 之前是「右对齐到整条工具栏右端」，结果面板被推到编辑区最右侧，离按钮差了八九百像素，
       // 视觉上像凭空飘出来的。改成跟着按钮走；万一按钮靠右、面板会超出屏幕，compute() 会自动往左收。
-      const disposeFloat = placeFloatingPanel(panel, selectAllBtn, {
-        width: 220, minSide: 130, align: 'left'
-      });
+      //
+      // 浮层 / 内联改成**全手动**（用户要求）：打开永远是浮层，只有点面板里的 ⇩ 才切成
+      // 插在工具栏下方的内联抽屉，点 ⇧ 再飘回去。不再按 visualViewport 自动跳档 ——
+      // 自动跳会被当成「面板自己乱跑」。内联档没有 max-height，完整铺开、不出现内部滚动条。
+      let disposeFloat = () => { };
+      let docked = false;
+      let styleBeforeDock = '';
+
+      const syncDockBtn = () => {
+        const db = panel.querySelector('button[data-dock-btn="1"]');
+        if (!db) return;
+        db.textContent = docked ? '⇧' : '⇩';
+        db.title = docked
+          ? '回到浮层（贴住 ☑️ 按钮下方）'
+          : '内联展开（铺在工具栏下方，完整显示、不滚动）';
+      };
 
       // 内联展开：从浮层改成「插在工具栏下方的抽屉」。一个像素都不遮输入框，代价是页面变高、要滚一下。
-      let docked = false;
       const dockInline = () => {
-        if (docked) return;
+        if (docked || !panel.isConnected) return;
         docked = true;
+        panel.dataset.inlineDock = '1';
+        // 记下浮层时代的行内样式，点 ⇧ 时原样飘回去
+        styleBeforeDock = panel.getAttribute('style') || '';
         try { disposeFloat(); } catch (e) { }
         const s = panel.style;
         s.position = 'static'; s.top = ''; s.left = ''; s.right = ''; s.bottom = '';
-        s.zIndex = ''; s.width = 'auto'; s.maxHeight = 'none'; s.overflowY = 'visible';
+        s.zIndex = ''; s.width = '100%'; s.maxWidth = '380px';
+        s.maxHeight = 'none'; s.overflowY = 'visible';
         s.marginTop = '6px'; s.boxShadow = 'none';
         delete panel.dataset.floatPanel;
         delete panel.dataset.dense;
-        sepsOpen = true;
+        // sepsOpen / syncSepsVisibility 在本函数稍后（符号网格那一段）才声明，
+        // 极早触发的内联调用会撞 TDZ —— 包在 try 里，符号网格保持收起态也照样能用。
+        try { sepsOpen = true; } catch (e) { }
         try { syncSepsVisibility(); } catch (e) { }
         if (toolbarWrapper && toolbarWrapper.parentNode) {
           toolbarWrapper.parentNode.insertBefore(panel, toolbarWrapper.nextSibling);
         }
+        syncDockBtn();
         try { panel.scrollIntoView({ block: 'center' }); } catch (e) { }
       };
+
+      // 内联 → 浮层：还原打开时的样式，重新贴回 ☑️ 按钮下方
+      const undock = () => {
+        if (!docked || !panel.isConnected) return;
+        docked = false;
+        delete panel.dataset.inlineDock;
+        if (styleBeforeDock) panel.setAttribute('style', styleBeforeDock);
+        if (panel.parentNode !== document.body) document.body.appendChild(panel);
+        disposeFloat = placeFloatingPanel(panel, selectAllBtn, {
+          width: 216, minSide: 130, align: 'left', temp: true
+        });
+        syncDockBtn();
+      };
+
+      // 先摆浮层：内容还没填，量不出真实高度；floatPanel 会在填充后靠 ResizeObserver + 补排自己修正
+      disposeFloat = placeFloatingPanel(panel, selectAllBtn, {
+        width: 216, minSide: 130, align: 'left', temp: true
+      });
 
       // 点击外部关闭（内联模式下不关：它已在页面流里，关掉反而找不回来）
       setTimeout(() => {
@@ -1122,92 +1167,95 @@ export function createContentOps(api) {
       };
 
       // 1. 全选 / 取消（并排版）
-      panel.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, [
+      // 行内按钮统一 18px 高 / 10px 字：这块面板只有 216px 宽，按钮一大就只剩按钮、看不到符号
+      panel.appendChild(el('div', { style: { display: 'flex', gap: '3px' } }, [
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '全选全部',
           style: {
-            flex: '1',
-            height: '28px', minHeight: '28px',
+            flex: '1', minWidth: '0',
+            height: '18px', minHeight: '18px', padding: '0 4px',
             background: 'rgba(186, 255, 201, 0.4)', // 淡绿色背景
             color: '#2E7D32',                      // 深绿色文字
             border: '1px solid rgba(186, 255, 201, 0.8)',
-            fontSize: '12px', justifyContent: 'center', fontWeight: 'bold'
+            fontSize: '10px', justifyContent: 'center', fontWeight: 'bold', whiteSpace: 'nowrap'
           },
           onClick: () => applySelection('all')
         }),
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '取消',
           style: {
-            flex: '1',
-            height: '28px', minHeight: '28px',
+            flex: '1', minWidth: '0',
+            height: '18px', minHeight: '18px', padding: '0 4px',
             background: 'var(--bg)',
             color: 'var(--text-2)',
             border: '1px solid rgba(0,0,0,0.08)',
-            fontSize: '12px', justifyContent: 'center'
+            fontSize: '10px', justifyContent: 'center', whiteSpace: 'nowrap'
           },
           onClick: () => panel.remove()
         }),
         // 内联展开：把面板从浮层改成「插在工具栏下方的抽屉」，一个像素都不遮输入框
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '⇩',
-          title: '改为内联展开（完全不遮挡输入框，页面会变高需要滚动）',
+          'data-dock-btn': '1',
+          title: '内联展开（铺在工具栏下方，完整显示、不滚动）',
           style: {
-            width: '26px', flex: 'none',
-            height: '28px', minHeight: '28px', padding: '0',
-            fontSize: '10px', lineHeight: '1', justifyContent: 'center',
+            width: '18px', flex: 'none',
+            height: '18px', minHeight: '18px', padding: '0',
+            fontSize: '9px', lineHeight: '1', justifyContent: 'center',
             background: 'var(--bg)', color: 'var(--text-2)',
             border: '1px solid rgba(0,0,0,0.08)'
           },
-          onClick: () => dockInline()
+          onClick: () => { if (docked) undock(); else dockInline(); }
         })
       ]));
 
       // ================= 2. 按符号选择 =================
-      const sepWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } });
+      const sepWrap = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px' } });
 
-      // 默认收起符号网格：面板高度从 ~190 降到 ~110，遮挡少一半。点标题展开。
-      let sepsOpen = false;
+      // 默认**展开**符号格：面板里第一行符号必须直接看得见（用户要求），
+      // 不够放时宁可整体上移 / 压住保存栏，也不收起来或给内部滚动条。
+      let sepsOpen = true;
       // 折叠三角用 CSS 边框画（4×7px 固定尺寸），不再用 ▶/▼ 字体字符——字形宽度由字体决定，渲染会偏大
       const sepCaret = el('span', {
         style: {
           flex: 'none', display: 'inline-block', width: '0', height: '0',
-          borderLeft: '4px solid currentColor',
-          borderTop: '3.5px solid transparent',
-          borderBottom: '3.5px solid transparent',
+          borderLeft: '3.5px solid currentColor',
+          borderTop: '3px solid transparent',
+          borderBottom: '3px solid transparent',
           color: 'var(--text-2)', transformOrigin: 'center', transition: 'transform .15s'
         }
       });
-      const sepLabel = el('span', { text: '按符号选择', style: { flex: 'none', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' } });
+      const sepLabel = el('span', { text: '按符号选择', style: { flex: 'none', fontSize: '10px', fontWeight: 'bold', whiteSpace: 'nowrap' } });
       const sepSummary = el('span', {
         style: {
           flex: '0 1 auto', minWidth: '0', fontWeight: 'normal', color: 'var(--text-2)',
-          fontSize: '10.5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+          fontSize: '9.5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
         }
       });
       const sepTitle = el('div', {
         style: {
-          display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 auto', minWidth: '0',
-          fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)', cursor: 'pointer', userSelect: 'none'
+          display: 'flex', alignItems: 'center', gap: '3px', flex: '1 1 auto', minWidth: '0',
+          fontSize: '10px', fontWeight: 'bold', color: 'var(--text-2)', cursor: 'pointer', userSelect: 'none'
         },
         title: '点此展开 / 收起断句符号',
         onClick: () => { sepsOpen = !sepsOpen; syncSepsVisibility(); }
       }, [sepCaret, sepLabel, sepSummary]);
 
       // 全选 / 全不选只在网格展开时出现（收起时网格不可见，点了也看不到结果），
-      // 这样 220px 面板里标题行永远单行，不会把「按符号选择」挤成竖排
-      const sepBulkBtns = el('div', { style: { display: 'none', gap: '4px', flex: 'none' } }, [
-        el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 5px', height: '20px', minHeight: '20px', fontSize: '10px', whiteSpace: 'nowrap', flex: 'none', color: 'var(--primary-dark)' }, onClick: () => { savedSeps.forEach(s => selectedSeps.add(s)); saveSelected(); renderTags(); } }),
-        el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 5px', height: '20px', minHeight: '20px', fontSize: '10px', whiteSpace: 'nowrap', flex: 'none', color: 'var(--primary-dark)' }, onClick: () => { selectedSeps.clear(); saveSelected(); renderTags(); } })
+      // 这样 216px 面板里标题行永远单行，不会把「按符号选择」挤成竖排
+      const sepBulkBtns = el('div', { style: { display: 'none', gap: '3px', flex: 'none' } }, [
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '0 3px', height: '16px', minHeight: '16px', fontSize: '9px', whiteSpace: 'nowrap', flex: 'none', color: 'var(--primary-dark)' }, onClick: () => { savedSeps.forEach(s => selectedSeps.add(s)); saveSelected(); renderTags(); } }),
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '0 3px', height: '16px', minHeight: '16px', fontSize: '9px', whiteSpace: 'nowrap', flex: 'none', color: 'var(--primary-dark)' }, onClick: () => { selectedSeps.clear(); saveSelected(); renderTags(); } })
       ]);
 
       // 用文本样式的 ⚙（U+2699 + 符号字体），避免 emoji 版齿轮渲染得又大又彩色
       const sepCtrls = el('div', {
-        style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '0 0 auto', marginLeft: 'auto' }
+        style: { display: 'flex', gap: '3px', alignItems: 'center', flex: '0 0 auto', marginLeft: 'auto' }
       }, [
         sepBulkBtns,
         el('button', {
           class: 'btn btn-sm btn-ghost', text: '⚙',
-          style: { padding: '0', width: '20px', height: '20px', minHeight: '20px', flex: 'none', fontSize: '12px', fontFamily: '"Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", sans-serif' },
+          style: { padding: '0', width: '16px', height: '16px', minHeight: '16px', flex: 'none', fontSize: '10px', fontFamily: '"Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", sans-serif' },
           title: '管理断句符号',
           onClick: (e) => { e.preventDefault(); openTagManager('symbol'); }
         })
@@ -1215,19 +1263,36 @@ export function createContentOps(api) {
 
       // 标题行（允许在极窄情况下整组换行，绝不会再把中文压成竖排）
       sepWrap.appendChild(el('div', {
-        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', columnGap: '6px', rowGap: '4px', flexWrap: 'wrap' }
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', columnGap: '4px', rowGap: '3px', flexWrap: 'wrap' }
       }, [sepTitle, sepCtrls]));
 
-      // 预设：按符号选择（最全断句符号）
-      const defaultSeps = [
+      // 全角 / 半角成对的断句符：同一个符号只留一个（符号格里一半是「。vs .」「？vs ?」这种重复）
+      const SEP_TWIN = { ',': '，', ';': '；', ':': '：', '!': '！', '?': '？', '.': '。' };
+      const dedupeSeps = (list) => {
+        const seen = new Set();
+        const out = [];
+        // 先把全角排前面：同一对里留下的永远是全角那个（中文笔记以全角标点为主）
+        [...list].sort((x, y) => (SEP_TWIN[x] ? 1 : 0) - (SEP_TWIN[y] ? 1 : 0)).forEach(sep => {
+          const key = SEP_TWIN[sep] || sep;
+          if (seen.has(key)) return;
+          seen.add(key);
+          out.push(sep);
+        });
+        return out;
+      };
+
+      // 预设：按符号选择（去重后 10 个，216px 宽正好铺一行）
+      // 半角 . ! ? ; , : 与全角成对重复，统一只保留全角；
+      // 需要半角的可以在 ⚙ 里手动添加/改成只用半角。
+      const defaultSeps = dedupeSeps([
         '。', '！', '？', '；', '，', '、', '：', '…',
         '.', '!', '?', ';', ',', ':', '\n', '—'
-      ];
+      ]);
 
       let savedSeps = [];
       try { savedSeps = JSON.parse(localStorage.getItem('kg_custom_seps') || '[]'); } catch (e) { savedSeps = []; }
       if (savedSeps.length === 0) savedSeps = [...defaultSeps];
-      savedSeps = [...new Set(savedSeps)];
+      savedSeps = dedupeSeps([...new Set(savedSeps)]);
 
       let selectedSeps = new Set();
       try {
@@ -1245,13 +1310,11 @@ export function createContentOps(api) {
 
       const saveSelected = () => { localStorage.setItem('kg_selected_seps', JSON.stringify(Array.from(selectedSeps))); };
       const tagsContainer = el('div', {
+        // 不限高、不滚动：去重后 10 个符号在 216px 宽里正好一整行，全部直接可见
         style: {
+          display: 'flex',
           flexWrap: 'wrap',
-          gap: '4px', // 间距设为 4px
-          maxHeight: '72px',
-          overflowY: 'auto',
-          padding: '2px 0'
-          // display 由 syncSepsVisibility 控制（默认收起）
+          gap: '2px'
         }
       });
 
@@ -1273,24 +1336,25 @@ export function createContentOps(api) {
           tagsContainer.appendChild(el('div', {
             style: {
               // 缩小宽高，去掉多余的 padding，压缩字体
-              width: '24px',
-              height: '24px',
-              borderRadius: '4px', // 如果你想保持圆角矩形的感觉用 4px，如果想圆形改成 50%
+              width: '18px',
+              height: '18px',
+              borderRadius: '3px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '12px',
+              fontSize: '9.5px',
               cursor: 'pointer',
               padding: '0', // 清除默认内边距
               margin: '0',
               boxSizing: 'border-box',
-              border: `1px solid ${isSelected ? 'var(--primary)' : 'rgba(0,0,0,0.1)'}`,
+              border: `1px solid ${isSelected ? 'var(--primary)' : 'rgba(0,0,0,0.14)'}`,
               background: isSelected ? 'rgba(142,202,230,0.15)' : 'var(--bg)',
               color: isSelected ? 'var(--primary-dark)' : 'var(--text-2)',
               userSelect: 'none',
               transition: 'all 0.15s'
             },
-            text: sep,
+            // 换行符不能真的渲染成空单元格（看起来像重复的空格子），统一显示成 ↵
+            text: sep === '\n' ? '↵' : sep,
             onClick: () => {
               if (selectedSeps.has(sep)) selectedSeps.delete(sep);
               else selectedSeps.add(sep);
@@ -1306,12 +1370,12 @@ export function createContentOps(api) {
 
       sepWrap.appendChild(el('button', {
         class: 'btn btn-sm btn-primary', text: '选中到下一个符号',
-        style: { height: '24px', minHeight: '24px', fontSize: '11px', width: '100%' },
+        style: { height: '17px', minHeight: '17px', fontSize: '9.5px', width: '100%', padding: '0 4px' },
         onClick: () => applySelection('sentence', Array.from(selectedSeps).join('') || '。')
       }));
       panel.appendChild(sepWrap);
 
-      panel.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', margin: '2px 0' } }));
+      panel.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', margin: '1px 0' } }));
 
       // ================= 3. 按句 / 按字（两列并排紧凑版 + 独立句号管理） =================
       let sentenceCount = parseInt(localStorage.getItem('kg_sel_sentence_count')) || 1;
@@ -1334,8 +1398,8 @@ export function createContentOps(api) {
         const inputEl = el('input', {
           type: 'number', value: initialVal, min: '1', max: '999',
           style: {
-            width: '40px', height: '26px', textAlign: 'center', padding: '0',
-            borderRadius: '4px', border: '1px solid #ccc', fontSize: '13px',
+            width: '28px', height: '18px', textAlign: 'center', padding: '0',
+            borderRadius: '4px', border: '1px solid #ccc', fontSize: '10px',
             outline: 'none', background: 'var(--card)', color: 'var(--text)',
             flexShrink: '0', WebkitAppearance: 'none', margin: '0'
           }
@@ -1365,27 +1429,27 @@ export function createContentOps(api) {
           localStorage.setItem(saveKey, v);
         };
 
-        // 给标题行强制高度，确保左右对齐
-        const headerRow = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '22px' } }, [
-          el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: label }),
-          // 齿轮按钮：强制 16x16，极小
+        // 标题行：标签和齿轮挨在一起（原来是 space-between，齿轮被推到两列中间的缝隙上，看着像别人的）
+        const headerRow = el('div', { style: { display: 'flex', alignItems: 'center', gap: '2px', height: '13px' } }, [
+          el('div', { style: { fontSize: '9.5px', fontWeight: 'bold', color: 'var(--text-2)', whiteSpace: 'nowrap' }, text: label }),
+          // 齿轮按钮：强制 14x14，极小；用文本 ⚙ + 符号字体，避免 emoji 版渲染得又大又彩色
           isSentenceMode ? el('button', {
-            class: 'btn btn-sm btn-ghost', text: '⚙️',
-            style: { padding: '0', width: '16px', height: '16px', minHeight: '16px', fontSize: '10px', color: 'var(--primary-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            class: 'btn btn-sm btn-ghost', text: '⚙',
+            style: { padding: '0', width: '12px', height: '12px', minHeight: '12px', fontSize: '8px', color: 'var(--primary-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: '"Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", sans-serif' },
             title: '管理按句拦截符号（注：包含回车/换行）',
             onClick: (e) => { e.preventDefault(); openTagManager('sentence'); }
           })
             // 如果不是齿轮，放一个透明的占位符，保证高度一致
-            : el('div', { style: { width: '16px', height: '16px' } })
+            : el('div', { style: { width: '12px', height: '12px' } })
         ]);
 
-        return el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '0' } }, [
+        return el('div', { style: { flex: '1', display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0' } }, [
           headerRow,
           el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px' } }, [
             el('button', {
               class: 'btn btn-sm btn-ghost', text: '-',
               style: {
-                width: '24px', height: '26px', minHeight: '26px', padding: '0', fontSize: '14px',
+                width: '16px', height: '18px', minHeight: '18px', padding: '0', fontSize: '10px', lineHeight: '1',
                 background: 'var(--bg)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexShrink: '0', touchAction: 'manipulation', border: '1px solid rgba(0,0,0,0.05)'
               },
@@ -1400,7 +1464,7 @@ export function createContentOps(api) {
             el('button', {
               class: 'btn btn-sm btn-ghost', text: '+',
               style: {
-                width: '24px', height: '26px', minHeight: '26px', padding: '0', fontSize: '14px',
+                width: '16px', height: '18px', minHeight: '18px', padding: '0', fontSize: '10px', lineHeight: '1',
                 background: 'var(--bg)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexShrink: '0', touchAction: 'manipulation', border: '1px solid rgba(0,0,0,0.05)'
               },
@@ -1415,7 +1479,7 @@ export function createContentOps(api) {
 
           el('button', {
             class: 'btn btn-sm btn-primary', text: actionText,
-            style: { height: '26px', minHeight: '26px', fontSize: '11px', width: '100%', borderRadius: '4px', marginTop: '2px' },
+            style: { height: '18px', minHeight: '18px', fontSize: '9.5px', width: '100%', borderRadius: '4px', padding: '0 4px' },
             onClick: () => {
               let finalVal = parseInt(inputEl.value);
               if (isNaN(finalVal) || finalVal < 1) {
@@ -1429,12 +1493,16 @@ export function createContentOps(api) {
         ]);
       };
 
-      panel.appendChild(el('div', { style: { display: 'flex', gap: '8px' } }, [
+      panel.appendChild(el('div', { style: { display: 'flex', gap: '6px' } }, [
         // 按句选择（将 \n 传入，并在提示中说明）
         createNumControl('按句选择', sentenceCount, (v) => sentenceCount = v, '选句数', () => applySelection('sentenceNum', sentenceCount, sentenceSeps.join('')), 'kg_sel_sentence_count', true),
         // 按字数选择
         createNumControl('按字数选择', charCount, (v) => charCount = v, '选字数', () => applySelection('char', charCount), 'kg_sel_char_count', false)
       ]));
+
+      // 内容填完只做一次「补排」：矮窗口里浮层会被压得很扁，统一摆放按内容高度收一次即可。
+      // 浮层 / 内联已经改成全手动（点 ⇩ / ⇧），这里不再自动跳档。
+      refreshFloatingPanels();
 
       // ================= 通用标签管理弹窗（符号 / 按句） =================
       function openTagManager(type) {

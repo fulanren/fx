@@ -1420,8 +1420,9 @@ span[style*="color"] {
    1) .edit-footer 常驻在可视区底部（sticky），保存 / 退出永远点得到，
       软键盘弹出、正文再长也不会把它顶出屏幕；
    2) 浮动面板（字号 / 行距 / 颜色 / 符号 / 智能选择…）由
-      src/utils/floatPanel.js 统一摆放，会自动避开这块区域的上沿；
-   3) 纵向空间紧张时面板带 data-dense="1"，自动收紧内边距与按钮高度。
+      src/utils/floatPanel.js 统一摆放：默认贴在按钮下方，必要时可以压住这条
+      底栏（用户要求），但**不压缩高度、不出内部滚动条**；
+   3) 只有面板比整屏还高时才会钳制并打 data-clipped。
    ============================================================ */
 .edit-footer {
   position: sticky;
@@ -1476,17 +1477,78 @@ span[style*="color"] {
   -webkit-overflow-scrolling: touch;
 }
 
-/* 空间紧张：收紧内边距 / 间距 / 按钮高度，多换一点可用内容区 */
-[data-float-panel][data-dense="1"] {
-  padding: 6px !important;
-  gap: 4px !important;
+/* 智能选择面板里的数字框本身就有 -/+ 按钮，浏览器自带的上下箭头会把 34px 挤满，去掉 */
+#smart-select-panel input[type="number"]::-webkit-outer-spin-button,
+#smart-select-panel input[type="number"]::-webkit-inner-spin-button,
+[data-float-panel] input[type="number"]::-webkit-outer-spin-button,
+[data-float-panel] input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
-[data-float-panel][data-dense="1"] .btn {
-  min-height: 24px !important;
-  font-size: 11.5px !important;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
+/* ============================================================
+   工具面板（字号 / 行距 / 对齐 / 主题 / 符号 / 文字修饰 / 颜色）
+   ------------------------------------------------------------
+   1) 通篇再收紧一档：各面板在 JS 里把 padding / height / font-size
+      写死在行内样式里，只用 CSS 覆盖不了，所以统一靠 !important 压；
+   2) 面板底部都有【⇩ 内联展开】手动开关（见 textToolbar.js 的
+      dockPanelInline）：内联后面板插到工具栏下方、随页面滚动，
+      完整铺开、不留任何内部滚动条。
+   ============================================================ */
+.edit-point-panel {
+  padding: 8px !important;
+  gap: 6px !important;
+  border-radius: 8px !important;
+}
+
+/* 行内写死的 26~30px 按钮，统一收成 padding 撑出来的 ~20px（再小一档） */
+.edit-point-panel .btn {
+  height: auto !important;
+  min-height: 20px !important;
+  padding: 1px 6px !important;
+  font-size: 10.5px !important;
+  line-height: 1.2 !important;
+}
+
+/* 面板底部那行内联开关要更小，别被上面的规则撑高 */
+.edit-point-panel .btn[data-dock-toggle="1"] {
+  height: 15px !important;
+  min-height: 15px !important;
+  padding: 0 3px !important;
+  font-size: 9.5px !important;
+}
+
+/* 浮层被压矮、只能内部滚动时，把这个开关点亮，提示「可以点这里铺开看全」 */
+.edit-point-panel[data-clipped="1"] .btn[data-dock-toggle="1"] {
+  color: var(--primary-dark) !important;
+  font-weight: 700 !important;
+}
+
+/* 输入框别比按钮高一头（字号 / 行距面板的自定义输入框原来是 14px 字 + 6px 内边距） */
+.edit-point-panel input[type="text"],
+.edit-point-panel input[type="number"] {
+  font-size: 12px !important;
+  padding: 3px 6px !important;
+}
+
+/* 取色框收小；「自定义」里那个铺满整块按钮的透明取色器不能动 */
+.edit-point-panel input[type="color"]:not([style*="absolute"]) {
+  width: 24px !important;
+  height: 20px !important;
+}
+
+/* ---------- 手动内联档：面板变成页内抽屉 ---------- */
+.edit-point-panel[data-inline-dock="1"] {
+  box-shadow: none !important;
+  border: 1px solid rgba(0, 0, 0, .08) !important;
+  background: var(--card) !important;
+}
+
+/* 面板里原本「限高 + 内部滚动」的网格，内联时一次性铺开（符号 / 字号 / 智能选择） */
+.edit-point-panel[data-inline-dock="1"] [data-panel-scroll="1"],
+#smart-select-panel[data-inline-dock="1"] [data-panel-scroll="1"] {
+  max-height: none !important;
+  overflow: visible !important;
 }
 
 /* 直接 Ctrl+P 打印编辑页时不要把操作栏印上去 */

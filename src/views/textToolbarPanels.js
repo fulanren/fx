@@ -79,6 +79,9 @@ export function createPanelBuilders(api) {
   const { queueSave, saveExplainRange, syncActiveForm, explainInput, contentInput } = ctx;
 
   // ==================== 1. 字号 ====================
+  // 预设只铺两行（3 列 × 2 行 = 6 个），其余收起来，点「更多」再展开。
+  // 模块级状态：同一会话里记住上次展开/收起，重开面板不用重新点。
+  let fontPresetsExpanded = false;
   const buildFontPanel = (panel) => {
     const fontSizes = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48];
 
@@ -116,35 +119,45 @@ export function createPanelBuilders(api) {
       // savedRange 已在 showPanelAtBtn 里保存，这里什么都不做
     });
 
-    const grid = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } });
-    fontSizes.forEach(s => {
-      grid.appendChild(el('button', {
+    // 字号预设默认只露两行（6 个），其余藏在「更多」后面：
+    // 面板内依旧不出现滚动框，展开后放不下就由 floatPanel 整体上移 / 压住保存栏。
+    const PRESET_COLS = 3;
+    const PRESET_VISIBLE = PRESET_COLS * 2;
+    const grid = el('div', { style: { display: 'grid', gridTemplateColumns: `repeat(${PRESET_COLS}, 1fr)`, gap: '4px' } });
+    const extraPresets = [];
+    fontSizes.forEach((s, i) => {
+      const btn = el('button', {
         class: 'btn btn-sm btn-ghost', text: s + 'px',
-        style: { flex: '1 0 28%', padding: '6px 0', minWidth: '50px', justifyContent: 'center', background: 'var(--bg)' },
+        style: { padding: '4px 0', justifyContent: 'center', background: 'var(--bg)' },
         onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); fontCustomInput.value = s; }
-      }));
+      });
+      if (i >= PRESET_VISIBLE) {
+        btn.style.display = fontPresetsExpanded ? '' : 'none';
+        extraPresets.push(btn);
+      }
+      grid.appendChild(btn);
     });
 
-    let isGridExpanded = false;
-    const toggleGridBtn = el('button', {
-      class: 'btn btn-sm btn-ghost', text: '展开更多',
-      style: { width: '100%', fontSize: '12px', padding: '4px', marginTop: '4px', color: 'var(--text-2)' },
+    // 展开按钮自己占满一整行，避免多出半截空格子
+    const moreBtn = el('button', {
+      class: 'btn btn-sm btn-ghost',
+      text: fontPresetsExpanded ? '收起 ▴' : `更多 ${fontSizes.length - PRESET_VISIBLE} 个 ▾`,
+      style: {
+        gridColumn: '1 / -1', height: '18px', minHeight: '18px', padding: '0',
+        fontSize: '10px', justifyContent: 'center', background: 'transparent', color: 'var(--text-2)'
+      },
       onMousedown: (e) => e.preventDefault(),
       onClick: (e) => {
-        e.preventDefault();
-        isGridExpanded = !isGridExpanded;
-        grid.style.maxHeight = isGridExpanded ? '150px' : '60px';
-        grid.style.overflowY = isGridExpanded ? 'auto' : 'hidden';
-        e.target.textContent = isGridExpanded ? '收起' : '展开更多';
+        e.preventDefault(); e.stopPropagation();
+        fontPresetsExpanded = !fontPresetsExpanded;
+        extraPresets.forEach(b => { b.style.display = fontPresetsExpanded ? '' : 'none'; });
+        moreBtn.textContent = fontPresetsExpanded ? '收起 ▴' : `更多 ${fontSizes.length - PRESET_VISIBLE} 个 ▾`;
+        refreshFloatingPanels();
       }
     });
-
-    grid.style.maxHeight = '60px';
-    grid.style.overflowY = 'hidden';
-    grid.style.transition = 'max-height 0.2s ease';
+    grid.appendChild(moreBtn);
 
     panel.appendChild(grid);
-    panel.appendChild(toggleGridBtn);
 
     panel.appendChild(el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' } }, [
       el('button', {
@@ -243,7 +256,7 @@ export function createPanelBuilders(api) {
     }, 50);
   };
 
-  const btnFont = createToolBtn(icons.fontSize, '字号', () => showPanelAtBtn(fontSizePanel, btnFont, buildFontPanel));
+  const btnFont = createToolBtn(icons.fontSize, '字号', () => showPanelAtBtn(fontSizePanel, btnFont, buildFontPanel, 'font'));
   toolbarInner.appendChild(btnFont);
 
   // ==================== 2. 行距 ====================
@@ -341,7 +354,7 @@ export function createPanelBuilders(api) {
     }, 50);
   };
 
-  const btnLine = createToolBtn(icons.lineHeight, '行距', () => showPanelAtBtn(lineHeightPanel, btnLine, buildLinePanel));
+  const btnLine = createToolBtn(icons.lineHeight, '行距', () => showPanelAtBtn(lineHeightPanel, btnLine, buildLinePanel, 'line'));
   toolbarInner.appendChild(btnLine);
 
   // ==================== 2.5 对齐 ====================
@@ -458,7 +471,7 @@ export function createPanelBuilders(api) {
   const btnAlign = createToolBtn(
     `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
     '对齐',
-    () => showPanelAtBtn(alignmentPanel, btnAlign, buildAlignPanel)
+    () => showPanelAtBtn(alignmentPanel, btnAlign, buildAlignPanel, 'align')
   );
   toolbarInner.appendChild(btnAlign);
 
@@ -762,7 +775,7 @@ export function createPanelBuilders(api) {
     ]));
   };
 
-  const btnTheme = createToolBtn(icons.theme, '主题与背景', () => showPanelAtBtn(themePanel, btnTheme, buildThemePanel));
+  const btnTheme = createToolBtn(icons.theme, '主题与背景', () => showPanelAtBtn(themePanel, btnTheme, buildThemePanel, 'theme'));
   toolbarInner.appendChild(btnTheme);
 
 
@@ -972,26 +985,27 @@ export function createPanelBuilders(api) {
     }
 
     // 2. 颜色选择区标题行
+    // 260px 的面板里塞「🎨 线条颜色 + 管理 + 清除选中 + 自定义」会把中文挤成两行（线条颜/色、清除选/中）。
+    // 标题行只留「标题 + 管理 + 清除」，且全部 nowrap；「自定义」挪到下面和色块排一起。
     const colorTitleRow = el('div', {
-      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }
+      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px', flexWrap: 'nowrap', marginTop: '2px' }
     });
     colorTitleRow.appendChild(el('div', {
-      style: { fontSize: '12px', fontWeight: 'bold', color: 'var(--text-2)' },
+      style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)', whiteSpace: 'nowrap', flex: '0 0 auto' },
       text: '🎨 线条颜色'
     }));
 
-    // 把“管理”、“清除选中”、“自定义”放在一行
-    const rightActions = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
+    const rightActions = el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'nowrap', flex: '0 0 auto' } }, [
       // 1. 管理按钮
       el('button', {
         class: 'btn btn-sm btn-ghost', text: '管理',
-        style: { padding: '0 4px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '20px' },
+        style: { padding: '0 5px', fontSize: '10px', color: 'var(--text-2)', height: '18px', minHeight: '18px', whiteSpace: 'nowrap' },
         onClick: (e) => { e.preventDefault(); openFavoriteManager(panel); }
       }),
       // 2. 清除选中按钮（带确认框，深度清理）
       el('button', {
         class: 'btn btn-sm btn-ghost', text: '清除选中',
-        style: { padding: '0 4px', fontSize: '11px', color: 'var(--danger)', height: 'auto', minHeight: '20px' },
+        style: { padding: '0 5px', fontSize: '10px', color: 'var(--danger)', height: '18px', minHeight: '18px', whiteSpace: 'nowrap' },
         onClick: async (e) => {
           e.preventDefault();
 
@@ -1072,20 +1086,6 @@ export function createPanelBuilders(api) {
           closePanels();
         }
       }),
-      // 3. 自定义取色器（你原本的代码，保持不动）
-      (() => {
-        const markColorInput = document.createElement('input');
-        markColorInput.type = 'color';
-        markColorInput.value = currentMarkColor;
-        markColorInput.className = 'color-swatch-btn';
-        markColorInput.addEventListener('input', (ev) => { currentMarkColor = ev.target.value; });
-        markColorInput.addEventListener('change', (ev) => { currentMarkColor = ev.target.value; buildTextDecoPanel(panel); });
-        markColorInput.addEventListener('pointerdown', () => { if (typeof saveExplainRange === 'function') saveExplainRange(); });
-
-        return el('label', {
-          style: { display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '11px', color: 'var(--primary-dark)' }
-        }, [markColorInput, el('span', { text: '自定义' })]);
-      })()
     ]);
 
     colorTitleRow.appendChild(rightActions);
@@ -1100,21 +1100,36 @@ export function createPanelBuilders(api) {
       if (!allColors.includes(c)) allColors.push(c);
     });
 
-    //把 1fr 改成固定的 20px，并增加列数，让色块变小且不占满行
-    const colorGrid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 16px)', gap: '4px', marginTop: '6px', justifyContent: 'start' } });
+    // 色块行：一排小色块 + 末尾「自定义」取色器。全部统一 14px（含末尾取色器），
+    // 选中只换边框，不再用 scale 放大，避免有的块看起来比别的大一圈。
+    const colorGrid = el('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', marginTop: '2px' } });
 
     allColors.forEach(c => {
       colorGrid.appendChild(el('div', {
         style: {
-          width: '100%', aspectRatio: '1', background: c, borderRadius: '4px',
+          width: '14px', height: '14px', flex: 'none', background: c, borderRadius: '3px',
           cursor: 'pointer', border: currentMarkColor === c ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
-          transform: currentMarkColor === c ? 'scale(1.15)' : 'scale(1)',
-          transition: 'all 0.1s', boxSizing: 'border-box'
+          transition: 'border-color 0.1s', boxSizing: 'border-box'
         },
         onMousedown: (e) => e.preventDefault(),
         onClick: () => { currentMarkColor = c; buildTextDecoPanel(panel); }
       }));
     });
+    // 自定义取色器（原来在标题行，挤得「线条颜色」都换行了，挪到色块行末尾）
+    const markColorInput = document.createElement('input');
+    markColorInput.type = 'color';
+    markColorInput.value = currentMarkColor;
+    markColorInput.className = 'color-swatch-btn';
+    markColorInput.addEventListener('input', (ev) => { currentMarkColor = ev.target.value; });
+    markColorInput.addEventListener('change', (ev) => { currentMarkColor = ev.target.value; buildTextDecoPanel(panel); });
+    markColorInput.addEventListener('pointerdown', () => { if (typeof saveExplainRange === 'function') saveExplainRange(); });
+    colorGrid.appendChild(el('label', {
+      style: { display: 'flex', alignItems: 'center', gap: '3px', cursor: 'pointer', fontSize: '10px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', marginLeft: '2px' }
+    }, [
+      markColorInput,
+      el('span', { text: '自定义' })
+    ]));
+
     panel.appendChild(colorGrid);
 
     // 4. 底部操作栏
@@ -1240,6 +1255,9 @@ export function createPanelBuilders(api) {
   const symbolPanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '10px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,.1)', width: '260px' } });
   document.body.appendChild(symbolPanel);
 
+  // 符号网格同样只露两行（5 列 × 2 行 = 10 个），其余点「展开更多」再看
+  let symbolGridExpanded = false;
+
   const buildSymbolPanel = (panel) => {
     panel.style.display = 'flex';
     panel.style.flexDirection = 'column';
@@ -1318,26 +1336,28 @@ export function createPanelBuilders(api) {
 
     // ================== 2. 符号网格 ==================
     const orderedSymbols = [...new Set([...favSymbols, ...defaultSymbols])];
+    const SYMBOL_COLS = 5;
+    const SYMBOL_VISIBLE = SYMBOL_COLS * 2; // 只展开前两行
     const grid = el('div', {
+      // 不限高、不滚动（面板里不要滚动框）；前两行之外的点「展开更多」再看
       style: {
         display: 'grid',
-        gridTemplateColumns: 'repeat(4, 1fr)', // 固定4列
-        gap: '3px', // 间距
-        maxHeight: '102px', // 30px * 3行 + 3px * 2间距 = 96px，留6px容错
-        overflowY: 'auto',
+        gridTemplateColumns: `repeat(${SYMBOL_COLS}, 1fr)`,
+        gap: '2px',
         padding: '0',
         alignContent: 'start'
       }
     });
 
-    orderedSymbols.forEach(sym => {
+    const extraSymbolBtns = [];
+    orderedSymbols.forEach((sym, idx) => {
       const isFav = favSymbols.includes(sym);
-      grid.appendChild(el('button', {
+      const btn = el('button', {
         class: 'btn btn-sm btn-ghost',
         style: {
           padding: '0',
-          fontSize: '16px', // 字号稍微调大填补视觉
-          height: '30px',   // 高度压缩
+          fontSize: '13px',
+          height: '24px',
           width: '100%',
           background: isFav ? 'rgba(255,209,102,0.15)' : 'var(--bg)',
           border: isFav ? '1px solid rgba(255,209,102,0.4)' : '1px solid transparent',
@@ -1357,40 +1377,51 @@ export function createPanelBuilders(api) {
           else { favSymbols.push(sym); toastSuccess('已收藏'); }
           saveFavSymbols(); buildSymbolPanel(panel);
         }
-      }));
+      });
+      if (idx >= SYMBOL_VISIBLE) {
+        btn.style.display = symbolGridExpanded ? '' : 'none';
+        extraSymbolBtns.push(btn);
+      }
+      grid.appendChild(btn);
     });
+
+    // 展开/收起按钮整行铺满，点完立刻让浮层重新量一次高度
+    const symbolMoreBtn = el('button', {
+      class: 'btn btn-sm btn-ghost',
+      text: symbolGridExpanded ? '收起 ▴' : `展开更多 ${orderedSymbols.length - SYMBOL_VISIBLE} 个 ▾`,
+      style: {
+        gridColumn: '1 / -1', height: '18px', minHeight: '18px', padding: '0',
+        fontSize: '10px', justifyContent: 'center', background: 'transparent', color: 'var(--text-2)'
+      },
+      onMousedown: (e) => e.preventDefault(),
+      onClick: (e) => {
+        e.preventDefault(); e.stopPropagation();
+        symbolGridExpanded = !symbolGridExpanded;
+        extraSymbolBtns.forEach(b => { b.style.display = symbolGridExpanded ? '' : 'none'; });
+        symbolMoreBtn.textContent = symbolGridExpanded ? '收起 ▴' : `展开更多 ${orderedSymbols.length - SYMBOL_VISIBLE} 个 ▾`;
+        refreshFloatingPanels();
+      }
+    });
+    grid.appendChild(symbolMoreBtn);
+
     panel.appendChild(grid);
 
     // ================== 3. 颜色选择区 ==================
     panel.appendChild(el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '6px', paddingTop: '6px' } }, [
       el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' } }, [
         el('div', { style: { fontSize: '11px', fontWeight: 'bold', color: 'var(--text-2)' }, text: '🎨 颜色' }),
-        el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '管理',
-            style: { padding: '0 2px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '16px' },
-            onClick: (e) => { e.preventDefault(); openGlobalFavColorManager(); }
-          }),
-          (() => {
-            const colorInput = document.createElement('input');
-            colorInput.type = 'color';
-            colorInput.value = currentColor;
-            colorInput.className = 'color-swatch-btn';
-            colorInput.style.cssText = 'width:14px; height:14px; padding:0; border:none; cursor:pointer;';
-            colorInput.addEventListener('change', (ev) => {
-              currentColor = ev.target.value;
-              localStorage.setItem('kg_shape_color', currentColor);
-              buildSymbolPanel(panel);
-            });
-            return el('label', { style: { display: 'flex', alignItems: 'center', gap: '2px', cursor: 'pointer', fontSize: '11px', color: 'var(--primary-dark)' } }, [
-              colorInput, el('span', { text: '自定义' })
-            ]);
-          })()
-        ])
+        // 标题行只留「颜色 + 管理」：自定义色块挪到色块行末尾，和别的色块一样小，
+        // 避免标题行里挤出一个比色板大一截的方块
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '管理',
+          style: { padding: '0 2px', fontSize: '11px', color: 'var(--text-2)', height: 'auto', minHeight: '16px' },
+          onClick: (e) => { e.preventDefault(); openGlobalFavColorManager(); }
+        })
       ]),
 
       (() => {
-        const wrap = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 14px)', gap: '3px', justifyContent: 'start' } });
+        // 色块一律 14px、不加缩放：选中只换边框颜色，尺寸完全一致
+        const wrap = el('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '3px', justifyContent: 'flex-start' } });
         const basicColors = ['#EF476F', '#2B2D42', '#118AB2', '#073B4C'];
         let favColors = [];
         try { favColors = JSON.parse(localStorage.getItem('kg_fav_colors') || '[]'); } catch (e) { }
@@ -1403,12 +1434,11 @@ export function createPanelBuilders(api) {
           const isSelected = currentColor === c;
           wrap.appendChild(el('div', {
             style: {
-              width: '14px', height: '14px', borderRadius: '3px',
+              width: '14px', height: '14px', flex: 'none', borderRadius: '3px',
               background: isTransparent ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : c,
               cursor: 'pointer',
               border: isSelected ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
-              transform: isSelected ? 'scale(1.1)' : 'scale(1)',
-              transition: 'all 0.15s', boxSizing: 'border-box'
+              transition: 'border-color 0.15s', boxSizing: 'border-box'
             },
             onMousedown: (e) => e.preventDefault(),
             onClick: () => {
@@ -1418,6 +1448,23 @@ export function createPanelBuilders(api) {
             }
           }));
         });
+
+        // 自定义取色器：跟色块同一行、同样 14px
+        const colorInput = document.createElement('input');
+        colorInput.type = 'color';
+        colorInput.value = currentColor;
+        colorInput.className = 'color-swatch-btn';
+        colorInput.addEventListener('change', (ev) => {
+          currentColor = ev.target.value;
+          localStorage.setItem('kg_shape_color', currentColor);
+          buildSymbolPanel(panel);
+        });
+        wrap.appendChild(el('label', {
+          style: { display: 'flex', alignItems: 'center', gap: '2px', cursor: 'pointer', fontSize: '10px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', marginLeft: '2px', flex: 'none' }
+        }, [
+          colorInput, el('span', { text: '自定义' })
+        ]));
+
         return wrap;
       })()
     ]));

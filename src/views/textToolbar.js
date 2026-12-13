@@ -12,7 +12,7 @@ import { isMobile } from '../utils/platform.js';
 import { audioRecorderModal, getAudiosForPoint, renderAudioList } from './audio.js';
 import { renderImageList } from './imageList.js';
 import { dbPut, dbAll, getImageCached } from '../db.js';
-import { placeFloatingPanel } from '../utils/floatPanel.js';
+import { placeFloatingPanel, refreshFloatingPanels } from '../utils/floatPanel.js';
 import { createPanelBuilders } from './textToolbarPanels.js';
 import { createContentOps } from './textToolbarContent.js';
 import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from '../utils/pasteClean.js';
@@ -587,12 +587,118 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   }, { signal: docSignal });
 
   function closePanels() {
-    document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });
+    document.querySelectorAll('.edit-point-panel').forEach(p => {
+      // 内联档的面板关掉时先还原成浮层样式（快照里带 display），再隐藏，
+      // 否则下次打开会带着 static 布局去算 top/left
+      if (p.dataset.inlineDock === '1') undockPanel(p);
+      p.style.display = 'none';
+    });
+    // 临时浮层（智能选择 / 引用 / 公式 / 遮罩）用完即弃：直接移除。
+    // 它们打的是 data-float-temp，不能只 display:none —— 否则下次点按钮时
+    // 「existingPanel 已存在」会被判定成"再点一次关闭"，第一次点击看起来毫无反应。
+    document.querySelectorAll('[data-float-temp="1"]').forEach(p => p.remove());
     ctx.isPanelOpen = false;
     requestAnimationFrame(() => {
       try { if (typeof updateFormatStatus === 'function' && formatStatus && formatStatus.isConnected) updateFormatStatus(); } catch (e) { }
     });
   };
+
+  // ==================== 工具面板「手动内联」 ====================
+  // 矮窗口里浮层只能压高度 + 内部滚动，内容永远看不全。这里给每个面板加一个
+  // 【⇩ 内联展开 / ⇧ 回到浮层】小开关：内联时把面板插到工具栏下方、随页面一起滚，
+  // 完整铺开、没有内部滚动条。只认手动点击 —— 面板不会再自己跳档。
+  const dockedSnapshot = new WeakMap();   // panel -> 浮层时的行内 style 快照
+  const dockedDispose = new WeakMap();    // panel -> placeFloatingPanel 的解绑函数
+  const dockedAnchor = new WeakMap();     // panel -> 打开它的工具栏按钮
+
+  function syncDockToggle(panel, docked) {
+    const t = panel.querySelector('[data-dock-toggle="1"]');
+    if (!t) return;
+    t.textContent = docked ? '⇧ 浮层' : '⇩ 内联';
+    t.title = docked ? '收回到按钮下方，变回浮层' : '铺到工具栏下方，内容一次看全（页面会变高，可滚动看）';
+  }
+
+  // 浮层 → 内联：从 fixed 变成插在工具栏下方的页内块
+  function dockPanelInline(panel, btn) {
+    if (!panel || !panel.isConnected || panel.dataset.inlineDock === '1') return;
+    panel.dataset.inlineDock = '1';
+    if (btn) dockedAnchor.set(panel, btn);
+    dockedSnapshot.set(panel, panel.getAttribute('style') || '');
+
+    // 先退掉浮层注册：否则 compute() 还会继续往这个已经参与布局的面板里写 top/left/maxHeight
+    const off = dockedDispose.get(panel);
+    if (off) { try { off(); } catch (e) { } dockedDispose.delete(panel); }
+
+    const pw = panel.offsetWidth || 220;
+    const s = panel.style;
+    s.position = 'static';
+    s.top = ''; s.left = ''; s.right = ''; s.bottom = '';
+    s.zIndex = '';
+    s.width = pw + 'px';
+    s.maxWidth = '100%';
+    s.maxHeight = 'none';
+    s.overflowY = 'visible';
+    s.margin = '6px 0 2px';
+    s.boxShadow = 'none';
+    s.visibility = 'visible';
+    s.display = 'flex';
+    delete panel.dataset.floatPanel;
+    delete panel.dataset.dense;
+
+    if (toolbarWrapper && toolbarWrapper.parentNode) {
+      toolbarWrapper.parentNode.insertBefore(panel, toolbarWrapper.nextSibling);
+    }
+    syncDockToggle(panel, true);
+    try { panel.scrollIntoView({ block: 'center' }); } catch (e) { }
+  }
+
+  // 内联 → 浮层：还原打开时的样式，重新走一遍统一摆放
+  function undockPanel(panel) {
+    if (!panel || panel.dataset.inlineDock !== '1') return;
+    delete panel.dataset.inlineDock;
+    const snap = dockedSnapshot.get(panel);
+    dockedSnapshot.delete(panel);
+    if (snap !== undefined) panel.setAttribute('style', snap);
+    if (panel.parentNode !== document.body) document.body.appendChild(panel);
+    const btn = dockedAnchor.get(panel);
+    if (btn) dockedDispose.set(panel, placeFloatingPanel(panel, btn, { gap: 8, minSide: 170 }));
+    else refreshFloatingPanels();
+    syncDockToggle(panel, false);
+  }
+
+  // 内容每次打开都会重建，所以这个开关也要每次重新挂到最后一行
+  function attachDockToggle(panel, btn) {
+    const docked = panel.dataset.inlineDock === '1';
+    panel.appendChild(el('div', {
+      style: {
+        display: 'flex', justifyContent: 'flex-end', alignItems: 'center',
+        // 浮层被压矮、内部出现滚动条时，这一行要跟着滚到底部一直可见（sticky），
+        // 否则「⇩ 内联展开」被埋在滚动区里，用户永远点不到。
+        position: 'sticky', bottom: '0', zIndex: '2',
+        margin: '2px 0 0', padding: '2px 0 3px',
+        background: 'var(--card)',
+        borderTop: '1px dashed rgba(0,0,0,.08)'
+      }
+    }, [
+      el('button', {
+        class: 'btn btn-sm btn-ghost',
+        'data-dock-toggle': '1',
+        text: docked ? '⇧ 浮层' : '⇩ 内联',
+        title: docked ? '收回到按钮下方，变回浮层' : '铺到工具栏下方，内容一次看全（页面会变高，可滚动看）',
+        style: {
+          padding: '0 3px', height: '15px', minHeight: '15px', fontSize: '9.5px',
+          lineHeight: '1', whiteSpace: 'nowrap', color: 'var(--text-3)',
+          background: 'transparent', border: 'none'
+        },
+        onMousedown: (e) => e.preventDefault(),
+        onClick: (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (panel.dataset.inlineDock === '1') undockPanel(panel);
+          else dockPanelInline(panel, btn);
+        }
+      })
+    ]));
+  }
 
   // 点击工具栏、面板内部、其它弹窗以外的任意位置，关闭所有浮层面板
   document.addEventListener('pointerdown', (e) => {
@@ -614,19 +720,37 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   const themePanel = el('div', { class: 'edit-point-panel', style: { display: 'none', position: 'fixed', zIndex: '99999', background: 'var(--card)', padding: '12px', borderRadius: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', flexDirection: 'column', width: '220px', gap: '10px', border: '1px solid rgba(0,0,0,.1)' } });
   document.body.appendChild(themePanel);
 
-  const showPanelAtBtn = (panel, btn, htmlBuilder) => {
+  const showPanelAtBtn = (panel, btn, htmlBuilder, key) => {
     // 必须在隐藏所有面板【之前】判断目标面板是否已打开，否则 isHidden 永远是 true
-    const wasOpen = panel.style.display !== 'none' && ctx.isPanelOpen === true;
+    // 同一个 DOM 会被多个按钮复用（colorPanel 同时服务「文字修饰 / 文字颜色 / 背景高亮」），
+    // 只看 display 会把「切换到另一种内容」误判成「点的还是同一个按钮」而直接关掉，
+    // 用户得再点一次面板才出来 —— 所以还要比对内容身份 key。
+    const panelKey = key || panel.id || panel.className;
+    const wasOpen = panel.style.display !== 'none' && ctx.isPanelOpen === true
+      && panel.dataset.panelKey === panelKey;
     closePanels();
     if (wasOpen) return;                 // 同一个按钮再点一次 → 关闭
+    // 上一次是内联档：先恢复成浮层，再按新内容重摆（否则 static 布局会让摆放失效）
+    if (panel.dataset.inlineDock === '1') undockPanel(panel);
     saveExplainRange();
     // 平板：主动让编辑器失焦以收起软键盘，避免遮挡面板（选区已由 saveExplainRange 保存）
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     ctx.isPanelOpen = true;
+    panel.dataset.panelKey = panelKey;
     panel.style.display = 'flex'; panel.style.visibility = 'hidden'; panel.innerHTML = ''; htmlBuilder(panel);
-    // 统一摆放：避开底部操作栏（保存/退出那排）、按 visualViewport 计算键盘占用、
-    // 空间不足时压缩高度并内部滚动。详见 src/utils/floatPanel.js
-    placeFloatingPanel(panel, btn, { gap: 8, minSide: 170 });
+    // 【⇩ 内联展开】开关（每个面板都有，手动切换，见 dockPanelInline）
+    attachDockToggle(panel, btn);
+    // 统一摆放：贴在按钮下方，允许压住底部保存栏；**不压缩高度、不出内部滚动条**，
+    // 放不下时整体上移。详见 src/utils/floatPanel.js
+    dockedAnchor.set(panel, btn);
+    dockedDispose.set(panel, placeFloatingPanel(panel, btn, { gap: 8, minSide: 170 }));
+    // 兜底：万一 compute 因为锚点异常提前返回（第一次打开时 top 还是空的），
+    // 先把它摆到按钮下方再显示。否则面板会先在屏幕角落露一帧再跳过去 —— 肉眼就是「闪一下」。
+    if (!panel.style.top) {
+      const br = btn.getBoundingClientRect();
+      panel.style.top = Math.round(br.bottom + 8) + 'px';
+      panel.style.left = Math.round(br.left) + 'px';
+    }
     panel.style.visibility = 'visible';
   };
 
@@ -865,6 +989,18 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     copyBtn, toastSuccess, toastError, confirmBox, fmtDate, dbPut, dbAll, isMobile,
   };
   const panels = createPanelBuilders(api);
+  // 颜色收藏的真正实现（读写 kg_fav_colors）在 panels 里。挖空 / 引用 / 符号这些内容面板
+  // 也要用，必须在 createContentOps 拆包前补进共享 api；
+  // 否则 api.getFavoriteColors 是 undefined → 「系统级错误: getFavoriteColors is not a function」。
+  Object.assign(api, {
+    getFavoriteColors: panels.getFavoriteColors,
+    saveFavoriteColors: panels.saveFavoriteColors,
+    addFavoriteColor: panels.addFavoriteColor,
+    removeFavoriteColors: panels.removeFavoriteColors,
+    hexToRgba: panels.hexToRgba,
+    openFavoriteManager: panels.openFavoriteManager,
+    openNativeColorPicker: panels.openNativeColorPicker
+  });
   const content = createContentOps(api);
   const { btnFont, btnLine, btnAlign, btnTheme,
     alignmentPanel, colorPanel, symbolPanel } = panels;
@@ -910,7 +1046,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   // 先定义 btnSymbol
   const symbolIconSvg = `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
-  let btnSymbol = createToolBtn(symbolIconSvg, '插入形状/符号', () => showPanelAtBtn(symbolPanel, btnSymbol, panels.buildSymbolPanel));
+  let btnSymbol = createToolBtn(symbolIconSvg, '插入形状/符号', () => showPanelAtBtn(symbolPanel, btnSymbol, panels.buildSymbolPanel, 'symbol'));
 
   // 5. 渲染工具栏按钮（按正确顺序组装）
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
@@ -925,9 +1061,11 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarInner.appendChild(btnSymbol);
 
   // 【正确初始化：先定义，再塞入】
-  let btnDeco = createToolBtn(icons.underline, '文字修饰 (下划线/线条)', () => showPanelAtBtn(colorPanel, btnDeco, panels.buildTextDecoPanel));
-  let btnColor = createToolBtn(icons.color, '文字颜色', () => showPanelAtBtn(colorPanel, btnColor, panels.buildColorPanel('foreColor')));
-  let btnHighLight = createToolBtn(icons.highlight, '背景高亮', () => showPanelAtBtn(colorPanel, btnHighLight, panels.buildColorPanel('hiliteColor')));
+  // 后三个共用 colorPanel 这一个 DOM，所以必须给不同的内容 key，
+  // 否则在「文字修饰」开着时点「文字颜色」会被当成同一个按钮而直接关掉。
+  let btnDeco = createToolBtn(icons.underline, '文字修饰 (下划线/线条)', () => showPanelAtBtn(colorPanel, btnDeco, panels.buildTextDecoPanel, 'deco'));
+  let btnColor = createToolBtn(icons.color, '文字颜色', () => showPanelAtBtn(colorPanel, btnColor, panels.buildColorPanel('foreColor'), 'color'));
+  let btnHighLight = createToolBtn(icons.highlight, '背景高亮', () => showPanelAtBtn(colorPanel, btnHighLight, panels.buildColorPanel('hiliteColor'), 'highlight'));
 
   toolbarInner.appendChild(btnDeco);
   toolbarInner.appendChild(btnColor);

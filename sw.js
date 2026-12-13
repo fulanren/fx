@@ -217,7 +217,10 @@ self.addEventListener('fetch', (e) => {
   if (req.mode === 'navigate') {
     e.respondWith((async () => {
       try {
-        const res = await fetch(req);
+        // no-store：绕过 HTTP 启发式缓存。本地静态服务器（python http.server / 类似工具）
+        // 不发 Cache-Control，浏览器会按 (now - Last-Modified)/10 自己缓存一段时间，
+        // 于是「改了 JS、刷新还是旧界面」——NetworkFirst 也就名存实亡了。
+        const res = await fetch(req, { cache: 'no-store' });
         const c = await caches.open(PRECACHE);
         await c.put(abs('./index.html'), res.clone());      // 顺手保鲜
         return res;
@@ -276,7 +279,9 @@ self.addEventListener('fetch', (e) => {
       e.respondWith((async () => {
         const cache = await caches.open(RUNTIME);
         try {
-          const res = await fetch(req);
+          // no-store：见导航分支的说明。没有它，本地服务器的 JS 会被浏览器启发式缓存，
+          // 刷新时直接吃本地副本，改了代码也看不到变化。
+          const res = await fetch(req, { cache: 'no-store' });
           if (res && res.ok && res.type === 'basic') {
             await cache.put(req, res.clone());
             trim(RUNTIME, RUNTIME_MAX);
