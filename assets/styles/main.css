@@ -337,6 +337,11 @@ body {
   font-family: inherit;
   min-height: 44px;
   transition: opacity .15s;
+  /* emoji + 文字混排时用 flex 居中，避免 emoji 行框把文字压到胶囊底部 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
 }
 
 .btn:active {

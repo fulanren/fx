@@ -1285,8 +1285,9 @@ function showConflictResolver(conflicts, footerButtons = []) {
 
     // 全局工具栏
     const toolbar = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px', borderBottom: '1px dashed rgba(0,0,0,.1)', paddingBottom: '10px' } });
-    const makeBatchBtn = (label, value, color) => el('button', {
-      class: 'btn btn-sm btn-ghost', text: label, style: { fontSize: '12px', padding: '4px 10px', background: color || 'var(--bg)' },
+    const makeBatchBtn = (icon, label, value, color) => el('button', {
+      class: 'btn btn-sm btn-ghost',
+      style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', lineHeight: '1', height: '26px', minHeight: '26px', padding: '0 10px', fontSize: '12px', background: color || 'var(--bg)' },
       onClick: () => {
         ['tasks', 'chapters', 'points'].forEach(type => conflicts[type].forEach(it => {
           // 「覆盖」只作用于已存在同名项；全新内容保持新建，避免显示成「覆盖旧项目」
@@ -1296,18 +1297,34 @@ function showConflictResolver(conflicts, footerButtons = []) {
         if (value !== 'skip') { curMode = value; saveMode(value); paintMode(); }
         renderList();
       }
-    });
-    toolbar.appendChild(makeBatchBtn('✅ 全部另存 (1)', 'rename', 'rgba(142,202,230,.15)'));
-    toolbar.appendChild(makeBatchBtn('🔄 全部覆盖旧项（修正层级用这个）', 'overwrite', 'rgba(255,209,102,.28)'));
-    toolbar.appendChild(makeBatchBtn('⏭ 全部忽略', 'skip', 'rgba(239,71,111,.1)'));
+    }, [
+      el('span', { text: icon, style: { display: 'inline-flex', alignItems: 'center', height: '14px', lineHeight: '1', fontSize: '12px' } }),
+      el('span', { text: label, style: { display: 'inline-flex', alignItems: 'center', lineHeight: '1' } }),
+    ]);
+    toolbar.appendChild(makeBatchBtn('✅', '全部另存 (1)', 'rename', 'rgba(142,202,230,.15)'));
+    toolbar.appendChild(makeBatchBtn('🔄', '全部覆盖旧项（修正层级用这个）', 'overwrite', 'rgba(255,209,102,.28)'));
+    toolbar.appendChild(makeBatchBtn('⏭', '全部忽略', 'skip', 'rgba(239,71,111,.1)'));
     box.appendChild(toolbar);
 
     const listWrap = el('div', { style: { flex: '1', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' } });
 
+    const collapsedGroups = new Set();   // 折叠状态：tasks / chapters / points
+
     const renderGroup = (title, type, items) => {
       if (items.length === 0) return null;
+      const isCollapsed = collapsedGroups.has(type);
       const group = el('div', { style: { border: '1px solid rgba(0,0,0,.08)', borderRadius: '6px', padding: '6px 8px', background: 'var(--card)' } });
-      const headRow = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' } });
+      const toggleGroup = () => {
+        if (collapsedGroups.has(type)) collapsedGroups.delete(type); else collapsedGroups.add(type);
+        renderList();
+      };
+      const headRow = el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: isCollapsed ? '0' : '4px' } });
+
+      headRow.appendChild(el('span', {
+        text: isCollapsed ? '▶' : '▼',
+        style: { width: '12px', flex: 'none', textAlign: 'center', fontSize: '10px', color: 'var(--text-2)', cursor: 'pointer' },
+        onClick: (e) => { e.stopPropagation(); toggleGroup(); }
+      }));
 
       const groupCb = el('input', {
         type: 'checkbox', checked: true, style: { width: '16px', height: '16px', cursor: 'pointer', margin: 0 },
@@ -1318,12 +1335,19 @@ function showConflictResolver(conflicts, footerButtons = []) {
         }
       });
       headRow.appendChild(groupCb);
-      headRow.appendChild(el('span', { text: `${title} (${items.length})`, style: { fontWeight: '600', fontSize: '13px', flex: '1' } }));
+      headRow.appendChild(el('span', {
+        text: `${title} (${items.length})${isCollapsed ? ' · 已折叠' : ''}`,
+        style: { fontWeight: '600', fontSize: '13px', flex: '1', cursor: 'pointer', userSelect: 'none' },
+        onClick: () => toggleGroup()
+      }));
 
       const makeMiniBtn = (label, val) => el('button', { class: 'btn btn-sm btn-ghost', text: label, style: { fontSize: '11px', padding: '2px 6px', minHeight: 'auto', height: '22px' }, onClick: () => { items.forEach(it => decisions[type].set(it.incoming.id, val)); renderList(); } });
       headRow.appendChild(makeMiniBtn('附名', 'rename'));
       headRow.appendChild(makeMiniBtn('覆盖', 'overwrite'));
       group.appendChild(headRow);
+
+      const body = el('div', { style: { display: isCollapsed ? 'none' : 'block' } });
+      group.appendChild(body);
 
       items.forEach(it => {
         const current = decisions[type].get(it.incoming.id) || 'rename';
@@ -1400,12 +1424,13 @@ function showConflictResolver(conflicts, footerButtons = []) {
         } else {
           row.appendChild(el('span', { text: '⏭ 已跳过', style: { fontSize: '12px', color: 'var(--text-2)' } }));
         }
-        group.appendChild(row);
+        body.appendChild(row);
       });
       return group;
     };
 
     function renderList() {
+      const keepTop = listWrap.scrollTop;
       listWrap.innerHTML = '';
       const gt = renderGroup('📁 文件夹', 'tasks', conflicts.tasks);
       if (gt) listWrap.appendChild(gt);
@@ -1413,6 +1438,7 @@ function showConflictResolver(conflicts, footerButtons = []) {
       if (gc) listWrap.appendChild(gc);
       const gp = renderGroup('💡 知识点', 'points', conflicts.points);
       if (gp) listWrap.appendChild(gp);
+      listWrap.scrollTop = keepTop;
     }
     renderList();
     box.appendChild(listWrap);
