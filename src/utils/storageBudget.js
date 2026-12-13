@@ -218,6 +218,22 @@ export async function storageReport() {
     big.slice(0, 15).forEach((it, i) => {
       lines.push(`${String(i + 1).padStart(2)}. ${formatBytes(it.size).padStart(9)}  [${it.name}]  ${it.url}`);
     });
+
+    // 外壳缓存到底装了什么：卡片再多它也不会涨，看清楚就不会误清
+    const shell = big.filter(it => /shell/i.test(it.name) && it.size > 0);
+    if (shell.length) {
+      const shellBytes = shell.reduce((s, it) => s + it.size, 0);
+      const head = shell.slice(0, 12);
+      const headBytes = head.reduce((s, it) => s + it.size, 0);
+      lines.push(`\n外壳缓存逐文件（${shell.length} 条 / ${formatBytes(shellBytes)}，全部是本应用自身的 HTML/CSS/JS）：`);
+      head.forEach((it, i) => {
+        const rel = it.url.replace(/^https?:\/\/[^/]+\//, '');
+        lines.push(`${String(i + 1).padStart(2)}. ${formatBytes(it.size).padStart(9)}  ${rel}`);
+      });
+      if (shell.length > head.length) {
+        lines.push(`     …其余 ${shell.length - head.length} 条合计 ${formatBytes(shellBytes - headBytes)}`);
+      }
+    }
   } catch (e) {
     lines.push('缓存读取失败：' + (e.message || e));
   }

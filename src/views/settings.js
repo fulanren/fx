@@ -980,7 +980,7 @@ async function openStorageBreakdown() {
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } }, [
     el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
       el('h3', { text: '📊 占用明细' }),
-      el('p', { text: '各分区真实体积 + 离线缓存分开算（不含本地文件夹里的 PDF）。要逐文件清单：F12 → Console 运行 kgStorageReport()。', style: { fontSize: '11px', color: 'var(--text-2)' } }),
+      el('p', { text: '各分区真实体积 + 离线缓存分开算（不含本地文件夹里的 PDF）。外壳 = 应用自身的 HTML/CSS/JS，卡片再多也不会变大。要逐文件清单：F12 → Console 运行 kgStorageReport()。', style: { fontSize: '11px', color: 'var(--text-2)' } }),
       el('div', { id: 'storage-breakdown', style: { margin: '10px 0', fontSize: '13px' }, text: '统计中…' }),
       el('div', { class: 'confirm-actions' }, [
         el('button', {
@@ -1056,8 +1056,8 @@ async function openStorageBreakdown() {
     const shellPart = cache.parts.find(p => /shell/i.test(p.name));
     const rtPart = cache.parts.find(p => /runtime/i.test(p.name));
     const bits = [];
-    if (shellPart) bits.push(`外壳 ${formatBytes(shellPart.bytes)}`);
-    if (rtPart) bits.push(`运行时 ${formatBytes(rtPart.bytes)}（vendor / OCR 语言包 / wasm）`);
+    if (shellPart) bits.push(`外壳 ${formatBytes(shellPart.bytes)}（index.html + CSS + src 全部 JS，约 100 个文件）`);
+    if (rtPart) bits.push(`运行时 ${formatBytes(rtPart.bytes)}（三方库 / 字体 / OCR 语言包）`);
     // 同一类缓存出现多个版本号 = 有旧版本残留，刷新一次会被 activate 自动清掉
     const vers = new Set(cache.parts.map(p => (p.name.match(/-v(\d+)$/) || [])[1]).filter(Boolean));
     if (vers.size > 1) bits.push('发现旧版本缓存，刷新一次页面会自动清掉');
