@@ -14,6 +14,7 @@ import { renderImageList } from './imageList.js';
 import { dbPut, dbAll, getImageCached } from '../db.js';
 import { createPanelBuilders } from './textToolbarPanels.js';
 import { createContentOps } from './textToolbarContent.js';
+import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from '../utils/pasteClean.js';
 
 // ===================================================================
 // 承载 "文字解释" 那一列富文本工具栏的全部构建与交互逻辑。
@@ -304,23 +305,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
     // 通过 paste 事件读取剪贴板：不受 clipboard-read 权限 / 跟踪防护影响，外部复制的内容也能拿到
   // ===== 粘贴净化统一逻辑 =====
-  // 四档均【保留换行与 Tab】，仅清理行内空格：
-  // none=原样 | space=连续空格压成1个 | newline=去行内半角空格 | all=彻底去行内空格(含全角)
-  function cleanPastedText(text, mode) {
-    if (!text || mode === 'none') return text;
-    let out = text;
-    if (mode === 'space') out = out.replace(/ {2,}/g, ' ');
-    if (mode === 'newline') out = out.replace(/ +/g, '');
-    if (mode === 'all') out = out.replace(/[ \u3000]+/g, '');
-    return out;
-  }
-  // HTML：按标签切分，只净化标签之间的文本节点，标签与属性里的空格原样保留
-  function cleanPastedHtml(html, mode) {
-    if (!html || mode === 'none') return html;
-    return html.split(/(<[^>]+>)/g).map(seg =>
-      /^<[^>]+>$/.test(seg) ? seg : cleanPastedText(seg, mode)
-    ).join('');
-  }
+  // 五档：none 原样 | space 压多余空格 | newline 去行内空白 | br 去换行 | all 连标签一起彻底净化
+  // 具体语义见 src/utils/pasteClean.js（编辑页原生粘贴、批量解析共用同一份）
 
   async function waitPasteAndInsert(withFormat, cleanMode, internal = null) {
     const escapeHtml = (s) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -420,7 +406,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // ================== 2. 粘贴按钮 ==================
   // 左键/右键统一：每次都弹「选择粘贴格式」面板，内部/外部内容都按本次所选粘贴
   const PASTE_PREF_KEY = 'kg_paste_pref';
-  let pastePref = { withFormat: true, cleanMode: 'all' };   // 默认彻底净化行内
+  let pastePref = { withFormat: true, cleanMode: 'all' };   // 默认彻底净化（连标签与换行一起清）
   try {
     const _saved = JSON.parse(localStorage.getItem(PASTE_PREF_KEY) || 'null');
     if (_saved && typeof _saved.withFormat === 'boolean') pastePref = _saved;
@@ -469,23 +455,17 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       ]),
 
       el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '4px', marginBottom: '12px' } }),
-      el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '深度净化（仅清理行内空白，保留换行与 Tab 分隔）：' }),
+      el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '深度净化（从轻到重；「彻底净化」会连标签、空格、换行一起清掉）：' }),
 
-      // 净化选项区（回显上次选择，默认彻底净化行内）
-      el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' } }, [
-        el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-          el('input', { type: 'radio', name: 'cleanMode', value: 'none', checked: cleanMode === 'none', onChange: () => cleanMode = 'none' }), '保留空格、换行'
-        ]),
-        el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-          el('input', { type: 'radio', name: 'cleanMode', value: 'space', checked: cleanMode === 'space', onChange: () => cleanMode = 'space' }), '仅去多余空格'
-        ]),
-        el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-          el('input', { type: 'radio', name: 'cleanMode', value: 'newline', checked: cleanMode === 'newline', onChange: () => cleanMode = 'newline' }), '仅去行内空白'
-        ]),
-        el('label', { style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' } }, [
-          el('input', { type: 'radio', name: 'cleanMode', value: 'all', checked: cleanMode === 'all', onChange: () => cleanMode = 'all' }), '彻底净化行内'
-        ])
-      ]),
+      // 净化选项区（回显上次选择，默认彻底净化）
+      el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' } },
+        PASTE_CLEAN_MODES.map(([value, label]) => el('label', {
+          style: { flex: '1 1 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)', whiteSpace: 'nowrap' }
+        }, [
+          el('input', { type: 'radio', name: 'cleanMode', value, checked: cleanMode === value, onChange: () => cleanMode = value }),
+          label
+        ]))
+      ),
       el('div', { style: { fontSize: '11px', color: 'var(--text-3)', marginTop: '12px', textAlign: 'center' }, text: '每次粘贴都会弹出本面板；所选净化会被记住并同步到编辑框直接粘贴' })
     ]);
     mask.appendChild(box); document.body.appendChild(mask);

@@ -15,29 +15,15 @@ import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
 import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
+// 粘贴净化五档（与 textToolbar.js、批量解析共用同一份实现）
+import { cleanPastedText, cleanPastedHtml } from '../utils/pasteClean.js';
 
 // 读取工具栏 📥 记住的净化偏好（与 textToolbar.js 的 PASTE_PREF_KEY 一致）
 function readPasteCleanMode() {
   try {
     const pref = JSON.parse(localStorage.getItem('kg_paste_pref') || 'null');
-    return (pref && typeof pref.cleanMode === 'string') ? pref.cleanMode : 'all';   // 默认彻底净化行内
+    return (pref && typeof pref.cleanMode === 'string') ? pref.cleanMode : 'all';   // 默认彻底净化
   } catch (_) { return 'all'; }
-}
-// 粘贴净化统一逻辑（与 textToolbar.js 完全同款）：四档均保留换行与 Tab，仅清理行内空格
-// none=原样 | space=连续空格压成1个 | newline=去行内半角空格 | all=彻底去行内空格(含全角)
-function cleanPastedText(text, mode) {
-  if (!text || mode === 'none') return text;
-  let out = text;
-  if (mode === 'space') out = out.replace(/ {2,}/g, ' ');
-  if (mode === 'newline') out = out.replace(/ +/g, '');
-  if (mode === 'all') out = out.replace(/[ \u3000]+/g, '');
-  return out;
-}
-function cleanPastedHtml(html, mode) {
-  if (!html || mode === 'none') return html;
-  return html.split(/(<[^>]+>)/g).map(seg =>
-    /^<[^>]+>$/.test(seg) ? seg : cleanPastedText(seg, mode)
-  ).join('');
 }
 
 // 高亮逻辑置于 renderEditPoint 闭包内，以便访问渲染期状态

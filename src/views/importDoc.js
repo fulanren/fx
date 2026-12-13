@@ -2,6 +2,7 @@ import { el } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
+import { cleanPastedText } from '../utils/pasteClean.js';
 
 
 // ============ 富文本粘贴工具（Word/Excel 格式保留） ============
@@ -138,19 +139,26 @@ function sanitizeRichHtml(html) {
 
 
 // 依据净化模式清理 HTML 里文本节点的行内空白（保留 Tab 分隔 / 块级换行）
+// 批量解析里「换行 = 一张卡片」，所以这里的 all 只清行内、保留换行；br 才是把多行并成一行。
 function purifyRichHtml(html, cleanMode) {
   if (cleanMode === 'none' || !html) return html;
+  let src = html;
+  if (cleanMode === 'br') {
+    // 去换行：<br> 与块级标签边界都删掉 → 整段并成一行（只生成一张卡）
+    src = src.replace(/<br\s*\/?>/gi, '')
+      .replace(/<\/?(?:p|div|li|h[1-6]|tr|blockquote|section|article|pre)(?:\s[^>]*)?>/gi, '');
+  }
   let doc;
-  try { doc = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html'); }
-  catch (e) { return html; }
+  try { doc = new DOMParser().parseFromString('<body>' + src + '</body>', 'text/html'); }
+  catch (e) { return src; }
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
   nodes.forEach(n => {
     let v = n.nodeValue;
     if (cleanMode === 'space') v = v.replace(/ {2,}/g, ' ');
-    else if (cleanMode === 'newline') v = v.replace(/[\r\n]+/g, '').replace(/ {2,}/g, ' ');
-    else if (cleanMode === 'all') v = v.replace(/[\r\n]+/g, '').replace(/[ ]+/g, '');
+    else if (cleanMode === 'newline' || cleanMode === 'br') v = v.replace(/[\r\n]+/g, '').replace(/ +/g, '');
+    else if (cleanMode === 'all') v = v.replace(/[\s\u00a0\u3000\u200b-\u200d\ufeff]+/g, '');
     n.nodeValue = v;
   });
   return doc.body.innerHTML;
@@ -1189,14 +1197,22 @@ function openBatchPasteFormatModal(onPaste) {
   const pMask = el('div', { class: 'confirm-mask', style: { zIndex: 9999999 } });
   let cleanMode = 'none'; // none | space | newline | all
 
-  // 纯文本按行包成 <div>，净化只处理行内空白，Tab（Excel 分隔）与换行始终保留
-  const plainToHtml = (text) => text.split('\n').map(line => {
-    let l = line.replace(/\u00a0/g, ' ');
-    if (cleanMode === 'space') l = l.replace(/ {2,}/g, ' ');
-    else if (cleanMode === 'newline') l = l.replace(/ {2,}/g, ' ');
-    else if (cleanMode === 'all') l = l.replace(/[ ]+/g, '');
-    return '<div>' + (richEscapeHtml(l) || '<br>') + '</div>';
-  }).join('');
+  // 纯文本按行包成 <div>，换行=卡片分隔；各档净化作用于每行内部
+  const plainToHtml = (text) => {
+    const flat = text.replace(/\u00a0/g, ' ');
+    // 仅去换行：所有行并成一行 → 只生成一张卡
+    if (cleanMode === 'br') {
+      return '<div>' + (richEscapeHtml(cleanPastedText(flat, 'br')) || '<br>') + '</div>';
+    }
+    return text.split('\n').map(line => {
+      const l = cleanPastedText(line.replace(/\u00a0/g, ' '), cleanMode);
+      return '<div>' + (richEscapeHtml(l) || '<br>') + '</div>';
+    }).join('');
+  };
+
+  // 净化结果提示：br 会合并成一张卡，其余档保留换行
+  const pasteNote = () => cleanMode === 'none' ? '已纯文本粘贴'
+    : (cleanMode === 'br' ? '已粘贴（已去换行，并成一张卡）' : '已粘贴（已净化行内空白，保留换行分隔）');
 
   // 未授权剪贴板读取时，提示用户按 Ctrl+V，从 paste 事件读取外部复制的带格式/纯文本内容
   const waitPasteInBatch = (withFormat) => {
@@ -1232,7 +1248,7 @@ function openBatchPasteFormatModal(onPaste) {
           return toastError('剪贴板为空');
         }
         onPaste(plainToHtml(text));
-        toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）');
+        toastSuccess(pasteNote());
       }
     };
     document.addEventListener('paste', onPasteHandler, true);
@@ -1240,7 +1256,7 @@ function openBatchPasteFormatModal(onPaste) {
   };
 
   const radioRow = (value, label, checked) => el('label', {
-    style: { flex: '1 0 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)' }
+    style: { flex: '1 1 45%', padding: '6px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', background: 'var(--bg)', whiteSpace: 'nowrap' }
   }, [
     el('input', { type: 'radio', name: 'batchCleanMode', value, checked, onChange: () => cleanMode = value }), label
   ]);
@@ -1289,7 +1305,7 @@ function openBatchPasteFormatModal(onPaste) {
             const perm = navigator.permissions && await navigator.permissions.query({ name: 'clipboard-read' });
             if (perm && perm.state === 'granted') {
               const text = await navigator.clipboard.readText();
-              if (text) { onPaste(plainToHtml(text)); return toastSuccess(cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化行内空白，保留换行分隔）'); }
+              if (text) { onPaste(plainToHtml(text)); return toastSuccess(pasteNote()); }
             }
           } catch (e) { /* 静默失败，走 Ctrl+V */ }
           waitPasteInBatch(false);
@@ -1297,11 +1313,12 @@ function openBatchPasteFormatModal(onPaste) {
       })
     ]),
     el('div', { style: { borderTop: '1px dashed rgba(0,0,0,.1)', marginTop: '4px', marginBottom: '12px' } }),
-    el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（仅清理行内空白，保留换行与 Tab 分隔）：' }),
+    el('div', { style: { fontSize: '11px', color: 'var(--text-2)', marginBottom: '8px', textAlign: 'left' }, text: '✨ 深度净化（这里换行=卡片分隔；「彻底净化」只清行内，「仅去换行」才并成一张卡）：' }),
     el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center' } }, [
       radioRow('none', '保留空格、换行', true),
       radioRow('space', '仅去多余空格', false),
       radioRow('newline', '仅去行内空白', false),
+      radioRow('br', '仅去换行', false),
       radioRow('all', '彻底净化行内', false)
     ])
   ]);

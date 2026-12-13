@@ -355,7 +355,7 @@ export function renderHelp() {
               <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☑️ 智能选择</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>快捷选择神器！</b>点击弹出面板，支持一键【全选全部】。下方还集成了<b>按符号选</b>（可自由勾选句号、叹号等断点）、<b>按句数选</b>（如从光标处往后选 2 句）、<b>按字数选</b>（如往后选 15 个字）。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">␣ 插入空格</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">一键在光标处插入全角空格。支持加减号和快捷按钮（1格/2格/4格等），非常适合做申论首行缩进或排版对齐。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>点一下直接带格式复制</b>（保留字体、颜色、高亮等样式）。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>每次点击都弹出「选择粘贴格式」面板</b>：可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>，再选四档净化——<b>保留空格、换行 / 仅去多余空格 / 仅去行内空白 / 彻底净化行内</b>（默认最后一档）。净化<b>只清理行内空格、保留换行与 Tab 分隔</b>，选择会被记住并同步到编辑框原生粘贴。内部复制、外部复制都按这里所选粘贴。遇到浏览器无法读取剪贴板时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>每次点击都弹出「选择粘贴格式」面板</b>：可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>，再选五档净化——<b>保留空格、换行 / 仅去多余空格 / 仅去行内空白 / 仅去换行 / 彻底净化</b>（默认最后一档）。前四档<b>只动空格或换行、保留 Tab 分隔</b>；<b>「彻底净化」会把标签、空格、换行、全角空格一起清掉，只剩一段连续文字</b>（等于纯文字单行，格式全丢）。选择会被记住并同步到编辑框原生粘贴。内部复制、外部复制都按这里所选粘贴。遇到浏览器无法读取剪贴板时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">✂️ 剪切</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字剪切到系统剪贴板，并从输入框中移除。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🖌️ 格式刷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>神仙功能。</b>先选中一段带有颜色/字号/加粗的文字，点击格式刷，再去划选另一段文字，瞬间让其保持完全相同的样式。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">❝ 引用块</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">把选中的文字变成带左侧竖线的引用样式。点击后弹出面板，支持批量管理（全选/删除等），<b>且严格区分“内容区”和“解释区”</b>的引用。</td></tr>
@@ -510,13 +510,13 @@ export function renderHelp() {
   container.appendChild(createSection('📄 18. 文档批量导入与 Word / Excel 联动', `
     <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
       <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
-      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「📄 文档导入」进入。<br>② 选模式：粘贴文字选「⁂ 一键批量解析文本」；直接读文件选「📊 Excel/Word 直导入（保留颜色字号）」；按标题生成层级选「📑 智能解析大纲」。<br>③ 若粘贴：在 Excel / Word 里复制好两列 → 回页面点「📥 粘贴」→ 要颜色字号选「带格式粘贴」，只要文字选「纯文本粘贴」；也可直接 Ctrl+V 贴进富文本框。<br>④ 选目标文件夹：在弹窗文件夹树里点目标行的「选它 →」；要新建就点「➕ 新建文件夹」→ 填名称、选父级 →「创建并选中」；不想归类就选「🌍 散落卡片」。<br>⑤ 点「🍉 立即解析并导入」，按行拆好的卡片就进文件夹了。</div>
+      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「📄 文档导入」进入。<br>② 选模式：粘贴文字选「⁂ 一键批量解析文本」；直接读文件选「📊 Excel/Word 直导入（保留颜色字号）」；按标题生成层级选「📑 智能解析大纲」。<br>③ 若粘贴：在 Excel / Word 里复制好两列 → 回页面点「📥 粘贴」→ 要颜色字号选「带格式粘贴」，只要文字选「纯文本粘贴」；下方五档净化决定空格/换行怎么处理（<b>「彻底净化」= 纯文字单行，格式与换行全丢</b>）；也可直接 Ctrl+V 贴进富文本框。<br>④ 选目标文件夹：在弹窗文件夹树里点目标行的「选它 →」；要新建就点「➕ 新建文件夹」→ 填名称、选父级 →「创建并选中」；不想归类就选「🌍 散落卡片」。<br>⑤ 点「🍉 立即解析并导入」，按行拆好的卡片就进文件夹了。</div>
     </div>
 
     <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏「📄 文档导入」进入，一次可以生成几十上百张卡片。导入前会先让你<b>选择导入到哪个文件夹</b>。</div>
 
     <div style="margin-bottom: 8px;"><b>👉 四种导入模式，按需选：</b><br>
-      <b>⁂ 一键批量解析文本</b>：从 Excel / Word 复制两列文字直接粘贴，按行拆成卡片，最常用。<br>
+      <b>⁂ 一键批量解析文本</b>：从 Excel / Word 复制两列文字直接粘贴，按行拆成卡片，最常用（粘贴前弹窗里可选五档净化，默认<b>保留原样</b>）。<br>
       <b>📑 智能解析大纲</b>：导入文件，按标题层级自动生成大纲结构。<br>
       <b>📊 Excel/Word 直导入（保留颜色字号）</b>：直接选 .xlsx / .docx 文件读取，不依赖剪贴板。<br>
       <b>📄 全部作为纯知识点</b>：导入到当前文件夹，每行当一张独立卡片。
@@ -532,11 +532,11 @@ export function renderHelp() {
 
     <div style="margin-bottom: 8px; padding: 10px 12px; background: rgba(142,202,230,.08); border-radius: 8px;">
       <b>🎨 关于 Word / Excel 的格式：</b><br>
-      粘贴框是<b>富文本框</b>，贴进去是什么样，生成的卡片就是什么样，所见即所得。<b>点「📥 粘贴」每次都会弹出「选择粘贴格式」面板</b>：可选带格式/纯文本，以及四档净化（保留空格、换行 / 仅去多余空格 / 仅去行内空白 / <b>彻底净化行内</b>，默认最后一档）。净化只清行内空格、<b>保留换行与 Tab 分隔</b>，选择会被记住。带格式会保留字体、颜色、字号、加粗、下划线、表格边框等可见样式，并把样式压平到每个文字上，卡片脱离原文件也能显示；纯文本只保留文字。<br>
+      粘贴框是<b>富文本框</b>，贴进去是什么样，生成的卡片就是什么样，所见即所得。<b>点「📥 粘贴」每次都会弹出「选择粘贴格式」面板</b>：可选带格式/纯文本，以及五档净化（保留空格、换行 / 仅去多余空格 / 仅去行内空白 / 仅去换行 / <b>彻底净化</b>，默认最后一档）。前四档只动空格或换行、<b>保留 Tab 分隔</b>；<b>「彻底净化」会连标签、空格、换行、全角空格一起清掉</b>。选择会被记住。带格式会保留字体、颜色、字号、加粗、下划线、表格边框等可见样式，并把样式压平到每个文字上，卡片脱离原文件也能显示；纯文本只保留文字。<br>
       <b>直导入 xlsx</b> 能读出颜色、字号、加粗、斜体、下划线；<b>docx 走语义转换</b>，只保留加粗 / 斜体 / 标题 / 列表这类结构格式，<b>纯颜色和字号会丢</b>——要颜色字号请走「带格式粘贴」或 xlsx 直导入。
     </div>
 
-    <div style="margin-bottom: 8px;"><b>👉 两列内容怎么拆成「词语 + 解释」：</b><br>支持 Excel 复制的两列、Tab 制表符、竖线 <code>|</code>、<code>---</code> 分隔、连续多个空格等常见分隔方式，按行自动拆分，且<b>不会把 HTML 标签切断</b>。深度净化选项只清理行内空白，不影响换行和样式。</div>
+    <div style="margin-bottom: 8px;"><b>👉 两列内容怎么拆成「词语 + 解释」：</b><br>支持 Excel 复制的两列、Tab 制表符、竖线 <code>|</code>、<code>---</code> 分隔、连续多个空格等常见分隔方式，按行自动拆分，且<b>不会把 HTML 标签切断</b>。批量解析里<b>换行就是卡片分隔</b>：深度净化的「彻底净化行内」只清行内（仍按行分卡），「仅去换行」才会把多行并成一张卡。</div>
 
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 从 Excel 复制进来颜色 / 字号还是没显示？</summary>
