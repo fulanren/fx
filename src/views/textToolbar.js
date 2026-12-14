@@ -721,6 +721,17 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   document.body.appendChild(themePanel);
 
   const showPanelAtBtn = (panel, btn, htmlBuilder, key) => {
+    // 状态自愈：ctx 说「有面板开着」，但 DOM 里一个可见面板都没有（上一次中途抛错、
+    // 或面板被别处移除）。不清理的话，这一下点击会被算成「再点一次关闭」，
+    // 表现就是按钮点了没反应 —— 只能退出重进才恢复。
+    if (ctx.isPanelOpen) {
+      const anyVisible = Array.from(document.querySelectorAll('.edit-point-panel'))
+        .some(p => p.style.display !== 'none' && p.offsetWidth > 0);
+      if (!anyVisible) {
+        document.querySelectorAll('[data-float-temp="1"]').forEach(p => { try { p.remove(); } catch (e) { } });
+        ctx.isPanelOpen = false;
+      }
+    }
     // 必须在隐藏所有面板【之前】判断目标面板是否已打开，否则 isHidden 永远是 true
     // 同一个 DOM 会被多个按钮复用（colorPanel 同时服务「文字修饰 / 文字颜色 / 背景高亮」），
     // 只看 display 会把「切换到另一种内容」误判成「点的还是同一个按钮」而直接关掉，
@@ -737,7 +748,19 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     ctx.isPanelOpen = true;
     panel.dataset.panelKey = panelKey;
-    panel.style.display = 'flex'; panel.style.visibility = 'hidden'; panel.innerHTML = ''; htmlBuilder(panel);
+    panel.style.display = 'flex'; panel.style.visibility = 'hidden'; panel.innerHTML = '';
+    try {
+      htmlBuilder(panel);
+    } catch (err) {
+      // 半成品面板必须收掉：留下 display:flex + visibility:hidden 的残壳后，
+      // 这个按钮下次会被判定成「已经开着」而直接关掉，怎么点都打不开。
+      panel.style.display = 'none';
+      panel.style.visibility = 'visible';
+      ctx.isPanelOpen = false;
+      console.error('面板构建失败:', panelKey, err);
+      try { toastError('面板打开失败：' + ((err && err.message) || '未知错误')); } catch (e) { }
+      return;
+    }
     // 【⇩ 内联展开】开关（每个面板都有，手动切换，见 dockPanelInline）
     attachDockToggle(panel, btn);
     // 统一摆放：贴在按钮下方，允许压住底部保存栏；**不压缩高度、不出内部滚动条**，

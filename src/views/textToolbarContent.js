@@ -937,8 +937,14 @@ export function createContentOps(api) {
     onClick: (e) => {
       e.stopPropagation();
 
+      // 再点一次 ☑️ = 关闭。但只剩一个「看不见的空壳」时（异常退出 / 已被外部移除），
+      // 必须当成没开过、直接开一个新的；否则第一次点击会被吃掉，看着就是按钮失灵。
       const oldPanel = document.getElementById('smart-select-panel');
-      if (oldPanel) { oldPanel.remove(); return; }
+      if (oldPanel) {
+        const oldVisible = oldPanel.offsetWidth > 0 && getComputedStyle(oldPanel).visibility !== 'hidden';
+        oldPanel.remove();
+        if (oldVisible) return;
+      }
 
       // 与字号 / 行距 / 颜色 / 文字修饰等面板互斥：开这个之前先把别的收掉（含 ctx.isPanelOpen 状态）
       if (typeof closePanels === 'function') closePanels();
@@ -978,6 +984,21 @@ export function createContentOps(api) {
       let disposeFloat = () => { };
       let docked = false;
       let styleBeforeDock = '';
+      let outsideHandler = null;
+
+      // 统一关闭出口：面板 + 外层 pointerdown 监听 + 浮层注册一起清。
+      // 以前四个关闭入口都只写 panel.remove()，外层那个 document 监听就永远留着，
+      // 每开一次多一个、越积越多（长会话里点到工具栏偶尔会像"没反应"，只能退出重进才恢复）。
+      const closeSmartPanel = () => {
+        if (outsideHandler) {
+          try { document.removeEventListener('pointerdown', outsideHandler); } catch (e) { }
+          outsideHandler = null;
+        }
+        try { disposeFloat(); } catch (e) { }
+        disposeFloat = () => { };
+        docked = false;
+        try { panel.remove(); } catch (e) { }
+      };
 
       const syncDockBtn = () => {
         const db = panel.querySelector('button[data-dock-btn="1"]');
@@ -1034,17 +1055,20 @@ export function createContentOps(api) {
 
       // 点击外部关闭（内联模式下不关：它已在页面流里，关掉反而找不回来）
       setTimeout(() => {
-        document.addEventListener('pointerdown', function close(ev) {
-          if (docked) { document.removeEventListener('pointerdown', close); return; }
-          if (!panel.contains(ev.target) && !selectAllBtn.contains(ev.target)) {
-            panel.remove();
-            document.removeEventListener('pointerdown', close);
+        if (outsideHandler) { try { document.removeEventListener('pointerdown', outsideHandler); } catch (e) { } }
+        outsideHandler = (ev) => {
+          if (docked) {
+            document.removeEventListener('pointerdown', outsideHandler);
+            outsideHandler = null;
+            return;
           }
-        });
+          if (!panel.contains(ev.target) && !selectAllBtn.contains(ev.target)) closeSmartPanel();
+        };
+        document.addEventListener('pointerdown', outsideHandler);
       }, 10);
 
       // 核心应用选区函数
-      const applySelection = (mode, value, sepsForNum = '。') => {
+      const applySelectionCore = (mode, value, sepsForNum = '。') => {
         targetEditor.focus();
         const sel = window.getSelection();
 
@@ -1060,7 +1084,7 @@ export function createContentOps(api) {
           range.selectNodeContents(targetEditor);
           sel.removeAllRanges(); sel.addRange(range);
           if (typeof saveExplainRange === 'function') saveExplainRange();
-          panel.remove(); return;
+          closeSmartPanel(); return;
         }
 
         let startNode = sel.anchorNode;
@@ -1163,7 +1187,20 @@ export function createContentOps(api) {
         }
 
         if (typeof saveExplainRange === 'function') saveExplainRange();
-        panel.remove();
+        closeSmartPanel();
+      };
+
+      // 外层兜一层：这段要算全文偏移、映射回 DOM 节点，任何一步抛错（选区落在被重绘掉的节点上等）
+      // 都会让面板原样留在屏幕上，之后点工具栏别的按钮就像"卡住了"。
+      // 出错统一收掉面板 + 报一句，绝不留残局。
+      const applySelection = (mode, value, sepsForNum = '。') => {
+        try {
+          applySelectionCore(mode, value, sepsForNum);
+        } catch (err) {
+          console.error('智能选择失败:', err);
+          try { toastError('选择失败：' + ((err && err.message) || '未知错误')); } catch (e) { }
+          closeSmartPanel();
+        }
       };
 
       // 1. 全选 / 取消（并排版）
@@ -1191,7 +1228,7 @@ export function createContentOps(api) {
             border: '1px solid rgba(0,0,0,0.08)',
             fontSize: '10px', justifyContent: 'center', whiteSpace: 'nowrap'
           },
-          onClick: () => panel.remove()
+          onClick: () => closeSmartPanel()
         }),
         // 内联展开：把面板从浮层改成「插在工具栏下方的抽屉」，一个像素都不遮输入框
         el('button', {
