@@ -7,6 +7,7 @@ import { showPasteOptionsModal } from './importDoc.js';
 import { renderFAB } from '../main.js';
 import { taskCard, ptSelected, setPtMulti } from './chapter.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
+import { createBackupBanner, TOP_BANNER_STYLE, topBannerBtn, topBannerClose } from '../ui/backupBanner.js';
 
 
 // ============ 文件夹折叠状态 ============
@@ -65,50 +66,57 @@ export function renderHome() {
   window.selectedIds = selectedIds;
   window.renderHomeGlobal = renderHome;
 
+  // 0. 顶部提示条：备份提醒 + 今日待复习
+  //    两条共用 TOP_BANNER_STYLE（18px 高 / 11px 字 / 14px 按钮，全内联，不怕 CSS 缓存），
+  //    相邻无缝；第一条在下面统一补 marginTop:-8px 贴住顶栏。
+  const topBanners = [];
+  if (!multiSelectMode) {
+    const backupBar = createBackupBanner();
+    if (backupBar) topBanners.push(backupBar);
+  }
+
   // 1. 今日待复习
   const due = store.getDuePoints();
   if (!multiSelectMode && due.length > 0) {
     const isDueHidden = localStorage.getItem('kg_hide_due_banner') === 'true';
     if (!isDueHidden) {
-      view.appendChild(el('div', {
-        class: 'banner banner-warn',
-        style: {
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'nowrap', // 不允许换行
-          gap: '6px',         // 间隙缩小
-          padding: '4px 10px', // 把原本的巨大内边距压到 4px
-          marginBottom: '8px', // 底部留白减小
-          borderRadius: '6px'  // 圆角稍微小一点更精致
-        }
+      topBanners.push(el('div', {
+        class: 'banner banner-warn kg-top-banner',
+        style: { ...TOP_BANNER_STYLE }
       }, [
-        // 左侧文字，占据剩余空间
-        el('span', { text: `📌 今日待复习 ${due.length} 个知识点`, style: { flex: '1', fontSize: '12px', color: '#8A6D1B', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }),
+        // 左侧文字，占据剩余空间（过长就省略，不换行）
+        el('span', {
+          class: 'banner-text',
+          text: `📌 今日待复习 ${due.length} 个知识点`,
+          style: {
+            flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            color: '#8A6D1B', fontWeight: '600', fontSize: '11px', lineHeight: '18px'
+          }
+        }),
 
-        // 右侧按钮组（全部强制变矮变小）
-        el('div', { style: { display: 'flex', gap: '4px', flexShrink: 0 } }, [
-          el('button', {
-            class: 'btn btn-sm btn-primary', text: '待复习管理',
-            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
-            onClick: () => navigate('#/review')
-          }),
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '快速设置',
-            style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px' },
-            onClick: () => openDueManager(due)
-          }),
-          el('button', {
-            class: 'btn btn-sm btn-ghost', text: '✕', title: '隐藏提示',
-            style: { padding: '0 6px', height: '24px', minHeight: '24px', fontSize: '12px', color: 'var(--text-2)' },
-            onClick: () => {
-              localStorage.setItem('kg_hide_due_banner', 'true');
-              renderHome();
-            }
-          }),
+        // 右侧按钮组：14px 高 / 10px 字（和备份条完全同尺寸）
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '3px', flexShrink: '0', height: '14px' } }, [
+          topBannerBtn('待复习管理', () => navigate('#/review'), { primary: true }),
+          topBannerBtn('快速设置', () => openDueManager(due)),
+          topBannerClose(() => {
+            localStorage.setItem('kg_hide_due_banner', 'true');
+            renderHome();
+          }, '隐藏提示')
         ])
       ]));
     }
   }
+
+  // 第一条贴顶栏（抵消 #view 的 padding-top:8px）；中间相邻 0 间距；
+  // 最后一条留 8px：正好抵掉「我的文件夹」那栏自带的 margin-top:-8px，
+  // 两栏边界严丝合缝（再小就会被那栏的 sticky 背景盖住条底）。
+  topBanners.forEach((bar, i) => {
+    if (i === 0) bar.style.marginTop = '-8px';
+    // 两条同色又紧贴：第二条加一条 1px 内阴影分界（inset 不占高度，仍是 12px）
+    if (i > 0) bar.style.boxShadow = 'inset 0 1px 0 rgba(138,109,27,0.16)';
+    if (i === topBanners.length - 1) bar.style.marginBottom = '8px';
+    view.appendChild(bar);
+  });
 
   // 获取数据
   const tasks = store.getTasks();
@@ -438,22 +446,27 @@ export function renderHome() {
     view.appendChild(el('div', {
       style: {
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        margin: '-8px -16px 0 -16px', padding: '4px 16px',
+        margin: '-8px -16px 0 -16px', padding: '0 8px',
+        // 和顶部两条提示条同尺寸：18px 高、11px 字、14px 按钮，两栏摞在一起才齐
+        height: '18px', minHeight: '18px', lineHeight: '18px',
         position: 'sticky', top: '-8px', zIndex: '50',
         background: 'var(--bg)', boxShadow: '0 4px 6px -6px rgba(0,0,0,0.1)',
         width: 'calc(100% + 32px)', boxSizing: 'border-box'
       }
     }, [
-      el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text-2)' }, text: '📁 我的文件夹' }),
+      el('div', { style: { fontSize: '11px', lineHeight: '18px', fontWeight: '600', color: 'var(--text-2)', whiteSpace: 'nowrap' }, text: '📁 我的文件夹' }),
 
       // 把排序按钮和管理按钮用 flex 包起来，并让它们紧贴
-      el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, [
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '3px', flexShrink: '0', height: '14px' } }, [
 
         // ================= 排序按钮 =================
         el('button', {
           class: 'btn btn-sm btn-ghost',
           text: '📁 文件夹排序',
-          style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+          style: {
+            height: '14px', minHeight: '14px', lineHeight: '14px', padding: '0 6px',
+            fontSize: '10px', borderRadius: '4px', flexShrink: '0', whiteSpace: 'nowrap', boxSizing: 'border-box'
+          },
           onClick: () => {
             const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
             const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '340px', width: '90%', padding: '16px' } });
@@ -561,7 +574,11 @@ export function renderHome() {
         el('button', {
           class: `btn btn-sm ${multiSelectMode ? 'btn-danger' : 'btn-ghost'}`,
           text: multiSelectMode ? '✖ 退出管理' : '⚙️ 管理',
-          style: { padding: '0 8px', height: '26px', minHeight: '26px', fontSize: '12px' }, // 高度和排序按钮统一
+          // 尺寸和排序按钮、顶部提示条统一：10px 高 / 9px 字
+          style: {
+            height: '14px', minHeight: '14px', lineHeight: '14px', padding: '0 6px',
+            fontSize: '10px', borderRadius: '4px', flexShrink: '0', whiteSpace: 'nowrap', boxSizing: 'border-box'
+          },
           onClick: () => {
             multiSelectMode = !multiSelectMode;
             selectedIds.clear();

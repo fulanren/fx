@@ -698,6 +698,45 @@ input[type="color"] {
   color: #8A6D1B;
 }
 
+/* ===== 首页顶部提示条（备份提醒 / 今日待复习）：18px 超薄、两条紧贴 ===== */
+/* 尺寸以 JS 内联为准（src/ui/backupBanner.js 的 TOP_BANNER_STYLE），这里只是同值兜底：
+ * 18px 高、11px 字、14px 按钮；第一条抵消 #view 的 padding-top 贴住顶栏；
+ * 右侧留 24px 给绝对定位的 ×，两条的 × 因此同一条竖线。
+ * 注意：这里不要再给 .btn 写 !important 尺寸——旧缓存会把 18px 的条撑成 20px 按钮。 */
+#view > .kg-top-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  box-sizing: border-box;
+  width: auto;
+  height: 18px;
+  min-height: 18px;
+  padding: 0 24px 0 8px;
+  margin: 0 -16px 0;           /* 通栏：贴住屏幕左右边 */
+  border-radius: 0 0 6px 6px;  /* 贴顶，只留下面两个圆角 */
+  font-size: 11px;
+  line-height: 18px;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+#view > .kg-top-banner:first-child { margin-top: -8px; }
+#view > .kg-top-banner + .kg-top-banner { margin-top: 0; }
+#view > .kg-top-banner .banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#view > .kg-top-banner .banner-close {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+}
+
 /* ================= 批量工具栏 ================= */
 .batch-bar {
   display: flex;

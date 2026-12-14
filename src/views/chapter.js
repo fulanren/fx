@@ -1921,8 +1921,11 @@ export function renderFolderDetail({ params, query }) {
           return false;
         }
 
+        // 空大纲（刚「+ 同级 / + 子级」建好、还没添加起讫点）必须保留：
+        // 以前这里会把 links 为空的叶子节点当"幽灵大纲"删掉并写回 localStorage，
+        // 导致新建的大纲一刷新视图就消失，用户根本没机会点「+ 添加起讫点」。
         if (!n.links || n.links.length === 0) {
-          return rawOutlines.some(child => (child.parentId === n.id || child.parentOutlineId === n.id));
+          return true;
         }
         return n.links.some(link => {
           if (link.startType === 'point' && link.startId && validPointIds.has(link.startId)) return true;
