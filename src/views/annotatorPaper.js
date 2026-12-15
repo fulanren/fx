@@ -174,11 +174,13 @@ export function createPaperLayer({ canvas, width, height, imageId, store, textCa
     // ============ 纸张上的笔迹（只画 pen，不画选中框） ============
     if (p.strokes && p.strokes.length) {
       p.strokes.forEach(s => {
-        if (s.type !== 'pen') return;
+        if (s.type !== 'pen' && s.type !== 'highlighter') return;
         if (s.visible === false) return;
         if (!s.points || s.points.length < 2) return;
         ctx.save();
-        ctx.strokeStyle = s.color || '#2B2D42';
+        // 荧光笔自带透明度；老笔迹没有 opacity 时按不透明处理
+        ctx.globalAlpha = s.opacity !== undefined ? s.opacity : (s.type === 'highlighter' ? 0.35 : 1);
+        ctx.strokeStyle = s.color || (s.type === 'highlighter' ? '#FFD166' : '#2B2D42');
         ctx.lineWidth = s.width || 10;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';

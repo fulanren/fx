@@ -668,6 +668,8 @@ export async function renderAnnotator({ params, query }) {
   let justCreatedTextId = null;
   let isManuallyCollapsed = false; // 记录用户是否手动收起了面板
   let currentColor = '#EF476F';
+  let highlighterColor = '#FFD166';   // 荧光笔单独记颜色，切回画笔不串色
+  let highlighterOpacity = 0.35;      // 荧光笔透明度
   let currentBrushType = 'pen'; // 'pen' (普通圆珠笔), 'fountain' (钢笔), 'brush' (毛笔), 'pencil' (铅笔)
   let currentWidth = 0.5;
   let inlineEditorEl = null;
@@ -685,7 +687,36 @@ export async function renderAnnotator({ params, query }) {
   let textDragOffset = null;
   let tapeDragOffset = null;
   const pointers = new Map();
-  const toolWidths = { pen: 0.5, eraser: 5, 'circle-erase': 5, shape: 2 };
+  // 荧光笔：逐段绘制。半透明笔迹若每帧都重画整条路径会越叠越深，
+  // 所以这里只画新增的一小段；纸张上的笔迹由 paperLayer 每帧整体重绘，不受影响。
+  function drawHighlighterStroke(targetCtx, pts) {
+    if (!pts || pts.length < 2) return;
+    const scaleFactor = Math.sqrt(W / 800);
+    targetCtx.save();
+    targetCtx.globalAlpha = highlighterOpacity;
+    targetCtx.strokeStyle = highlighterColor;
+    targetCtx.lineWidth = currentWidth / scaleFactor;
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+    targetCtx.beginPath();
+    targetCtx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) targetCtx.lineTo(pts[i].x, pts[i].y);
+    targetCtx.stroke();
+    targetCtx.restore();
+  }
+  function drawHighlighterDot(targetCtx, p) {
+    const scaleFactor = Math.sqrt(W / 800);
+    targetCtx.save();
+    targetCtx.globalAlpha = highlighterOpacity;
+    targetCtx.fillStyle = highlighterColor;
+    targetCtx.beginPath();
+    targetCtx.arc(p.x, p.y, Math.max(0.5, currentWidth / scaleFactor / 2), 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.restore();
+  }
+
+  // 每个工具记住自己的粗细；荧光笔默认比画笔粗
+  const toolWidths = { pen: 0.5, highlighter: 8, eraser: 5, 'circle-erase': 5, shape: 2 };
   let undoStack = [];
   let panelVisible = false;
   let clipboard = null;
@@ -1154,31 +1185,39 @@ export async function renderAnnotator({ params, query }) {
   function refreshColorBar() {
     colorBar.innerHTML = '';
     colorBar.appendChild(renderColorPicker({
-      current: currentColor,
-      onChange: (c) => { currentColor = c; refreshColorBar(); },
+      current: currentTool === 'highlighter' ? highlighterColor : currentColor,
+      onChange: (c) => {
+        if (currentTool === 'highlighter') highlighterColor = c;
+        else currentColor = c;
+        refreshColorBar();
+      },
     }));
   }
   refreshColorBar();
 
   // ============ 粗细行 ============
+  function setCurrentWidth(v) {
+    currentWidth = v;
+    toolWidths[currentTool] = v;       // 切走再切回来时恢复这个工具的粗细
+    if (widthRange) widthRange.value = v;
+    if (widthNum) widthNum.value = v;
+  }
   const widthRange = el('input', {
     type: 'range', min: '0.01', max: '30', step: '0.01', value: String(currentWidth),
     style: { flex: '1' },
-    onInput: (e) => { currentWidth = Number(e.target.value); widthNum.value = currentWidth; },
+    onInput: (e) => { setCurrentWidth(Number(e.target.value)); },
   });
   const widthNum = el('input', {
     type: 'number', min: '0.01', max: '30', step: '0.01', value: String(currentWidth),
     style: { width: '58px', padding: '4px 6px', fontSize: '13px', textAlign: 'center' },
-    onInput: (e) => { const v = Math.max(0.1, Math.min(50, Number(e.target.value) || 0.1)); currentWidth = v; widthRange.value = v; },
+    onInput: (e) => { const v = Math.max(0.1, Math.min(50, Number(e.target.value) || 0.1)); setCurrentWidth(v); },
   });
   const widthMinus = el('button', {
     class: 'btn btn-sm btn-ghost', text: '−',
     style: { minWidth: '24px', padding: '0 4px', fontSize: '14px' },
     onClick: () => {
       //每次减 0.05，最小到 0.05，保留 2 位小数
-      currentWidth = Math.max(0.05, Number((currentWidth - 0.05).toFixed(2)));
-      widthRange.value = currentWidth;
-      widthNum.value = currentWidth;
+      setCurrentWidth(Math.max(0.05, Number((currentWidth - 0.05).toFixed(2))));
     },
   });
 
@@ -1187,9 +1226,7 @@ export async function renderAnnotator({ params, query }) {
     style: { minWidth: '24px', padding: '0 4px', fontSize: '14px' },
     onClick: () => {
       //每次加 0.05，最大 50，保留 2 位小数
-      currentWidth = Math.min(50, Number((currentWidth + 0.05).toFixed(2)));
-      widthRange.value = currentWidth;
-      widthNum.value = currentWidth;
+      setCurrentWidth(Math.min(50, Number((currentWidth + 0.05).toFixed(2))));
     },
   });
 
@@ -1198,13 +1235,33 @@ export async function renderAnnotator({ params, query }) {
     widthRange, widthMinus, widthNum, widthPlus,
   ]);
 
+  // 荧光笔透明度（只在荧光笔工具下显示），调节方式与粗细一致：滑杆 + 数字
+  const opacityRange = el('input', {
+    type: 'range', min: '0.05', max: '1', step: '0.05', value: String(highlighterOpacity),
+    style: { flex: '1' },
+    onInput: (e) => { highlighterOpacity = Number(e.target.value); opacityNum.value = highlighterOpacity; },
+  });
+  const opacityNum = el('input', {
+    type: 'number', min: '0.05', max: '1', step: '0.05', value: String(highlighterOpacity),
+    style: { width: '58px', padding: '4px 6px', fontSize: '13px', textAlign: 'center' },
+    onInput: (e) => {
+      const v = Math.max(0.05, Math.min(1, Number(e.target.value) || 0.05));
+      highlighterOpacity = v; opacityRange.value = v;
+    },
+  });
+  const opacityRow = el('div', { class: 'annotator-widthrow', style: { display: 'none' } }, [
+    el('span', { text: '透明度', style: { fontSize: '13px', color: 'var(--text-2)' } }),
+    opacityRange, opacityNum,
+  ]);
+
   const subBar = el('div', { class: 'sub-toolbar', style: { display: 'none' } });
-  const settingPanel = el('div', { class: 'annotator-setting-panel', style: { display: 'none' } }, [colorBar, widthRow, subBar]);
+  const settingPanel = el('div', { class: 'annotator-setting-panel', style: { display: 'none' } }, [colorBar, widthRow, opacityRow, subBar]);
   const bottomBar = el('div', { class: 'annotator-bottom-bar' }, [toolBar, settingPanel]);
   view.appendChild(bottomBar);
 
   // ============ 工具切换 ============
   function setActiveTool(toolId) {
+    toolWidths[currentTool] = currentWidth;   // 离开前记下当前工具的粗细
     currentTool = toolId;
 
     // 如果切到了“文字”工具，标记为等待新建
@@ -1224,12 +1281,14 @@ export async function renderAnnotator({ params, query }) {
       }
     });
 
-    // 2. 切换粗细记忆
-    if (toolWidths[toolId]) {
-      currentWidth = toolWidths[toolId];
-      if (widthRange) widthRange.value = currentWidth;
-      if (widthNum) widthNum.value = currentWidth;
-    }
+    // 2. 切换粗细记忆（每个工具各自记一份）
+    if (toolWidths[toolId] !== undefined) currentWidth = toolWidths[toolId];
+    if (widthRange) widthRange.value = currentWidth;
+    if (widthNum) widthNum.value = currentWidth;
+
+    // 荧光笔单独颜色，切换工具时色条要跟着换
+    if (typeof refreshColorBar === 'function') refreshColorBar();
+    if (opacityRow) opacityRow.style.display = toolId === 'highlighter' ? '' : 'none';
 
     // 3. 清理其他工具的选中状态
     if (window.__tapeLayer) window.__tapeLayer.select(null);
@@ -3440,7 +3499,7 @@ export async function renderAnnotator({ params, query }) {
     // 双指缩放
     if (pointers.size === 2) {
       //双指按下时，强行中断画笔/橡皮，防止画出乱码
-      if (drawing === 'pen' || drawing === 'eraser' || drawing === 'circle-erase') {
+      if (drawing === 'pen' || drawing === 'highlighter' || drawing === 'eraser' || drawing === 'circle-erase') {
         drawing = false;
         clearPreview(); // 清空画到一半的预览线
       }
@@ -3668,10 +3727,11 @@ export async function renderAnnotator({ params, query }) {
     }
 
     // ============ 画笔 / 橡皮 / 圈擦 ============
-    if (currentTool === 'pen' || currentTool === 'eraser' || currentTool === 'circle-erase') {
+    if (currentTool === 'pen' || currentTool === 'highlighter' || currentTool === 'eraser' || currentTool === 'circle-erase') {
       pushUndo();
       e.preventDefault();
       const hitPaper = paperLayer.hitTest(pt.x, pt.y);
+      const isHighlighter = currentTool === 'highlighter';
 
       if (currentTool === 'eraser') {
         drawing = 'eraser';
@@ -3679,9 +3739,14 @@ export async function renderAnnotator({ params, query }) {
         drawing = 'circle-erase';
         if (eraseShape === 'free') eraseFreePath = [pt];
       } else {
-        drawing = 'pen';
+        drawing = isHighlighter ? 'highlighter' : 'pen';
         if (hitPaper && !hitPaper.locked) {
-          hitPaper._currentStroke = { type: 'pen', points: [], color: currentColor, width: currentWidth };
+          hitPaper._currentStroke = {
+            type: isHighlighter ? 'highlighter' : 'pen', points: [],
+            color: isHighlighter ? highlighterColor : currentColor,
+            width: currentWidth,
+            opacity: isHighlighter ? highlighterOpacity : 1
+          };
         }
       }
 
@@ -3690,6 +3755,9 @@ export async function renderAnnotator({ params, query }) {
       //精准获取触控笔的压感
       const initPressure = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
       points = [{ ...pt, pressure: initPressure }];
+
+      // 荧光笔画在底图上时先落一个点，避免轻点一下没痕迹
+      if (isHighlighter && (!hitPaper || hitPaper.locked)) drawHighlighterDot(ctx, pt);
 
       try { strokeCanvas.setPointerCapture(e.pointerId); } catch { }
       return;
@@ -3876,18 +3944,24 @@ export async function renderAnnotator({ params, query }) {
     // 画笔合并事件
     if (drawing === true && e.getCoalescedEvents) {
       const events = e.getCoalescedEvents();
-      if (events.length > 1 && currentTool === 'pen') {
+      if (events.length > 1 && (currentTool === 'pen' || currentTool === 'highlighter')) {
         const rect = strokeCanvas.getBoundingClientRect();
+        const before = points.length;
         events.forEach(ev => {
           const px = (ev.clientX - rect.left) / rect.width * W;
           const py = (ev.clientY - rect.top) / rect.height * H;
           const pressure = ev.pointerType === 'pen' ? (ev.pressure || 0.5) : 0.5;
           points.push({ x: px, y: py, pressure });
         });
-        const recent = points.slice(-20);
-        const scaleFactor = Math.sqrt(W / 800);
-        if (e.pointerType === 'pen') drawPressurePath(ctx, recent, currentColor, currentWidth, scaleFactor);
-        else drawSmoothCurve(ctx, recent, currentColor, currentWidth, scaleFactor);
+        if (currentTool === 'highlighter') {
+          // 只画新增段，半透明不会反复叠加
+          drawHighlighterStroke(ctx, points.slice(Math.max(0, before - 1)));
+        } else {
+          const recent = points.slice(-20);
+          const scaleFactor = Math.sqrt(W / 800);
+          if (e.pointerType === 'pen') drawPressurePath(ctx, recent, currentColor, currentWidth, scaleFactor);
+          else drawSmoothCurve(ctx, recent, currentColor, currentWidth, scaleFactor);
+        }
         dirty = true;
         return;
       }
@@ -3932,7 +4006,7 @@ export async function renderAnnotator({ params, query }) {
     }
 
     // ============ 画笔 / 橡皮 移动中 ============
-    if (drawing === 'pen' || drawing === 'eraser') {
+    if (drawing === 'pen' || drawing === 'highlighter' || drawing === 'eraser') {
 
       // 1. 获取高频采样点（防止断触，减轻计算压力）
       const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -4014,8 +4088,10 @@ export async function renderAnnotator({ params, query }) {
         return;
       }
 
-      // --- 画笔逻辑 ---
-      else if (drawing === 'pen') {
+      // --- 画笔 / 荧光笔逻辑 ---
+      else if (drawing === 'pen' || drawing === 'highlighter') {
+        const isHighlighter = drawing === 'highlighter';
+        const before = points.length;
         //只在这里收集一次点，避免重复 push
         for (const ev of events) {
           const p = canvasToImage(ev.clientX, ev.clientY);
@@ -4029,7 +4105,12 @@ export async function renderAnnotator({ params, query }) {
         // 画在纸上
         if (hitPaper && !hitPaper.locked) {
           if (!hitPaper._currentStroke) {
-            hitPaper._currentStroke = { type: 'pen', points: [], color: currentColor, width: currentWidth };
+            hitPaper._currentStroke = {
+              type: isHighlighter ? 'highlighter' : 'pen', points: [],
+              color: isHighlighter ? highlighterColor : currentColor,
+              width: currentWidth,
+              opacity: isHighlighter ? highlighterOpacity : 1
+            };
           }
           //把新点加进去
           hitPaper._currentStroke.points.push({ x: lastPt.x - hitPaper.x, y: lastPt.y - hitPaper.y, pressure: lastPt.pressure });
@@ -4047,7 +4128,10 @@ export async function renderAnnotator({ params, query }) {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
 
-          if (currentBrushType === 'fountain') {
+          if (isHighlighter) {
+            // 只画新增段，避免半透明重复叠加
+            drawHighlighterStroke(ctx, points.slice(Math.max(0, before - 1)));
+          } else if (currentBrushType === 'fountain') {
             drawFountainPen(ctx, points, currentColor, currentWidth);
           } else if (currentBrushType === 'brush') {
             drawBrush(ctx, points, currentColor, currentWidth);
@@ -4355,7 +4439,7 @@ export async function renderAnnotator({ params, query }) {
 
 
     // =========== 画笔 / 橡皮 结束 ===========
-    if (drawing === 'pen' || drawing === 'eraser') {
+    if (drawing === 'pen' || drawing === 'highlighter' || drawing === 'eraser') {
       // 1. 保存纸张上的笔迹
       paperLayer.getPapers().forEach(p => {
         if (p._currentStroke) {

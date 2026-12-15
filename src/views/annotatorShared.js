@@ -44,6 +44,7 @@ function attachLongPressTooltip(btn, text) {
 
 const TOOLS = [
   { id: 'pen', label: '✏️', name: '画笔' },
+  { id: 'highlighter', label: '🖍', name: '荧光笔' },
   { id: 'eraser', label: '🧽', name: '橡皮' },
   { id: 'circle-erase', label: '⭕', name: '圈擦' },
   { id: 'text', label: 'T', name: '文字' },

@@ -3,17 +3,33 @@ import { toastSuccess } from './toast.js';
 
 const FAV_KEY = 'kg_fav_colors';
 
+// 文字颜色 / 背景高亮等面板把收藏项存成 {hex, alpha, bd, id}，
+// 标注页色板这里按字符串用。统一按 hex 取色，写回时保留原结构，避免互相覆盖。
+const favHex = (item) => (typeof item === 'string' ? item : (item && item.hex ? item.hex : null));
+
+function readRawFavs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
 export function getFavColors() {
-  try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); }
-  catch { return []; }
+  const seen = new Set();
+  const out = [];
+  readRawFavs().forEach(item => {
+    const hex = favHex(item);
+    if (hex && !seen.has(hex)) { seen.add(hex); out.push(hex); }
+  });
+  return out;
 }
 
 export function addFavColor(color) {
-  const list = getFavColors();
-  if (!list.includes(color)) {
-    list.push(color);
-    if (list.length > 20) list.shift();
-    localStorage.setItem(FAV_KEY, JSON.stringify(list));
+  const raw = readRawFavs();
+  if (!raw.some(item => favHex(item) === color)) {
+    raw.push(color);
+    if (raw.length > 20) raw.shift();
+    localStorage.setItem(FAV_KEY, JSON.stringify(raw));
     toastSuccess('已收藏颜色');
   } else {
     toastSuccess('这个颜色已收藏');
@@ -21,8 +37,8 @@ export function addFavColor(color) {
 }
 
 export function removeFavColor(color) {
-  const list = getFavColors().filter(c => c !== color);
-  localStorage.setItem(FAV_KEY, JSON.stringify(list));
+  const raw = readRawFavs().filter(item => favHex(item) !== color);
+  localStorage.setItem(FAV_KEY, JSON.stringify(raw));
   toastSuccess('已取消收藏');
 }
 
