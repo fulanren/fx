@@ -110,8 +110,8 @@ if (!document.getElementById(styleId)) {
         gap: 4px !important;
         padding-left: 8px !important;
       }
-      /* 缩放页码输入框（如果在顶栏动态区） */
-      input[type="number"][min="1"] {
+      /* 缩放页码输入框（只限顶栏动态区，避免误伤智能选择/其它面板的数字框） */
+      #topbar-dynamic input[type="number"][min="1"] {
         width: 36px !important;
         height: 26px !important;
         padding: 0 2px !important;

@@ -1452,8 +1452,8 @@ export function createContentOps(api) {
         const inputEl = el('input', {
           type: 'number', value: initialVal, min: '1', max: '999',
           style: {
-            width: '28px', height: '18px', textAlign: 'center', padding: '0',
-            borderRadius: '4px', border: '1px solid #ccc', fontSize: '10px',
+            width: '16px', height: '18px', boxSizing: 'border-box', textAlign: 'center', padding: '0',
+            borderRadius: '4px', border: '1px solid rgba(0,0,0,0.1)', fontSize: '10px',
             outline: 'none', background: 'var(--card)', color: 'var(--text)',
             flexShrink: '0', WebkitAppearance: 'none', margin: '0'
           }
