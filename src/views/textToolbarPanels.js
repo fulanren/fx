@@ -42,25 +42,21 @@ function openGlobalFavColorManager() {
     }
     box.appendChild(list);
 
-    const actionRow = el('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' } }, [
-      el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'center' } }, [
-        el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { favColors.forEach(c => selected.add(typeof c === 'string' ? c : c.hex)); renderManager(); } }),
-        el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
-        el('button', {
-          class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
-            if (selected.size === 0) return;
-            const newList = favColors.filter(c => !selected.has(typeof c === 'string' ? c : c.hex));
-            localStorage.setItem('kg_fav_colors', JSON.stringify(newList));
-            selected.clear(); renderManager();
-            document.querySelectorAll('.edit-point-panel').forEach(p => {
-              if (p.style.display === 'flex') p.dispatchEvent(new Event('refresh-req'));
-            });
-          }
-        }),
-      ]),
-      el('div', { style: { display: 'flex', justifyContent: 'center' } }, [
-        el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 14px', fontSize: '12px', minHeight: '24px' }, onClick: () => mask.remove() })
-      ])
+    const actionRow = el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' } }, [
+      el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { favColors.forEach(c => selected.add(typeof c === 'string' ? c : c.hex)); renderManager(); } }),
+      el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
+      el('button', {
+        class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
+          if (selected.size === 0) return;
+          const newList = favColors.filter(c => !selected.has(typeof c === 'string' ? c : c.hex));
+          localStorage.setItem('kg_fav_colors', JSON.stringify(newList));
+          selected.clear(); renderManager();
+          document.querySelectorAll('.edit-point-panel').forEach(p => {
+            if (p.style.display === 'flex') p.dispatchEvent(new Event('refresh-req'));
+          });
+        }
+      }),
+      el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 10px', fontSize: '11px', minHeight: '24px' }, onClick: () => mask.remove() })
     ]);
 
     box.appendChild(actionRow);
@@ -785,34 +781,45 @@ export function createPanelBuilders(api) {
 
   const buildColorPanel = (cmd) => (panel) => {
     panel.innerHTML = '';
-    panel.style.width = '210px';
+    panel.style.width = '245px';
     panel.style.padding = '10px';
     panel.style.borderRadius = '10px';
     panel.style.display = 'flex';
     panel.style.flexDirection = 'column';
     panel.style.gap = '6px';
 
-    // 左侧文字，右侧「自定义 → 管理」（自定义挪到管理前面，两者同高；预览色块缩到 10px）
+    // 标题行：收藏 → 自定义 → 管理 → 取消（同一行，尺寸统一 18px）
     let currentCustomColor = cmd === 'foreColor' ? '#EF476F' : '#FFD166';
     const customPreview = el('div', { style: { width: '10px', height: '10px', flex: 'none', borderRadius: '2px', background: currentCustomColor, border: '1px solid rgba(0,0,0,.2)' } });
     panel.appendChild(el('div', {
       style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--text-2)', fontWeight: 'bold', gap: '4px', flexWrap: 'nowrap' }
     }, [
       el('span', { text: cmd === 'foreColor' ? '🎨 文字颜色' : '🖍 背景高亮', style: { whiteSpace: 'nowrap' } }),
-      el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flex: '0 0 auto' } }, [
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '3px', flex: '0 0 auto' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '⭐ 收藏', title: '收藏当前颜色',
+          style: { height: '18px', minHeight: '18px', padding: '0 4px', display: 'flex', alignItems: 'center', fontSize: '10px', fontWeight: 'normal', color: '#B8860B', background: 'rgba(255, 209, 102, 0.2)', border: '1px solid rgba(255, 209, 102, 0.4)', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap' },
+          onPointerDown: (e) => e.preventDefault(),
+          onClick: (e) => { e.preventDefault(); e.stopPropagation(); addFavoriteColor(currentCustomColor || '#000000', 1); toastSuccess('已收藏颜色'); buildColorPanel(cmd)(panel); }
+        }),
         el('label', {
           class: 'btn btn-sm btn-ghost', title: '自定义颜色',
-          style: { height: '18px', minHeight: '18px', padding: '0 5px', display: 'flex', alignItems: 'center', gap: '3px', fontSize: '10px', fontWeight: 'normal', color: 'var(--primary-dark)', background: 'rgba(186,225,255,0.3)', border: '1px solid rgba(186,225,255,0.6)', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap', position: 'relative' }
+          style: { height: '18px', minHeight: '18px', padding: '0 4px', display: 'flex', alignItems: 'center', gap: '2px', fontSize: '10px', fontWeight: 'normal', color: 'var(--primary-dark)', background: 'rgba(186,225,255,0.3)', border: '1px solid rgba(186,225,255,0.6)', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap', position: 'relative' }
         }, [
           customPreview,
           el('span', { text: '自定义' }),
           el('input', { type: 'color', value: currentCustomColor, style: { position: 'absolute', inset: '0', opacity: '0', cursor: 'pointer', width: '100%', height: '100%' }, onInput: (e) => { currentCustomColor = e.target.value; customPreview.style.background = currentCustomColor; execFormat(cmd, currentCustomColor); } })
         ]),
         el('button', {
-          class: 'btn btn-sm btn-ghost',
-          text: '管理',
-          style: { padding: '0 4px', height: '18px', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--primary-dark)' },
+          class: 'btn btn-sm btn-ghost', text: '管理',
+          style: { padding: '0 4px', height: '18px', minHeight: '18px', fontSize: '10px', fontWeight: 'normal', color: 'var(--primary-dark)', whiteSpace: 'nowrap' },
           onClick: (e) => { e.preventDefault(); openFavoriteManager(panel, 'kg_fav_colors'); }
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '取消',
+          style: { padding: '0 4px', height: '18px', minHeight: '18px', fontSize: '10px', fontWeight: 'normal', color: 'var(--text-2)', whiteSpace: 'nowrap' },
+          onPointerDown: (e) => e.preventDefault(),
+          onClick: (e) => { e.preventDefault(); closePanels(); }
         })
       ])
     ]));
@@ -847,28 +854,6 @@ export function createPanelBuilders(api) {
     });
     panel.appendChild(grid);
 
-    // 3. 底部操作栏（自定义已挪到标题行管理前面，这里只留收藏 / 取消）
-    const customBar = el('div', {
-      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px dashed rgba(0,0,0,.08)', paddingTop: '6px', marginTop: '2px', gap: '4px' }
-    });
-    customBar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost', text: '⭐ 收藏',
-      style: { flex: '1', minWidth: '40px', height: '24px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255, 209, 102, 0.2)', color: '#B8860B', fontSize: '11px', border: '1px solid rgba(255, 209, 102, 0.4)', borderRadius: '4px' },
-      onPointerDown: (e) => e.preventDefault(),
-      onClick: (e) => {
-        e.preventDefault(); e.stopPropagation();
-        addFavoriteColor(currentCustomColor || '#000000', 1);
-        toastSuccess('已收藏颜色');
-        buildColorPanel(cmd)(panel); // 刷新面板，让收藏色立刻出现
-      }
-    }));
-    customBar.appendChild(el('button', {
-      class: 'btn btn-sm btn-ghost', text: '取消',
-      style: { flex: 'none', width: '40px', height: '24px', padding: '0', fontSize: '11px', color: 'var(--text-2)', border: '1px solid rgba(0,0,0,.1)', borderRadius: '4px' },
-      onPointerDown: (e) => e.preventDefault(),
-      onClick: (e) => { e.preventDefault(); closePanels(); }
-    }));
-    panel.appendChild(customBar);
   };
 
   // 文字修饰面板（两行三列，含预览与取色）
@@ -1212,30 +1197,28 @@ export function createPanelBuilders(api) {
       box.appendChild(list);
 
       // 操作按钮一行 + 「完成」单独一行居中（原来完成挤在右侧且偏下）
-      const actionRow = el('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' } }, [
-        el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'center' } }, [
-          el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { raw.forEach(i => selected.add(toHex(i))); renderManager(); } }),
-          el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
-          el('button', {
-            class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
-              if (selected.size === 0) return toastError('请先勾选颜色');
-              const next = raw.filter(i => !selected.has(toHex(i)));
-              localStorage.setItem(favKey, JSON.stringify(next));
-              selected.clear(); renderManager();
-              if (favKey === 'kg_fav_mark_colors') {
-                try { buildTextDecoPanel(mainPanel); } catch (err) { }
-              }
-              document.querySelectorAll('.edit-point-panel').forEach(p => {
-                if (p.style.display !== 'none') p.dispatchEvent(new Event('refresh-req'));
-              });
-              toastSuccess('已删除');
+      // 操作按钮同一行，顺序：全选 / 全不选 / 删除 / 完成
+      const actionRow = el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' } }, [
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { raw.forEach(i => selected.add(toHex(i))); renderManager(); } }),
+        el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => { selected.clear(); renderManager(); } }),
+        el('button', {
+          class: 'btn btn-sm btn-danger', text: `删除(${selected.size})`, style: { padding: '2px 6px', fontSize: '11px', minHeight: '24px' }, onClick: () => {
+            if (selected.size === 0) return toastError('请先勾选颜色');
+            const next = raw.filter(i => !selected.has(toHex(i)));
+            localStorage.setItem(favKey, JSON.stringify(next));
+            selected.clear(); renderManager();
+            if (favKey === 'kg_fav_mark_colors') {
+              try { buildTextDecoPanel(mainPanel); } catch (err) { }
             }
-          }),
-        ]),
-        el('div', { style: { display: 'flex', justifyContent: 'center' } }, [
-          el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 14px', fontSize: '12px', minHeight: '24px' }, onClick: () => mask.remove() })
-        ])
+            document.querySelectorAll('.edit-point-panel').forEach(p => {
+              if (p.style.display !== 'none') p.dispatchEvent(new Event('refresh-req'));
+            });
+            toastSuccess('已删除');
+          }
+        }),
+        el('button', { class: 'btn btn-sm btn-primary', text: '完成', style: { padding: '2px 10px', fontSize: '11px', minHeight: '24px' }, onClick: () => mask.remove() })
       ]);
+
       box.appendChild(actionRow);
       mask.appendChild(box);
     };
