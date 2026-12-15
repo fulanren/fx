@@ -1213,12 +1213,12 @@ export async function renderAnnotator({ params, query }) {
   });
   const widthNum = el('input', {
     type: 'number', min: '0.01', max: '30', step: '0.01', value: String(currentWidth),
-    style: { width: '58px', padding: '4px 6px', fontSize: '13px', textAlign: 'center' },
+    style: { width: '42px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
     onInput: (e) => { const v = Math.max(0.1, Math.min(50, Number(e.target.value) || 0.1)); setCurrentWidth(v); },
   });
   const widthMinus = el('button', {
     class: 'btn btn-sm btn-ghost', text: '−',
-    style: { minWidth: '24px', padding: '0 4px', fontSize: '14px' },
+    style: { minWidth: '22px', height: '22px', padding: '0 3px', fontSize: '11px' },
     onClick: () => {
       //每次减 0.05，最小到 0.05，保留 2 位小数
       setCurrentWidth(Math.max(0.05, Number((currentWidth - 0.05).toFixed(2))));
@@ -1227,7 +1227,7 @@ export async function renderAnnotator({ params, query }) {
 
   const widthPlus = el('button', {
     class: 'btn btn-sm btn-ghost', text: '+',
-    style: { minWidth: '24px', padding: '0 4px', fontSize: '14px' },
+    style: { minWidth: '22px', height: '22px', padding: '0 3px', fontSize: '11px' },
     onClick: () => {
       //每次加 0.05，最大 50，保留 2 位小数
       setCurrentWidth(Math.min(50, Number((currentWidth + 0.05).toFixed(2))));
@@ -1235,7 +1235,7 @@ export async function renderAnnotator({ params, query }) {
   });
 
   const widthRow = el('div', { class: 'annotator-widthrow' }, [
-    el('span', { text: '粗细', style: { fontSize: '13px', color: 'var(--text-2)' } }),
+    el('span', { text: '粗细', style: { fontSize: '11px', color: 'var(--text-2)', minWidth: '28px' } }),
     widthRange, widthMinus, widthNum, widthPlus,
   ]);
 
@@ -1247,14 +1247,14 @@ export async function renderAnnotator({ params, query }) {
   });
   const opacityNum = el('input', {
     type: 'number', min: '0.05', max: '1', step: '0.05', value: String(highlighterOpacity),
-    style: { width: '58px', padding: '4px 6px', fontSize: '13px', textAlign: 'center' },
+    style: { width: '42px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
     onInput: (e) => {
       const v = Math.max(0.05, Math.min(1, Number(e.target.value) || 0.05));
       highlighterOpacity = v; opacityRange.value = v;
     },
   });
   const opacityRow = el('div', { class: 'annotator-widthrow', style: { display: 'none' } }, [
-    el('span', { text: '透明度', style: { fontSize: '13px', color: 'var(--text-2)' } }),
+    el('span', { text: '透明度', style: { fontSize: '11px', color: 'var(--text-2)', minWidth: '28px' } }),
     opacityRange, opacityNum,
   ]);
 
@@ -1262,18 +1262,6 @@ export async function renderAnnotator({ params, query }) {
   const settingPanel = el('div', { class: 'annotator-setting-panel', style: { display: 'none' } }, [colorBar, widthRow, opacityRow, subBar]);
   const bottomBar = el('div', { class: 'annotator-bottom-bar' }, [toolBar, settingPanel]);
   view.appendChild(bottomBar);
-
-  // 设置面板宽度跟随上方工具栏，两者对齐（截图3的诉求）
-  function syncPanelWidthToToolbar() {
-    if (!settingPanel || !toolBar) return;
-    const w = toolBar.offsetWidth;
-    if (w > 0) {
-      settingPanel.style.width = w + 'px';
-      settingPanel.style.maxWidth = w + 'px';
-    }
-  }
-  window.addEventListener('resize', syncPanelWidthToToolbar);
-  requestAnimationFrame(syncPanelWidthToToolbar);
 
   // ============ 工具切换 ============
   function setActiveTool(toolId) {
@@ -1926,16 +1914,13 @@ export async function renderAnnotator({ params, query }) {
     if (subBar.children.length > 0) {
       subBar.style.display = 'flex';
       subBar.style.flexDirection = 'column';
-      subBar.style.gap = '12px';
+      subBar.style.gap = '6px';
       subBar.style.maxHeight = '45vh'; // 最高占屏幕的 45%
       subBar.style.overflowY = 'auto'; // 超过部分可以上下滑动
       subBar.style.paddingRight = '4px'; // 留点边距给滚动条
     } else {
       subBar.style.display = 'none';
     }
-
-    // 面板宽度与工具栏对齐（每次显示/刷新子工具栏都同步）
-    if (typeof syncPanelWidthToToolbar === 'function') syncPanelWidthToToolbar();
   }
   window.__updateSubToolbar = updateSubToolbar;
   function drawPolygonOnCanvas() {
