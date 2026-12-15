@@ -589,14 +589,28 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   function closePanels() {
     document.querySelectorAll('.edit-point-panel').forEach(p => {
       // 内联档的面板关掉时先还原成浮层样式（快照里带 display），再隐藏，
-      // 否则下次打开会带着 static 布局去算 top/left
-      if (p.dataset.inlineDock === '1') undockPanel(p);
+      // 否则下次打开会带着 static 布局去算 top/left。
+      // 注意：这里绝不能因为某个面板还原失败就整体抛错——一旦中止，
+      // 后面的面板没被隐藏、ctx.isPanelOpen 也留在 true，
+      // 之后点颜色/高亮/形状/下划线都会在 closePanels 处再次抛错，全部打不开。
+      try {
+        if (p.dataset.inlineDock === '1') undockPanel(p);
+      } catch (e) {
+        console.warn('面板内联状态还原失败，强制回浮层:', e);
+        delete p.dataset.inlineDock;
+        if (p.parentNode !== document.body) document.body.appendChild(p);
+        p.style.position = 'fixed';
+        p.style.top = ''; p.style.left = ''; p.style.right = ''; p.style.bottom = '';
+        p.style.width = p.style.width || '220px';
+        p.style.maxHeight = 'none'; p.style.overflowY = 'visible';
+      }
       p.style.display = 'none';
+      p.style.visibility = 'visible';
     });
     // 临时浮层（智能选择 / 引用 / 公式 / 遮罩）用完即弃：直接移除。
     // 它们打的是 data-float-temp，不能只 display:none —— 否则下次点按钮时
     // 「existingPanel 已存在」会被判定成"再点一次关闭"，第一次点击看起来毫无反应。
-    document.querySelectorAll('[data-float-temp="1"]').forEach(p => p.remove());
+    document.querySelectorAll('[data-float-temp="1"]').forEach(p => { try { p.remove(); } catch (e) { } });
     ctx.isPanelOpen = false;
     requestAnimationFrame(() => {
       try { if (typeof updateFormatStatus === 'function' && formatStatus && formatStatus.isConnected) updateFormatStatus(); } catch (e) { }
@@ -726,7 +740,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     // 表现就是按钮点了没反应 —— 只能退出重进才恢复。
     if (ctx.isPanelOpen) {
       const anyVisible = Array.from(document.querySelectorAll('.edit-point-panel'))
-        .some(p => p.style.display !== 'none' && p.offsetWidth > 0);
+        .some(p => p.dataset.floatTemp !== '1' && p.style.display !== 'none'
+          && p.style.visibility !== 'hidden' && p.offsetWidth > 0);
       if (!anyVisible) {
         document.querySelectorAll('[data-float-temp="1"]').forEach(p => { try { p.remove(); } catch (e) { } });
         ctx.isPanelOpen = false;
@@ -739,10 +754,25 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     const panelKey = key || panel.id || panel.className;
     const wasOpen = panel.style.display !== 'none' && ctx.isPanelOpen === true
       && panel.dataset.panelKey === panelKey;
-    closePanels();
+    try {
+      closePanels();
+    } catch (err) {
+      // 兜底：即使关闭过程异常，也要把面板强行复位，否则这个按钮从此每次都在
+      // closePanels 处中断，表现为保存后颜色/高亮/形状/下划线全部点不开。
+      console.error('关闭面板异常，已强制复位:', err);
+      document.querySelectorAll('.edit-point-panel').forEach(p => {
+        delete p.dataset.inlineDock;
+        p.style.display = 'none'; p.style.visibility = 'visible';
+        if (p.parentNode !== document.body) document.body.appendChild(p);
+      });
+      document.querySelectorAll('[data-float-temp="1"]').forEach(p => { try { p.remove(); } catch (e) { } });
+      ctx.isPanelOpen = false;
+    }
     if (wasOpen) return;                 // 同一个按钮再点一次 → 关闭
     // 上一次是内联档：先恢复成浮层，再按新内容重摆（否则 static 布局会让摆放失效）
-    if (panel.dataset.inlineDock === '1') undockPanel(panel);
+    if (panel.dataset.inlineDock === '1') {
+      try { undockPanel(panel); } catch (e) { delete panel.dataset.inlineDock; }
+    }
     saveExplainRange();
     // 平板：主动让编辑器失焦以收起软键盘，避免遮挡面板（选区已由 saveExplainRange 保存）
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();

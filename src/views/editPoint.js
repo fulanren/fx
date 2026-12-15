@@ -3038,6 +3038,22 @@ export function renderEditPoint({ params, query }) {
     }),
   ]));
 
+  // 保存后彻底复位工具栏面板：状态、显示、内容标识一起清掉。
+  // 面板 DOM / 事件监听必须保留（后续颜色、高亮、形状、下划线都要复用同一批闭包），
+  // 只做隐藏 + 状态复位，任何异常都不允许继续往下抛，否则工具栏会进入「按钮点了没反应」的死锁。
+  const resetToolbarAfterSave = () => {
+    try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); }
+    catch (e) { console.warn('保存后面板关闭异常，已强制复位:', e); }
+    document.querySelectorAll('.edit-point-panel').forEach(p => {
+      p.style.display = 'none';
+      p.style.visibility = 'visible';
+      delete p.dataset.panelKey;
+      delete p.dataset.inlineDock;
+    });
+    document.querySelectorAll('[data-float-temp="1"]').forEach(p => { try { p.remove(); } catch (e) { } });
+    isPanelOpen = false;
+  };
+
   // 在 doSave 和 goBack 函数的第一行，强行洗掉所有临时高亮 DOM
   const cleanTempHighlights = () => {
     document.querySelectorAll('.temp-highlight-mark').forEach(el => {
@@ -3369,8 +3385,7 @@ export function renderEditPoint({ params, query }) {
       // 只关闭面板（隐藏 + 复位开合状态），绝不可删除面板 DOM 或 abort 事件控制器：
       // 面板 DOM 由本次渲染的工具栏闭包持有，删掉后再点颜色/高亮/形状/下划线就再也打不开；
       // abort 还会连带移除工具栏的「点击外部关闭 / 选区状态刷新」等监听。
-      try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); } catch (e) { }
-      document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });
+      resetToolbarAfterSave();
 
       // 把 URL 里的 new 替换成真实的 ID（只改地址栏，不触发页面重绘）
       window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
@@ -3390,8 +3405,7 @@ export function renderEditPoint({ params, query }) {
       setTimeout(() => { window.__isSavingPoint = false; }, 500);
     } else {
       // 如果是编辑现有卡片，直接解锁；同样只隐藏面板并复位状态，保留面板 DOM 与事件监听
-      try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); } catch (e) { }
-      document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });  // 直接隐藏所有编辑面板
+      resetToolbarAfterSave();
 
       setStatus('已保存', 'saved');
 
