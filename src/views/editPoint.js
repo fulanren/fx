@@ -1485,6 +1485,7 @@ export function renderEditPoint({ params, query }) {
   const tb = buildTextToolbar(ctx, [searchReplaceBtn, insertLinkBtn]);
   const toolbarWrapper = tb.wrapper;
   const explainOcrBtn = tb.explainOcrBtn;
+  const closeToolbarPanels = tb.closePanels;
 
   // 工具栏作为独立一行放在「基本信息」板块底部（带顶部分隔线）
   if (toolbarWrapper) {
@@ -3365,14 +3366,11 @@ export function renderEditPoint({ params, query }) {
 
     // 保存完成后，原地停留，绝对不跳转！
     if (isNew) {
-      // 释放监听
-      if (window.__editPointAbort) {
-        window.__editPointAbort.abort();
-        // 中止后重建控制器并重新绑定选区监听，保持保存后的选区可记录
-        window.__editPointAbort = new AbortController();
-        document.addEventListener('selectionchange', saveExplainRange, { signal: window.__editPointAbort.signal });
-      }
-      document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
+      // 只关闭面板（隐藏 + 复位开合状态），绝不可删除面板 DOM 或 abort 事件控制器：
+      // 面板 DOM 由本次渲染的工具栏闭包持有，删掉后再点颜色/高亮/形状/下划线就再也打不开；
+      // abort 还会连带移除工具栏的「点击外部关闭 / 选区状态刷新」等监听。
+      try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); } catch (e) { }
+      document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });
 
       // 把 URL 里的 new 替换成真实的 ID（只改地址栏，不触发页面重绘）
       window.history.replaceState(null, '', `#/edit-point/${finalPointId}`);
@@ -3391,15 +3389,8 @@ export function renderEditPoint({ params, query }) {
       // 解除保存锁
       setTimeout(() => { window.__isSavingPoint = false; }, 500);
     } else {
-      // 如果是编辑现有卡片，直接解锁
-      if (window.__editPointAbort) {
-        window.__editPointAbort.abort();
-        // 中止后重建控制器并重新绑定选区监听，保持保存后的选区可记录
-        window.__editPointAbort = new AbortController();
-        document.addEventListener('selectionchange', saveExplainRange, { signal: window.__editPointAbort.signal });
-      }
-      document.querySelectorAll('.edit-point-panel').forEach(p => p.remove());
-      if (typeof colorPanel !== 'undefined' && colorPanel) colorPanel.style.display = 'none';
+      // 如果是编辑现有卡片，直接解锁；同样只隐藏面板并复位状态，保留面板 DOM 与事件监听
+      try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); } catch (e) { }
       document.querySelectorAll('.edit-point-panel').forEach(p => { p.style.display = 'none'; });  // 直接隐藏所有编辑面板
 
       setStatus('已保存', 'saved');

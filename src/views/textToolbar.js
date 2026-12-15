@@ -1210,5 +1210,5 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   });
 
 
-  return { wrapper: toolbarWrapper, explainOcrBtn, execFormat };
+  return { wrapper: toolbarWrapper, explainOcrBtn, execFormat, closePanels };
 }
