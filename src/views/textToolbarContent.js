@@ -1055,6 +1055,7 @@ export function createContentOps(api) {
 
       // 点击外部关闭（内联模式下不关：它已在页面流里，关掉反而找不回来）
       setTimeout(() => {
+        if (!panel.isConnected) return;   // 10ms 内已经被关掉了，别再挂一个永远不走的监听
         if (outsideHandler) { try { document.removeEventListener('pointerdown', outsideHandler); } catch (e) { } }
         outsideHandler = (ev) => {
           if (docked) {
@@ -1088,7 +1089,23 @@ export function createContentOps(api) {
         }
 
         let startNode = sel.anchorNode;
-        if (!startNode || !targetEditor.contains(startNode)) return toastError('请先在文字中点击鼠标放置光标');
+        if (!startNode || !targetEditor.contains(startNode)) {
+          // 手机点过数字框 / 加减按钮后，焦点和选区可能被系统清掉，focus() 也未必能把光标落回正文。
+          // 以前这里直接 return 报「请先点击光标」—— 但智能面板没有关闭，还浮在工具栏上方；
+          // 窄屏上它正好盖住 形状 / 下划线 / 文字颜色 / 背景高亮 等按钮，表现为这些按钮全按不了，
+          // 只能退出页面重建。这里改为兜底把光标落回正文开头继续执行，保证面板一定收起。
+          sel.removeAllRanges();
+          const startRange = document.createRange();
+          startRange.selectNodeContents(targetEditor);
+          startRange.collapse(true);
+          sel.addRange(startRange);
+          startNode = sel.anchorNode;
+          if (!startNode || !targetEditor.contains(startNode)) {
+            try { toastError('请先在文字中点击鼠标放置光标'); } catch (e) { }
+            closeSmartPanel();
+            return;
+          }
+        }
 
         // 始终以整个编辑器为基准：光标偏移(preRange)与文字映射(findAllTextNodes)
         // 都基于 targetEditor 全文，才能跨过高亮/加粗 span 向后选。
