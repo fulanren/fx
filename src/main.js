@@ -799,24 +799,42 @@ initEmojiReplacer();
 (function initNetworkBadge() {
   let badge = null;
   let hideTimer = null;
+  let dismissed = false;   // 用户手动点 × 收起后，本次离线期间不再弹出（恢复在线后重置）
+  const removeBadge = () => {
+    if (badge) { badge.remove(); badge = null; }
+  };
   const show = (online) => {
     if (online) {
-      // 恢复在线：淡出并移除角标
-      if (badge) { badge.remove(); badge = null; }
+      // 恢复在线：淡出并移除角标，同时重置手动关闭状态
+      dismissed = false;
+      removeBadge();
       return;
     }
-    if (badge) return;
+    if (badge || dismissed) return;
     badge = document.createElement('div');
     badge.id = 'kg-network-badge';
-    badge.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#6B4E16;color:#FFF6D8;padding:6px 12px;text-align:center;font-size:12px;z-index:999998;box-shadow:0 2px 8px rgba(0,0,0,.12);';
-    badge.textContent = '📴 当前离线：卡片、标注、导出、复习可用；OCR 拍照识别需联网预热后才能用。';
+    badge.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#6B4E16;color:#FFF6D8;padding:6px 30px 6px 12px;text-align:center;font-size:12px;z-index:999998;box-shadow:0 2px 8px rgba(0,0,0,.12);';
+    const txt = document.createElement('span');
+    txt.textContent = '📴 当前离线：卡片、标注、导出、复习可用；OCR 拍照识别需联网预热后才能用。';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.title = '关闭离线提示';
+    closeBtn.setAttribute('aria-label', '关闭离线提示');
+    closeBtn.style.cssText = 'position:absolute;right:6px;top:50%;transform:translateY(-50%);width:20px;height:20px;min-height:0;padding:0;border:none;border-radius:4px;background:rgba(255,255,255,.14);color:#FFF6D8;font-size:15px;line-height:20px;text-align:center;cursor:pointer;touch-action:manipulation;';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissed = true;
+      removeBadge();
+    });
+    badge.append(txt, closeBtn);
     document.body.appendChild(badge);
   };
   window.addEventListener('offline', () => show(false));
   window.addEventListener('online', () => show(true));
   // 启动即检测一次（含 navigator.onLine 为 false 的场景）
   setTimeout(() => show(navigator.onLine !== false), 1500);
-  window.__kgNetworkBadge = { show };
+  window.__kgNetworkBadge = { show, dismiss: () => { dismissed = true; removeBadge(); } };
 })();
 
 // ============ 数据保命机制 ============
