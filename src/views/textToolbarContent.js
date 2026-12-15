@@ -211,13 +211,24 @@ export function createContentOps(api) {
       }, 10);
 
       // ================= 1. 颜色选择区 =================
+      // 自定义挪到「管理」前面，与管理按钮同高；预览色块缩到 10px
+      let maskCustomColor = '#2B2D42';
+      const maskPreview = el('div', { style: { width: '10px', height: '10px', flex: 'none', borderRadius: '2px', background: maskCustomColor, border: '1px solid rgba(0,0,0,.2)' } });
       maskPanel.appendChild(el('div', {
-        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--text-2)', fontWeight: 'bold' }
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--text-2)', fontWeight: 'bold', gap: '4px', flexWrap: 'nowrap' }
       }, [
-        el('span', { text: '遮挡颜色' }),
-        el('div', { style: { display: 'flex', gap: '2px' } }, [
-          el('button', { class: 'btn btn-sm btn-ghost', text: '管理', style: { padding: '0 4px', height: 'auto', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--primary-dark)' }, onClick: (e) => { e.preventDefault(); openFavoriteManager(maskPanel); } }),
-          el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { padding: '0 4px', height: 'auto', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--text-3)' }, onClick: (e) => { e.preventDefault(); maskPanel.remove(); } })
+        el('span', { text: '遮挡颜色', style: { whiteSpace: 'nowrap' } }),
+        el('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flex: '0 0 auto' } }, [
+          el('label', {
+            class: 'btn btn-sm btn-ghost', title: '自定义颜色',
+            style: { height: '18px', minHeight: '18px', padding: '0 5px', display: 'flex', alignItems: 'center', gap: '3px', fontSize: '10px', fontWeight: 'normal', color: 'var(--primary-dark)', background: 'rgba(186,225,255,0.3)', border: '1px solid rgba(186,225,255,0.6)', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap', position: 'relative' }
+          }, [
+            maskPreview,
+            el('span', { text: '自定义' }),
+            el('input', { type: 'color', value: maskCustomColor, style: { position: 'absolute', inset: '0', opacity: '0', cursor: 'pointer', width: '100%', height: '100%' }, onInput: (e) => { maskCustomColor = e.target.value; maskPreview.style.background = maskCustomColor; applyMask(maskCustomColor); } })
+          ]),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '管理', style: { padding: '0 4px', height: '18px', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--primary-dark)' }, onClick: (e) => { e.preventDefault(); openFavoriteManager(maskPanel, 'kg_fav_colors'); } }),
+          el('button', { class: 'btn btn-sm btn-ghost', text: '取消', style: { padding: '0 4px', height: '18px', minHeight: '18px', fontSize: '11px', fontWeight: 'normal', color: 'var(--text-3)' }, onClick: (e) => { e.preventDefault(); maskPanel.remove(); } })
         ])
       ]));
 
@@ -237,15 +248,7 @@ export function createContentOps(api) {
         maskPanel.appendChild(grid);
 
         maskPanel.appendChild(el('div', { style: { display: 'flex', gap: '4px', marginTop: '2px', alignItems: 'center' } }, [
-          el('button', { class: 'btn btn-sm btn-ghost', text: '⭐ 收藏', style: { flex: '1', height: '22px', padding: '0', background: 'rgba(255,209,102,0.2)', color: '#B8860B', fontSize: '11px', border: '1px solid rgba(255,209,102,0.4)', borderRadius: '4px' }, onClick: () => { const c = prompt('输入颜色 HEX（如 #FF0000）', '#2B2D42'); if (c) { applyMask(c); addFavoriteColor(c, 1); maskPanel.remove(); } } }),
-          (() => {
-            let currentCustomColor = '#2B2D42';
-            return el('label', { class: 'btn btn-sm btn-ghost', style: { flex: '1', height: '22px', padding: '0 4px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(186, 225, 255, 0.3)', color: 'var(--primary-dark)', fontSize: '11px', border: '1px solid rgba(186, 225, 255, 0.6)', borderRadius: '4px', cursor: 'pointer', position: 'relative' } }, [
-              el('div', { style: { width: '10px', height: '10px', borderRadius: '2px', background: currentCustomColor, border: '1px solid rgba(0,0,0,.2)', marginRight: '4px' }, id: 'mask-color-preview' }),
-              el('span', { text: '自定义' }),
-              el('input', { type: 'color', value: currentCustomColor, style: { position: 'absolute', inset: '0', opacity: '0', cursor: 'pointer' }, onInput: (e) => { document.getElementById('mask-color-preview').style.background = e.target.value; applyMask(e.target.value); } })
-            ]);
-          })()
+          el('button', { class: 'btn btn-sm btn-ghost', text: '⭐ 收藏', style: { flex: '1', height: '22px', padding: '0', background: 'rgba(255,209,102,0.2)', color: '#B8860B', fontSize: '11px', border: '1px solid rgba(255,209,102,0.4)', borderRadius: '4px' }, onClick: () => { const c = prompt('输入颜色 HEX（如 #FF0000）', '#2B2D42'); if (c) { applyMask(c); addFavoriteColor(c, 1); maskPanel.remove(); } } })
         ]));
       } else {
         maskPanel.appendChild(el('div', { style: { fontSize: '11px', color: 'var(--text-3)', textAlign: 'center', padding: '4px 0' }, text: `请先在 [${targetName}] 中选中文字` }));

@@ -57,61 +57,56 @@
   </div>
   <div id="toast-root"></div>
 
-  <!-- ================= 核心依赖库引入 ================= -->
-
-  <!-- 1. PDF.js -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script>
-    if (window.pdfjsLib) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    }
-  </script>
-
-  <!-- 2. pdf-lib -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-
-  <!-- 3. Tesseract.js -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js"></script>
-
-  <!-- 4. JSZip -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-
-  <!-- 5. Mammoth -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
-
-  <!-- 6. jsPDF -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-
-  <!-- 7. html2canvas -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-
-  <!-- 8. html2pdf -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-
-  <!-- 9. html-docx (导出 Word 备用源加载) -->
-  <script src="https://unpkg.com/html-docx-js@0.1.0/dist/html-docx.js"></script>
+  <!-- ================= 核心依赖库：首屏零阻塞，按需并行异步加载 ================= -->
+  <!--
+    这些第三方库只在「导入 PDF/Word、OCR、导出、公式渲染」时才用到，首屏背诵页完全用不到。
+    之前是同步 <script src>，网络慢或断网时浏览器要逐个等请求超时（10 个库串行阻塞），
+    首屏会被拖很久——这就是「启动要加载好一会儿」的主因。
+    现在改成 DOMContentLoaded 后并行注入：HTML/CSS/主程序先跑完、界面立刻出来，
+    库在后台下载；各功能入口本来就有「库未加载，请检查网络」的中文提示，不会白屏。
+  -->
   <script>
     (function () {
-      if (window.htmlDocx) return;
-      var chain = [
-        'https://gcore.jsdelivr.net/npm/html-docx-js@0.1.0/dist/html-docx.js'
+      var PDF_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      var urls = [
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js',
+        'https://unpkg.com/html-docx-js@0.1.0/dist/html-docx.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js'
       ];
-      var i = 0;
-      function next() {
-        if (i >= chain.length) return;
-        var s = document.createElement('script');
-        s.src = chain[i++];
-        s.onerror = next;
-        s.onload = function () { if (!window.htmlDocx) next(); };
-        document.head.appendChild(s);
+      function addScript(src, onload, onerror) {
+        var t = document.createElement('script');
+        t.src = src; t.async = true;
+        if (onload) t.onload = onload;
+        if (onerror) t.onerror = onerror;
+        document.head.appendChild(t);
       }
-      next();
+      function setWorker() {
+        try { if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER; } catch (e) { }
+      }
+      function loadAll() {
+        urls.forEach(function (src) {
+          if (src.indexOf('pdf.min.js') !== -1) addScript(src, setWorker);
+          else if (src.indexOf('html-docx') !== -1) {
+            addScript(src, null, function () {
+              if (!window.htmlDocx) addScript('https://gcore.jsdelivr.net/npm/html-docx-js@0.1.0/dist/html-docx.js');
+            });
+          } else addScript(src);
+        });
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadAll, { once: true });
+      else loadAll();
     })();
   </script>
 
-  <!-- 10. KaTeX -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+  <!-- KaTeX 样式异步加载，同样不阻塞首屏渲染 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css" media="print" onload="this.media='all'">
 
   <!-- ================= 项目主程序入口 ================= -->
   <script type="module" src="./src/main.js"></script>

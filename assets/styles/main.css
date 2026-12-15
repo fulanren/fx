@@ -1326,8 +1326,8 @@ input[type="color"].color-swatch-btn {
   background: none;
   cursor: pointer;
   box-sizing: border-box;
-  width: 14px !important;
-  height: 14px !important;
+  width: 10px !important;
+  height: 10px !important;
   overflow: hidden;
 }
 
@@ -1585,6 +1585,11 @@ span[style*="color"] {
 .edit-point-panel input[type="color"]:not([style*="absolute"]) {
   width: 24px !important;
   height: 20px !important;
+}
+/* 文字修饰 / 符号面板的小色块：比上面那条更具体，缩到 10px 与管理按钮协调 */
+.edit-point-panel input[type="color"].color-swatch-btn {
+  width: 10px !important;
+  height: 10px !important;
 }
 
 /* ---------- 手动内联档：面板变成页内抽屉 ---------- */
