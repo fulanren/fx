@@ -1383,13 +1383,13 @@ export function renderFolderDetail({ params, query }) {
     }, [
       el('button', {
         class: 'btn btn-ghost', text: '🔍 搜索',
-        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+        style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '10.5px', borderRadius: '6px' },
         title: '在当前文件夹内搜索',
         onClick: () => openFolderSearch(folderId, currentFolder.name),
       }),
       el('button', {
         class: 'btn btn-sm btn-primary', text: '🎯 开始复习',
-        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' }, // 按钮再压扁一点
+        style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '10.5px', borderRadius: '6px' }, // 与下方「全选」同为紧凑小按钮，仅略大一点
         onClick: () => {
           if (points.length === 0) return toastError('当前文件夹没有卡片，无法复习');
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
@@ -1408,7 +1408,7 @@ export function renderFolderDetail({ params, query }) {
       el('button', {
         class: 'btn btn-ghost', // 移除了 btn-sm 防止被全局样式强制压扁
         text: '📁 文件夹排序',
-        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+        style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '10.5px', borderRadius: '6px' },
         onClick: () => {
           const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' } });
           const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '320px', width: '90%', padding: '16px' } });
@@ -1508,7 +1508,7 @@ export function renderFolderDetail({ params, query }) {
       el('button', {
         class: 'btn btn-sm btn-ghost',
         text: '☑ 批量',
-        style: { height: '26px', minHeight: '26px', padding: '0 8px', fontSize: '12px' },
+        style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '10.5px', borderRadius: '6px' },
         onClick: () => { ptMulti = true; ptMultiFromSidebar = false; renderFolderDetail({ params, query }); }
       }),
     ]));

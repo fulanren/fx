@@ -23,6 +23,12 @@ const REVIEW_BAR_BTN = {
   flex: '0 0 auto', verticalAlign: 'middle'
 };
 const REVIEW_BAR_ICON_BTN = { ...REVIEW_BAR_BTN, width: '26px', minWidth: '26px', padding: '0' };
+// 上下切换按钮：深色底栏上 emoji 不跟随 color，改用纯文本箭头 + 提亮底色/描边，保证一眼可见
+const REVIEW_BAR_ARROW_BTN = {
+  ...REVIEW_BAR_ICON_BTN,
+  color: '#fff', fontSize: '16px', fontWeight: '700', lineHeight: '1',
+  background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.38)'
+};
 const REVIEW_BAR_DIVIDER = { width: '1px', height: '14px', background: 'rgba(255,255,255,0.2)', flex: '0 0 auto' };
 const REVIEW_BAR_INPUT = {
   width: '52px', height: '26px', padding: '0 4px', borderRadius: '13px', border: 'none',
@@ -159,13 +165,13 @@ export function startReviewMode(points, chapterId) {
 
         // ⬆️ 上一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬆️', title: '上一个',
+          class: 'btn btn-sm btn-ghost', style: REVIEW_BAR_ARROW_BTN, text: '↑', title: '上一个',
           onClick: () => { if (currentIndex > 0) { currentIndex--; isExpanded = false; renderCard(); } }
         }),
 
         // ⬇️ 下一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬇️', title: '下一个',
+          class: 'btn btn-sm btn-ghost', style: REVIEW_BAR_ARROW_BTN, text: '↓', title: '下一个',
           onClick: () => { if (currentIndex < reviewQueue.length - 1) { currentIndex++; isExpanded = false; renderCard(); } }
         }),
 
@@ -229,7 +235,7 @@ export function startReviewMode(points, chapterId) {
 
     const card = el('div', {
       class: 'card',
-      style: { padding: '32px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer', position: 'relative' },
+      style: { padding: '28px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer', position: 'relative', width: '100%', maxWidth: '640px', margin: '0 auto', boxSizing: 'border-box' },
       onClick: (e) => {
         if (e.target.tagName === 'BUTTON' || e.target.closest('button') || e.target.closest('.hidden')) return;
         isExpanded = !isExpanded;
@@ -263,18 +269,22 @@ export function startReviewMode(points, chapterId) {
     }
 
     if (isExpanded) {
-      const expandBox = el('div', { style: { width: '100%', marginTop: '24px', paddingTop: '24px', borderTop: '1px dashed rgba(0,0,0,0.1)' } });
+      const expandBox = el('div', { style: { width: '100%', marginTop: '20px', paddingTop: '18px', borderTop: '1px dashed rgba(0,0,0,0.12)', display: 'flex', flexDirection: 'column', gap: '14px' } });
 
       if (p.explanation) {
         expandBox.appendChild(el('div', {
           style: {
-            fontSize: '14px', color: 'var(--text-2)', marginBottom: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: 'rgba(0,0,0,0.02)', padding: '8px', borderRadius: '6px'
+            width: '100%', boxSizing: 'border-box', textAlign: 'left',
+            fontSize: '14px', lineHeight: '1.75', color: 'var(--text)',
+            whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            background: 'rgba(142,202,230,0.08)', border: '1px solid rgba(142,202,230,0.25)',
+            padding: '12px 14px', borderRadius: '10px'
           },
           innerHTML: parseLinks(p.explanation)
         }));
       }
 
-      const btnRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '16px' } });
+      const btnRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' } });
 
       if (p.imageIds && p.imageIds.length > 0) {
         btnRow.appendChild(el('button', { class: 'btn btn-sm btn-ghost', text: '🖼 查看图片', onClick: () => openQuickImages(p.imageIds) }));
@@ -297,10 +307,24 @@ export function startReviewMode(points, chapterId) {
       const vagueC = history.filter(h => h.rating === 'vague').length;
       const rememberC = history.filter(h => h.rating === 'remember').length;
 
-      expandBox.appendChild(el('div', { style: { display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' } }, [
-        el('button', { class: 'btn btn-sm btn-danger', text: `1. 忘了 (${forgotC})`, onClick: () => rateCurrent('forgot') }),
-        el('button', { class: 'btn btn-sm btn-warning', text: `2. 模糊 (${vagueC})`, onClick: () => rateCurrent('vague') }),
-        el('button', { class: 'btn btn-sm btn-success', text: `3. 记得 (${rememberC})`, onClick: () => rateCurrent('remember') }),
+      // 评分按钮：三等分铺满答案区，主文案 + 次数副文案，触控目标更大、视觉更整齐
+      const rateBtn = (cls, num, label, count, rating) => el('button', {
+        class: `btn ${cls}`,
+        style: {
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px',
+          height: '44px', minHeight: '44px', padding: '0 6px', borderRadius: '10px',
+          fontSize: '14px', fontWeight: '600', lineHeight: '1.15'
+        },
+        onClick: () => rateCurrent(rating)
+      }, [
+        el('span', { text: `${num}. ${label}` }),
+        el('span', { style: { fontSize: '11px', fontWeight: '500', opacity: '0.72' }, text: `已评 ${count} 次` })
+      ]);
+
+      expandBox.appendChild(el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', width: '100%' } }, [
+        rateBtn('btn-danger', '1', '忘了', forgotC, 'forgot'),
+        rateBtn('btn-warning', '2', '模糊', vagueC, 'vague'),
+        rateBtn('btn-success', '3', '记得', rememberC, 'remember'),
       ]));
 
       card.appendChild(expandBox);
@@ -617,12 +641,12 @@ export function startFocusListMode(points, chapterId) {
         el('div', { style: REVIEW_BAR_DIVIDER }),
         // 上一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬆️', title: '上一个',
+          class: 'btn btn-sm btn-ghost', style: REVIEW_BAR_ARROW_BTN, text: '↑', title: '上一个',
           onClick: () => { if (currentIndex > 0) { currentIndex--; isExpanded = false; highlightCard(); paintCurrentCard(); } else { toastSuccess('已经是第一张了'); } }
         }),
         // 下一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬇️', title: '下一个',
+          class: 'btn btn-sm btn-ghost', style: REVIEW_BAR_ARROW_BTN, text: '↓', title: '下一个',
           onClick: () => { if (currentIndex < reviewQueue.length - 1) { currentIndex++; isExpanded = false; highlightCard(); paintCurrentCard(); } else { toastSuccess('已经是最后一张了'); } }
         }),
         // 综合的乱序/顺序切换按钮

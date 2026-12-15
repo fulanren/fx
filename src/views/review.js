@@ -5,6 +5,10 @@ import { fmtDate } from '../utils/date.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbGet } from '../db.js';
 
+// 待复习管理页的乱序状态（模块级保存：评分/重绘后依然保持同一乱序顺序）
+let reviewRandomMode = false;
+let reviewRandomIds = null;
+
 export function renderReview({ query }) {
   // 进来先清掉可能残留的旧悬浮条
   const oldBar = document.getElementById('review-touch-bar');
@@ -22,6 +26,17 @@ export function renderReview({ query }) {
     points = store.getPoints();
   } else {
     points = store.getDuePoints();
+  }
+
+  // 乱序模式下按已保存的随机顺序重排（新出现的卡片按原顺序追加在后面）
+  if (reviewRandomMode && Array.isArray(reviewRandomIds) && reviewRandomIds.length) {
+    const orderMap = new Map(reviewRandomIds.map((id, i) => [id, i]));
+    const fallback = reviewRandomIds.length + 100000;
+    points = [...points].sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : fallback + ((a.order || 0));
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : fallback + ((b.order || 0));
+      return ia - ib;
+    });
   }
 
   view.appendChild(el('div', { style: { display: 'flex', gap: '6px', marginBottom: '6px', flexWrap: 'wrap', alignItems: 'center' } }, [
@@ -90,7 +105,7 @@ export function renderReview({ query }) {
     }),
     // 上一个
     el('button', {
-      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '15px', padding: '4px 9px', minHeight: '26px', height: '26px' }, text: '⬆️',
+      class: 'btn btn-ghost', title: '上一个', style: { color: '#fff', fontSize: '16px', fontWeight: '700', lineHeight: '1', padding: '0', width: '26px', minHeight: '26px', height: '26px', borderRadius: '7px', background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.38)' }, text: '↑',
       onClick: () => {
         const idx = cards.findIndex(c => c.el === activeCard);
         if (idx > 0) setActiveCard(cards[idx - 1]);
@@ -103,30 +118,32 @@ export function renderReview({ query }) {
     }),
     // 下一个
     el('button', {
-      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '15px', padding: '4px 9px', minHeight: '26px', height: '26px' }, text: '⬇️',
+      class: 'btn btn-ghost', title: '下一个', style: { color: '#fff', fontSize: '16px', fontWeight: '700', lineHeight: '1', padding: '0', width: '26px', minHeight: '26px', height: '26px', borderRadius: '7px', background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.38)' }, text: '↓',
       onClick: () => {
         const idx = cards.findIndex(c => c.el === activeCard);
         if (idx >= 0 && idx < cards.length - 1) setActiveCard(cards[idx + 1]);
       }
     }),
     el('div', { style: { width: '1px', height: '14px', background: 'rgba(255,255,255,0.2)' } }),
-    // 乱序/顺序
+    // 乱序/顺序 合成一个切换按钮（显示当前状态，点一下切换）
     el('button', {
-      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '12px', padding: '4px 6px', minHeight: '26px', height: '26px' }, text: '🔀 乱序',
+      class: 'btn btn-ghost', title: '切换乱序 / 顺序复习',
+      style: { color: '#fff', fontSize: '12px', padding: '4px 8px', minHeight: '26px', height: '26px' },
+      text: reviewRandomMode ? '🔀 乱序中' : '🔢 顺序中',
       onClick: () => {
-        for (let i = points.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [points[i], points[j]] = [points[j], points[i]];
+        reviewRandomMode = !reviewRandomMode;
+        if (reviewRandomMode) {
+          const ids = points.map(p => p.id);
+          for (let i = ids.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [ids[i], ids[j]] = [ids[j], ids[i]];
+          }
+          reviewRandomIds = ids;
+          toastSuccess('已开启乱序复习');
+        } else {
+          reviewRandomIds = null;
+          toastSuccess('已恢复顺序复习');
         }
-        toastSuccess('已开启乱序复习');
-        renderReview({ query: { filter } });
-      }
-    }),
-    el('button', {
-      class: 'btn btn-ghost', style: { color: '#fff', fontSize: '12px', padding: '4px 6px', minHeight: '26px', height: '26px' }, text: '🔢 顺序',
-      onClick: () => {
-        points.sort((a, b) => (a.order || 0) - (b.order || 0));
-        toastSuccess('已恢复顺序复习');
         renderReview({ query: { filter } });
       }
     })
@@ -173,10 +190,13 @@ export function renderReview({ query }) {
     // L 键乱序
     if (e.key === 'l' || e.key === 'L') {
       e.preventDefault();
-      for (let i = points.length - 1; i > 0; i--) {
+      reviewRandomMode = true;
+      const ids = points.map(p => p.id);
+      for (let i = ids.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
-        [points[i], points[j]] = [points[j], points[i]];
+        [ids[i], ids[j]] = [ids[j], ids[i]];
       }
+      reviewRandomIds = ids;
       toastSuccess('🔀 已开启乱序复习');
       renderReview({ query: { filter } });
       return;
@@ -185,7 +205,8 @@ export function renderReview({ query }) {
     // S 键顺序
     if (e.key === 's' || e.key === 'S') {
       e.preventDefault();
-      points.sort((a, b) => (a.order || 0) - (b.order || 0));
+      reviewRandomMode = false;
+      reviewRandomIds = null;
       toastSuccess('🔢 已恢复顺序复习');
       renderReview({ query: { filter } });
       return;
