@@ -781,7 +781,7 @@ export function createPanelBuilders(api) {
 
   const buildColorPanel = (cmd) => (panel) => {
     panel.innerHTML = '';
-    panel.style.width = '245px';
+    panel.style.width = '270px';
     panel.style.padding = '10px';
     panel.style.borderRadius = '10px';
     panel.style.display = 'flex';
