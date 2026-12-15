@@ -2099,11 +2099,40 @@ window.openOutlineManagerGlobal = function () {
       availableTasks = [];
     }
 
-    // ================= 可连接范围：按层级决定 =================
-    // 用户规则：
-    //  · 建立父级大纲（没有 parentId）：本文件夹内所有文件/卡片都能连，包括其下一级（子）大纲连接过的；
-    //  · 建立子级大纲（有 parentId）：只出现上级大纲所连接范围里的文件/卡片。
-    // 所以这里不再按「同级大纲已占用」剔除：父级必须能看到全部，子级的范围已由上面的父大纲限制收紧。
+    // ================= 同级大纲已占用范围剔除 =================
+    // 用户规则：同级大纲之间不重复连接同一批文件/卡片。
+    // 例：22/33/44 已被同级大纲连走时，新建同级大纲的列表里只出现未关联的 34。
+    // 只排除「其他同级节点」；当前节点自身的连接保留，编辑时仍能看到并改回原文件。
+    const siblingOutlines = outlineData.filter(n =>
+      n.id !== node.id &&
+      (n.parentId || null) === (node.parentId || null) &&
+      (n.parentOutlineId || null) === (node.parentOutlineId || null)
+    );
+    const siblingFolderIds = new Set();
+    const siblingPointIds = new Set();
+    siblingOutlines.forEach(sib => {
+      (sib.links || []).forEach(link => {
+        if (link.startType === 'folder' && link.startId) siblingFolderIds.add(link.startId);
+        if (link.endType === 'folder' && link.endId) siblingFolderIds.add(link.endId);
+        if (Array.isArray(link.cardIds)) link.cardIds.forEach(id => { if (id) siblingPointIds.add(id); });
+        if (link.startType === 'point' && link.startId) siblingPointIds.add(link.startId);
+        if (link.endType === 'point' && link.endId) siblingPointIds.add(link.endId);
+      });
+    });
+    // 连过某文件夹里的卡片，也算这个文件夹已与同级大纲关联，文件夹本身也不再出现
+    allPointsData.forEach(p => {
+      if (p && siblingPointIds.has(p.id)) {
+        const fid = p.taskId || p.chapterId;
+        if (fid) siblingFolderIds.add(fid);
+      }
+    });
+    if (siblingFolderIds.size) {
+      availableTasks = availableTasks.filter(t => !siblingFolderIds.has(t.id));
+      siblingFolderIds.forEach(id => parentFolderIds.delete(id));
+    }
+    if (siblingPointIds.size) {
+      availablePoints = availablePoints.filter(p => !siblingPointIds.has(p.id));
+    }
 
     if (availablePoints.length === 0) {
       setTimeout(() => toastError(parentOutline
