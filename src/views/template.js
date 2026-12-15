@@ -30,6 +30,8 @@ export function renderTemplate() {
   // ==========================================
   // 1. 顶部：操作与搜索栏
   // ==========================================
+  // 「管理 / 新建模板」统一的紧凑按钮尺寸（两者完全一致）
+  const HEADER_BTN_STYLE = { height: '32px', minHeight: '32px', padding: '0 12px', fontSize: '13px', borderRadius: '16px', flexShrink: '0', whiteSpace: 'nowrap' };
   const headerRow = el('div', { style: { display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap', alignItems: 'center' } }, [
     el('input', {
       type: 'text', placeholder: '🔍 搜索模板标题或内容...',
@@ -37,7 +39,7 @@ export function renderTemplate() {
       onInput: (e) => { searchQuery = e.target.value.toLowerCase(); renderTemplateList(); }
     }),
     el('button', {
-      class: `btn ${isManageMode ? 'btn-danger' : 'btn-ghost'}`,
+      class: `btn ${isManageMode ? 'btn-danger' : 'btn-ghost'}`, style: HEADER_BTN_STYLE,
       text: isManageMode ? '✖ 退出管理' : '⚙️ 管理',
       onClick: () => {
         isManageMode = !isManageMode;
@@ -47,7 +49,7 @@ export function renderTemplate() {
       }
     }),
     !isManageMode ? el('button', {
-      class: 'btn btn-primary',
+      class: 'btn btn-primary', style: HEADER_BTN_STYLE,
       text: '➕ 新建模板',
       onClick: () => openTemplateEditor(null)
     }) : null
@@ -79,7 +81,7 @@ export function renderTemplate() {
       newBtn.remove();
     } else if (!isManageMode && !newBtn) {
       headerRow.appendChild(el('button', {
-        class: 'btn btn-primary', text: '➕ 新建模板', onClick: () => openTemplateEditor(null)
+        class: 'btn btn-primary', style: HEADER_BTN_STYLE, text: '➕ 新建模板', onClick: () => openTemplateEditor(null)
       }));
     }
 

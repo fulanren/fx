@@ -311,17 +311,17 @@ export function startReviewMode(points, chapterId) {
       const rateBtn = (cls, num, label, count, rating) => el('button', {
         class: `btn ${cls}`,
         style: {
-          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px',
-          height: '44px', minHeight: '44px', padding: '0 6px', borderRadius: '10px',
-          fontSize: '14px', fontWeight: '600', lineHeight: '1.15'
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0',
+          height: '24px', minHeight: '24px', padding: '0 2px', borderRadius: '6px',
+          fontSize: '11px', fontWeight: '600', lineHeight: '1.1'
         },
         onClick: () => rateCurrent(rating)
       }, [
         el('span', { text: `${num}. ${label}` }),
-        el('span', { style: { fontSize: '11px', fontWeight: '500', opacity: '0.72' }, text: `已评 ${count} 次` })
+        el('span', { style: { fontSize: '8.5px', fontWeight: '500', opacity: '0.72', lineHeight: '1.05' }, text: `已评 ${count} 次` })
       ]);
 
-      expandBox.appendChild(el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', width: '100%' } }, [
+      expandBox.appendChild(el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', width: '100%' } }, [
         rateBtn('btn-danger', '1', '忘了', forgotC, 'forgot'),
         rateBtn('btn-warning', '2', '模糊', vagueC, 'vague'),
         rateBtn('btn-success', '3', '记得', rememberC, 'remember'),
