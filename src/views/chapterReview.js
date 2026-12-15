@@ -60,6 +60,22 @@ export function startReviewMode(points, chapterId) {
   // 底部悬浮触控栏
   let isBarExpanded = false;
 
+  // 底部「跳号」输入框的确认逻辑：手机数字键盘没有回车键，必须给一个可点的确认按钮
+  const jumpFromInput = (inputEl) => {
+    const raw = parseInt(inputEl.value, 10);
+    if (!raw || raw < 1 || raw > reviewQueue.length) {
+      toastError(raw ? `超出范围（共 ${reviewQueue.length} 张）` : `请输入 1~${reviewQueue.length} 的序号`);
+      inputEl.focus();
+      return;
+    }
+    currentIndex = raw - 1;
+    isExpanded = false;
+    renderCard();
+    inputEl.value = '';
+    inputEl.placeholder = `${currentIndex + 1}/${reviewQueue.length}`;
+    inputEl.blur();
+  };
+
   const renderTouchBar = () => {
     const oldBar = document.getElementById('review-touch-bar');
     if (oldBar) oldBar.remove();
@@ -84,16 +100,17 @@ export function startReviewMode(points, chapterId) {
         type: 'number', min: 1, max: reviewQueue.length, placeholder: `${currentIndex + 1}/${reviewQueue.length}`,
         style: { width: '60px', height: '28px', padding: '2px 6px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
         onKeyDown: (e) => {
-          if (e.key === 'Enter') {
-            const val = parseInt(e.target.value);
-            if (val >= 1 && val <= reviewQueue.length) {
-              currentIndex = val - 1;
-              isExpanded = false;
-              renderCard();
-              e.target.value = '';
-              e.target.blur();
-            } else { toastError('超出范围'); }
-          }
+          if (e.key === 'Enter') { e.preventDefault(); jumpFromInput(e.target); }
+        }
+      }),
+
+      // 确认跳转（手机数字键盘没有 Enter，点这个按钮即跳到该序号卡片）
+      el('button', {
+        class: 'btn btn-sm btn-primary', style: { padding: '4px 10px', fontSize: '12px' }, text: '跳转',
+        title: '跳到输入序号的卡片',
+        onClick: (e) => {
+          const inp = e.currentTarget.previousElementSibling;
+          if (inp && inp.tagName === 'INPUT') jumpFromInput(inp);
         }
       }),
 
@@ -500,6 +517,21 @@ export function startFocusListMode(points, chapterId) {
     if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  // 底部「跳号」输入框的确认逻辑：手机数字键盘没有回车键，必须给一个可点的确认按钮
+  const jumpFromInputFocus = (inputEl) => {
+    const raw = parseInt(inputEl.value, 10);
+    if (!raw || raw < 1 || raw > reviewQueue.length) {
+      toastError(raw ? `超出范围（共 ${reviewQueue.length} 张）` : `请输入 1~${reviewQueue.length} 的序号`);
+      inputEl.focus();
+      return;
+    }
+    isExpanded = false;
+    gotoCard(raw - 1);
+    inputEl.value = '';
+    inputEl.placeholder = `${currentIndex + 1}/${reviewQueue.length}`;
+    inputEl.blur();
+  };
+
   const renderFocusTouchBar = () => {
     const oldBar = document.getElementById('review-touch-bar');
     if (oldBar) oldBar.remove();
@@ -531,15 +563,16 @@ export function startFocusListMode(points, chapterId) {
         type: 'number', min: 1, max: reviewQueue.length, placeholder: `${currentIndex + 1}/${reviewQueue.length}`,
         style: { width: '60px', height: '28px', padding: '2px 6px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
         onKeyDown: (e) => {
-          if (e.key === 'Enter') {
-            const val = parseInt(e.target.value);
-            if (val >= 1 && val <= reviewQueue.length) {
-              isExpanded = false;
-              gotoCard(val - 1);
-              e.target.value = '';
-              e.target.blur();
-            } else { toastError('超出范围'); }
-          }
+          if (e.key === 'Enter') { e.preventDefault(); jumpFromInputFocus(e.target); }
+        }
+      }),
+      // 确认跳转（手机数字键盘没有 Enter，点这个按钮即跳到该序号卡片）
+      el('button', {
+        class: 'btn btn-sm btn-primary', style: { padding: '4px 10px', fontSize: '12px' }, text: '跳转',
+        title: '跳到输入序号的卡片',
+        onClick: (e) => {
+          const inp = e.currentTarget.previousElementSibling;
+          if (inp && inp.tagName === 'INPUT') jumpFromInputFocus(inp);
         }
       }),
       // 翻转
