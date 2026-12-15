@@ -720,7 +720,7 @@ export async function renderAnnotator({ params, query }) {
   }
 
   // 每个工具记住自己的粗细；荧光笔默认比画笔粗
-  const toolWidths = { pen: 0.5, highlighter: 8, eraser: 5, 'circle-erase': 5, shape: 2 };
+  const toolWidths = { pen: 0.5, highlighter: 12, eraser: 5, 'circle-erase': 5, shape: 2 };
   let undoStack = [];
   let panelVisible = false;
   let clipboard = null;
