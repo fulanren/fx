@@ -4,6 +4,32 @@ import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { parseLinks, findPdfId, ptSelected, globalUndoStack } from './chapter.js';
 
+// ============ 底部复习触控栏统一样式 ============
+// 所有按钮统一 26px 高 / 12px 字 / 相同的左右内边距与圆角，flex 双向居中；
+// 整条宽度按内容自适应（以前 left:50% + width:auto 只有半屏宽，按钮被迫折成多行、还横向溢出）。
+const REVIEW_BAR_STYLE = {
+  position: 'fixed', bottom: '14px', left: '50%', transform: 'translateX(-50%)',
+  width: 'max-content', maxWidth: 'calc(100vw - 12px)', boxSizing: 'border-box',
+  background: 'rgba(43, 45, 66, 0.95)', backdropFilter: 'blur(10px)',
+  padding: '5px 8px', borderRadius: '20px', display: 'flex', gap: '4px',
+  zIndex: 100000, boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+  alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center'
+};
+const REVIEW_BAR_BTN = {
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  height: '26px', minHeight: '26px', minWidth: '40px', padding: '0 8px', margin: '0',
+  borderRadius: '7px', fontSize: '12px', lineHeight: '1', fontWeight: '500',
+  whiteSpace: 'nowrap', textAlign: 'center', boxSizing: 'border-box',
+  flex: '0 0 auto', verticalAlign: 'middle'
+};
+const REVIEW_BAR_ICON_BTN = { ...REVIEW_BAR_BTN, width: '26px', minWidth: '26px', padding: '0' };
+const REVIEW_BAR_DIVIDER = { width: '1px', height: '14px', background: 'rgba(255,255,255,0.2)', flex: '0 0 auto' };
+const REVIEW_BAR_INPUT = {
+  width: '52px', height: '26px', padding: '0 4px', borderRadius: '13px', border: 'none',
+  textAlign: 'center', fontSize: '12px', lineHeight: '24px', color: '#333', outline: 'none',
+  boxSizing: 'border-box', flex: '0 0 auto', margin: '0', fontWeight: '600'
+};
+
 
 // ============ 沉浸式极速复习模式 ============
 export function startReviewMode(points, chapterId) {
@@ -82,11 +108,11 @@ export function startReviewMode(points, chapterId) {
 
     const touchBar = el('div', {
       id: 'review-touch-bar',
-      style: { position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', background: 'rgba(43, 45, 66, 0.95)', backdropFilter: 'blur(10px)', padding: '6px 12px', borderRadius: '30px', display: 'flex', gap: '8px', zIndex: 100000, boxShadow: '0 4px 12px rgba(0,0,0,0.3)', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }
+      style: REVIEW_BAR_STYLE
     }, [
       // 退出
       el('button', {
-        class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '✕ 退出',
+        class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' }, text: '✕ 退出',
         onClick: () => {
           mask.remove();
           touchBar.remove();
@@ -98,7 +124,7 @@ export function startReviewMode(points, chapterId) {
       // 跳转输入框
       el('input', {
         type: 'number', min: 1, max: reviewQueue.length, placeholder: `${currentIndex + 1}/${reviewQueue.length}`,
-        style: { width: '60px', height: '28px', padding: '2px 6px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
+        style: REVIEW_BAR_INPUT,
         onKeyDown: (e) => {
           if (e.key === 'Enter') { e.preventDefault(); jumpFromInput(e.target); }
         }
@@ -106,7 +132,7 @@ export function startReviewMode(points, chapterId) {
 
       // 确认跳转（手机数字键盘没有 Enter，点这个按钮即跳到该序号卡片）
       el('button', {
-        class: 'btn btn-sm btn-primary', style: { padding: '4px 10px', fontSize: '12px' }, text: '跳转',
+        class: 'btn btn-sm btn-primary', style: REVIEW_BAR_BTN, text: '跳转',
         title: '跳到输入序号的卡片',
         onClick: (e) => {
           const inp = e.currentTarget.previousElementSibling;
@@ -116,36 +142,36 @@ export function startReviewMode(points, chapterId) {
 
       // 翻转
       el('button', {
-        class: 'btn btn-sm btn-primary', style: { padding: '4px 16px' }, text: '翻转',
+        class: 'btn btn-sm btn-primary', style: REVIEW_BAR_BTN, text: '翻转',
         onClick: () => { isExpanded = !isExpanded; renderCard(); }
       }),
 
       // 展开/收起工具栏
       el('button', {
-        class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '14px', padding: '4px 8px', fontWeight: 'bold' },
+        class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' },
         text: isBarExpanded ? '收起' : '展开',
         onClick: () => { isBarExpanded = !isBarExpanded; renderTouchBar(); }
       }),
 
       // 展开后的按钮组
       ...(isBarExpanded ? [
-        el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
+        el('div', { style: REVIEW_BAR_DIVIDER }),
 
         // ⬆️ 上一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '⬆️', title: '上一个',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬆️', title: '上一个',
           onClick: () => { if (currentIndex > 0) { currentIndex--; isExpanded = false; renderCard(); } }
         }),
 
         // ⬇️ 下一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '⬇️', title: '下一个',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬇️', title: '下一个',
           onClick: () => { if (currentIndex < reviewQueue.length - 1) { currentIndex++; isExpanded = false; renderCard(); } }
         }),
 
         // 乱序/顺序 切换按钮
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '13px' },
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' },
           text: isRandomMode ? '🔀 乱序中' : '🔢 顺序中',
           onClick: () => {
             isRandomMode = !isRandomMode;
@@ -160,13 +186,13 @@ export function startReviewMode(points, chapterId) {
 
         // 图片
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '🖼', title: '图片',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '🖼', title: '图片',
           onClick: () => { const p = reviewQueue[currentIndex]; if (p.imageIds?.length) openQuickImages(p.imageIds); else toastSuccess('当前无图片'); }
         }),
 
         // PDF
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '📄', title: 'PDF',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '📄', title: 'PDF',
           onClick: () => {
             const p = reviewQueue[currentIndex];
             const realPoint = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
@@ -176,12 +202,12 @@ export function startReviewMode(points, chapterId) {
           }
         }),
 
-        el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
+        el('div', { style: REVIEW_BAR_DIVIDER }),
 
         // 打分
-        el('button', { class: 'btn btn-sm btn-danger', text: '1.忘了', onClick: () => rateCurrent('forgot') }),
-        el('button', { class: 'btn btn-sm btn-warning', text: '2.模糊', onClick: () => rateCurrent('vague') }),
-        el('button', { class: 'btn btn-sm btn-success', text: '3.记得', onClick: () => rateCurrent('remember') })
+        el('button', { class: 'btn btn-sm btn-danger', style: REVIEW_BAR_BTN, text: '1.忘了', onClick: () => rateCurrent('forgot') }),
+        el('button', { class: 'btn btn-sm btn-warning', style: REVIEW_BAR_BTN, text: '2.模糊', onClick: () => rateCurrent('vague') }),
+        el('button', { class: 'btn btn-sm btn-success', style: REVIEW_BAR_BTN, text: '3.记得', onClick: () => rateCurrent('remember') })
       ] : [])
     ]);
 
@@ -538,11 +564,11 @@ export function startFocusListMode(points, chapterId) {
 
     const touchBar = el('div', {
       id: 'review-touch-bar',
-      style: { position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', background: 'rgba(43, 45, 66, 0.95)', backdropFilter: 'blur(10px)', padding: '6px 12px', borderRadius: '30px', display: 'flex', gap: '8px', zIndex: 100000, boxShadow: '0 4px 12px rgba(0,0,0,0.3)', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }
+      style: REVIEW_BAR_STYLE
     }, [
       // 退出
       el('button', {
-        class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '✕ 退出',
+        class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' }, text: '✕ 退出',
         onClick: () => {
           // 调用清理
           clearAllCards();
@@ -561,14 +587,14 @@ export function startFocusListMode(points, chapterId) {
       // 输入框
       el('input', {
         type: 'number', min: 1, max: reviewQueue.length, placeholder: `${currentIndex + 1}/${reviewQueue.length}`,
-        style: { width: '60px', height: '28px', padding: '2px 6px', borderRadius: '14px', border: 'none', textAlign: 'center', fontSize: '12px', color: '#333', outline: 'none' },
+        style: REVIEW_BAR_INPUT,
         onKeyDown: (e) => {
           if (e.key === 'Enter') { e.preventDefault(); jumpFromInputFocus(e.target); }
         }
       }),
       // 确认跳转（手机数字键盘没有 Enter，点这个按钮即跳到该序号卡片）
       el('button', {
-        class: 'btn btn-sm btn-primary', style: { padding: '4px 10px', fontSize: '12px' }, text: '跳转',
+        class: 'btn btn-sm btn-primary', style: REVIEW_BAR_BTN, text: '跳转',
         title: '跳到输入序号的卡片',
         onClick: (e) => {
           const inp = e.currentTarget.previousElementSibling;
@@ -577,31 +603,31 @@ export function startFocusListMode(points, chapterId) {
       }),
       // 翻转
       el('button', {
-        class: 'btn btn-sm btn-primary', style: { padding: '4px 16px' }, text: '翻转',
+        class: 'btn btn-sm btn-primary', style: REVIEW_BAR_BTN, text: '翻转',
         onClick: () => { isExpanded = !isExpanded; highlightCard(); paintCurrentCard(); }
       }),
       // 展开/收起
       el('button', {
-        class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '14px', padding: '4px 8px', fontWeight: 'bold' },
+        class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' },
         text: isBarExpanded ? '收起' : '展开',
         onClick: () => { isBarExpanded = !isBarExpanded; renderFocusTouchBar(); }
       }),
       // 展开后的按钮组
       ...(isBarExpanded ? [
-        el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
+        el('div', { style: REVIEW_BAR_DIVIDER }),
         // 上一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '⬆️', title: '上一个',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬆️', title: '上一个',
           onClick: () => { if (currentIndex > 0) { currentIndex--; isExpanded = false; highlightCard(); paintCurrentCard(); } else { toastSuccess('已经是第一张了'); } }
         }),
         // 下一个
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '⬇️', title: '下一个',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '⬇️', title: '下一个',
           onClick: () => { if (currentIndex < reviewQueue.length - 1) { currentIndex++; isExpanded = false; highlightCard(); paintCurrentCard(); } else { toastSuccess('已经是最后一张了'); } }
         }),
         // 综合的乱序/顺序切换按钮
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff', fontSize: '13px' },
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_BTN, color: '#fff' },
           text: isRandomMode ? '🔀 乱序中' : '🔢 顺序中',
           onClick: () => {
             isRandomMode = !isRandomMode;
@@ -615,11 +641,11 @@ export function startFocusListMode(points, chapterId) {
           }
         }),
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '🖼', title: '图片',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '🖼', title: '图片',
           onClick: () => { const p = reviewQueue[currentIndex]; if (p.imageIds?.length) openQuickImages(p.imageIds); else toastSuccess('当前无图片'); }
         }),
         el('button', {
-          class: 'btn btn-sm btn-ghost', style: { color: '#fff' }, text: '📄', title: 'PDF',
+          class: 'btn btn-sm btn-ghost', style: { ...REVIEW_BAR_ICON_BTN, color: '#fff' }, text: '📄', title: 'PDF',
           onClick: () => {
             const p = reviewQueue[currentIndex];
             const realPoint = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
@@ -628,10 +654,10 @@ export function startFocusListMode(points, chapterId) {
             else toastSuccess('当前无 PDF');
           }
         }),
-        el('div', { style: { width: '1px', height: '16px', background: 'rgba(255,255,255,0.2)' } }),
-        el('button', { class: 'btn btn-sm btn-danger', text: '1.忘了', onClick: () => rateCurrent('forgot') }),
-        el('button', { class: 'btn btn-sm btn-warning', text: '2.模糊', onClick: () => rateCurrent('vague') }),
-        el('button', { class: 'btn btn-sm btn-success', text: '3.记得', onClick: () => rateCurrent('remember') })
+        el('div', { style: REVIEW_BAR_DIVIDER }),
+        el('button', { class: 'btn btn-sm btn-danger', style: REVIEW_BAR_BTN, text: '1.忘了', onClick: () => rateCurrent('forgot') }),
+        el('button', { class: 'btn btn-sm btn-warning', style: REVIEW_BAR_BTN, text: '2.模糊', onClick: () => rateCurrent('vague') }),
+        el('button', { class: 'btn btn-sm btn-success', style: REVIEW_BAR_BTN, text: '3.记得', onClick: () => rateCurrent('remember') })
       ] : [])
     ]);
 
