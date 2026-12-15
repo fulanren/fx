@@ -1017,7 +1017,23 @@ input[type="color"] {
   max-height: 45vh;
   overflow-y: auto;
   overflow-x: auto;
+  /* 不显示滚动条箭头（用户要求），仍可用滚轮/触摸滚动 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   border: 1px solid rgba(0, 0, 0, 0.06);
+}
+.annotator-setting-panel::-webkit-scrollbar,
+.annotator-setting-panel *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.annotator-setting-panel *::-webkit-scrollbar-button {
+  display: none;
+}
+.annotator-setting-panel * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .annotator-setting-panel .tape-row {
@@ -1060,7 +1076,7 @@ input[type="color"] {
 }
 
 .annotator-setting-panel input[type="number"] {
-  width: 42px;
+  width: 48px;
   padding: 2px 4px;
   font-size: 11px;
   text-align: center;
@@ -1070,11 +1086,19 @@ input[type="color"] {
   color: var(--text);
   outline: none;
   min-height: 22px;
+  flex-shrink: 0;
+  -moz-appearance: textfield;
+}
+.annotator-setting-panel input[type="number"]::-webkit-inner-spin-button,
+.annotator-setting-panel input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
 }
 
 .annotator-setting-panel input[type="range"] {
   flex: 1;
-  min-width: 80px;
+  min-width: 50px;
   height: 4px;
   -webkit-appearance: none;
   appearance: none;

@@ -1213,7 +1213,7 @@ export async function renderAnnotator({ params, query }) {
   });
   const widthNum = el('input', {
     type: 'number', min: '0.01', max: '30', step: '0.01', value: String(currentWidth),
-    style: { width: '42px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
+    style: { width: '48px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
     onInput: (e) => { const v = Math.max(0.1, Math.min(50, Number(e.target.value) || 0.1)); setCurrentWidth(v); },
   });
   const widthMinus = el('button', {
@@ -1247,7 +1247,7 @@ export async function renderAnnotator({ params, query }) {
   });
   const opacityNum = el('input', {
     type: 'number', min: '0.05', max: '1', step: '0.05', value: String(highlighterOpacity),
-    style: { width: '42px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
+    style: { width: '48px', padding: '2px 4px', fontSize: '11px', textAlign: 'center' },
     onInput: (e) => {
       const v = Math.max(0.05, Math.min(1, Number(e.target.value) || 0.05));
       highlighterOpacity = v; opacityRange.value = v;
