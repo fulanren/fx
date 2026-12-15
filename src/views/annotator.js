@@ -669,7 +669,7 @@ export async function renderAnnotator({ params, query }) {
   let isManuallyCollapsed = false; // 记录用户是否手动收起了面板
   let currentColor = '#EF476F';
   let highlighterColor = '#FFD166';   // 荧光笔单独记颜色，切回画笔不串色
-  let highlighterOpacity = 0.35;      // 荧光笔透明度
+  let highlighterOpacity = 0.5;       // 荧光笔透明度
   // 画在底图上的荧光笔：用一个离屏快照记录落笔前的画面。
   // 每帧从快照恢复后再把整条路径一次 stroke，半透明只合成一次，避免逐段叠加出现深色斑点/断续。
   let hlSnapshot = null;
