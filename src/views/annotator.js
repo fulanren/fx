@@ -670,6 +670,9 @@ export async function renderAnnotator({ params, query }) {
   let currentColor = '#EF476F';
   let highlighterColor = '#FFD166';   // 荧光笔单独记颜色，切回画笔不串色
   let highlighterOpacity = 0.35;      // 荧光笔透明度
+  // 画在底图上的荧光笔：用一个离屏快照记录落笔前的画面。
+  // 每帧从快照恢复后再把整条路径一次 stroke，半透明只合成一次，避免逐段叠加出现深色斑点/断续。
+  let hlSnapshot = null;
   let currentBrushType = 'pen'; // 'pen' (普通圆珠笔), 'fountain' (钢笔), 'brush' (毛笔), 'pencil' (铅笔)
   let currentWidth = 0.5;
   let inlineEditorEl = null;
@@ -687,10 +690,11 @@ export async function renderAnnotator({ params, query }) {
   let textDragOffset = null;
   let tapeDragOffset = null;
   const pointers = new Map();
-  // 荧光笔：逐段绘制。半透明笔迹若每帧都重画整条路径会越叠越深，
-  // 所以这里只画新增的一小段；纸张上的笔迹由 paperLayer 每帧整体重绘，不受影响。
+  // 荧光笔：整条路径一次 stroke。底图上靠 hlSnapshot 每帧恢复落笔前画面再整条重绘，
+  // 半透明只合成一次，笔迹连续；纸张上的笔迹由 paperLayer 每帧整体重绘。
   function drawHighlighterStroke(targetCtx, pts) {
-    if (!pts || pts.length < 2) return;
+    if (!pts || pts.length === 0) return;
+    if (pts.length === 1) { drawHighlighterDot(targetCtx, pts[0]); return; }
     const scaleFactor = Math.sqrt(W / 800);
     targetCtx.save();
     targetCtx.globalAlpha = highlighterOpacity;
@@ -1258,6 +1262,18 @@ export async function renderAnnotator({ params, query }) {
   const settingPanel = el('div', { class: 'annotator-setting-panel', style: { display: 'none' } }, [colorBar, widthRow, opacityRow, subBar]);
   const bottomBar = el('div', { class: 'annotator-bottom-bar' }, [toolBar, settingPanel]);
   view.appendChild(bottomBar);
+
+  // 设置面板宽度跟随上方工具栏，两者对齐（截图3的诉求）
+  function syncPanelWidthToToolbar() {
+    if (!settingPanel || !toolBar) return;
+    const w = toolBar.offsetWidth;
+    if (w > 0) {
+      settingPanel.style.width = w + 'px';
+      settingPanel.style.maxWidth = w + 'px';
+    }
+  }
+  window.addEventListener('resize', syncPanelWidthToToolbar);
+  requestAnimationFrame(syncPanelWidthToToolbar);
 
   // ============ 工具切换 ============
   function setActiveTool(toolId) {
@@ -1917,6 +1933,9 @@ export async function renderAnnotator({ params, query }) {
     } else {
       subBar.style.display = 'none';
     }
+
+    // 面板宽度与工具栏对齐（每次显示/刷新子工具栏都同步）
+    if (typeof syncPanelWidthToToolbar === 'function') syncPanelWidthToToolbar();
   }
   window.__updateSubToolbar = updateSubToolbar;
   function drawPolygonOnCanvas() {
@@ -3730,6 +3749,7 @@ export async function renderAnnotator({ params, query }) {
     if (currentTool === 'pen' || currentTool === 'highlighter' || currentTool === 'eraser' || currentTool === 'circle-erase') {
       pushUndo();
       e.preventDefault();
+      hlSnapshot = null; // 每笔重新记录底图荧光笔快照
       const hitPaper = paperLayer.hitTest(pt.x, pt.y);
       const isHighlighter = currentTool === 'highlighter';
 
@@ -3756,8 +3776,18 @@ export async function renderAnnotator({ params, query }) {
       const initPressure = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
       points = [{ ...pt, pressure: initPressure }];
 
-      // 荧光笔画在底图上时先落一个点，避免轻点一下没痕迹
-      if (isHighlighter && (!hitPaper || hitPaper.locked)) drawHighlighterDot(ctx, pt);
+      // 荧光笔画在底图上：快照落笔前的底层画面，后续每帧从快照恢复再整条重绘，避免逐段叠加断续
+      if (isHighlighter && (!hitPaper || hitPaper.locked)) {
+        if (!hlSnapshot) {
+          hlSnapshot = document.createElement('canvas');
+          hlSnapshot.width = strokeCanvas.width;
+          hlSnapshot.height = strokeCanvas.height;
+        }
+        const sctx = hlSnapshot.getContext('2d');
+        sctx.clearRect(0, 0, hlSnapshot.width, hlSnapshot.height);
+        sctx.drawImage(strokeCanvas, 0, 0); // 含已有笔迹的当前画面（物理像素）
+        drawHighlighterDot(ctx, pt);
+      }
 
       try { strokeCanvas.setPointerCapture(e.pointerId); } catch { }
       return;
@@ -3954,8 +3984,15 @@ export async function renderAnnotator({ params, query }) {
           points.push({ x: px, y: py, pressure });
         });
         if (currentTool === 'highlighter') {
-          // 只画新增段，半透明不会反复叠加
-          drawHighlighterStroke(ctx, points.slice(Math.max(0, before - 1)));
+          // 从落笔前快照恢复后整条一次 stroke，保证连续且半透明不叠加
+          if (hlSnapshot) {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, strokeCanvas.width, strokeCanvas.height);
+            ctx.drawImage(hlSnapshot, 0, 0);
+            ctx.restore();
+          }
+          drawHighlighterStroke(ctx, points);
         } else {
           const recent = points.slice(-20);
           const scaleFactor = Math.sqrt(W / 800);
@@ -4112,8 +4149,11 @@ export async function renderAnnotator({ params, query }) {
               opacity: isHighlighter ? highlighterOpacity : 1
             };
           }
-          //把新点加进去
-          hitPaper._currentStroke.points.push({ x: lastPt.x - hitPaper.x, y: lastPt.y - hitPaper.y, pressure: lastPt.pressure });
+          // 把本帧收集到的所有高频点都加进去（原来只取最后一个点，采样稀疏会显得断续）
+          for (let i = before; i < points.length; i++) {
+            const pp = points[i];
+            hitPaper._currentStroke.points.push({ x: pp.x - hitPaper.x, y: pp.y - hitPaper.y, pressure: pp.pressure });
+          }
 
           if (!window.__paperPenRaf) {
             window.__paperPenRaf = requestAnimationFrame(() => {
@@ -4129,8 +4169,16 @@ export async function renderAnnotator({ params, query }) {
           ctx.imageSmoothingQuality = 'high';
 
           if (isHighlighter) {
-            // 只画新增段，避免半透明重复叠加
-            drawHighlighterStroke(ctx, points.slice(Math.max(0, before - 1)));
+            // 从落笔前快照恢复，再把整条路径一次 stroke：
+            // 半透明只合成一次，笔迹连续、不会在分段处叠出深浅斑点
+            if (hlSnapshot) {
+              ctx.save();
+              ctx.setTransform(1, 0, 0, 1, 0, 0);
+              ctx.clearRect(0, 0, strokeCanvas.width, strokeCanvas.height);
+              ctx.drawImage(hlSnapshot, 0, 0);
+              ctx.restore();
+            }
+            drawHighlighterStroke(ctx, points);
           } else if (currentBrushType === 'fountain') {
             drawFountainPen(ctx, points, currentColor, currentWidth);
           } else if (currentBrushType === 'brush') {
@@ -4440,6 +4488,7 @@ export async function renderAnnotator({ params, query }) {
 
     // =========== 画笔 / 橡皮 结束 ===========
     if (drawing === 'pen' || drawing === 'highlighter' || drawing === 'eraser') {
+      hlSnapshot = null; // 释放底图荧光笔快照
       // 1. 保存纸张上的笔迹
       paperLayer.getPapers().forEach(p => {
         if (p._currentStroke) {
