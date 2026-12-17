@@ -2453,7 +2453,54 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     .attachment-item img { max-width: 100%; max-height: 300px; object-fit: contain; display: block; }
     
     @media print { body { padding: 0; max-width: 100%; } }
+
+    /* ===== 打印版内嵌编辑工具栏：打开 HTML 即可调整样式/颜色 ===== */
+    #wb-edit-bar { position: sticky; top: 0; z-index: 9999; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin: -20px -20px 16px; background: #eef6fb; border-bottom: 1px solid #cfe6f2; }
+    #wb-edit-bar button, #wb-edit-bar select { height: 26px; min-height: 26px; font-size: 12px; border: 1px solid #bcdcec; background: #fff; color: #2b6f92; border-radius: 6px; padding: 0 7px; cursor: pointer; }
+    #wb-edit-bar button:hover { background: #dff0f9; }
+    #wb-edit-bar .wb-danger { color: #d63031; border-color: #e6b8b8; }
+    #wb-edit-bar .wb-save { background: #69b7a5; color: #fff; border-color: #69b7a5; font-weight: 600; }
+    #wb-edit-bar .wb-sep { width: 1px; height: 18px; background: #cfe0ea; margin: 0 3px; }
+    #wb-edit-bar label { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #2b6f92; }
+    #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
+    #wb-doc { outline: none; }
+    @media print { #wb-edit-bar { display: none !important; } body { padding: 0; } }
   </style></head><body>\n`;
+
+  // 工具栏（复制/下载/剪切/加粗/荧光/文字色/标记色/对齐/撤销重做/清空/字号/行距/保存）
+  htmlContent += `<div id="wb-edit-bar">
+    <button type="button" data-cmd="copy" title="复制全部内容">📋</button>
+    <button type="button" data-cmd="download" title="下载 HTML">💾</button>
+    <button type="button" data-cmd="cut" title="剪切选中内容">✂</button>
+    <span class="wb-sep"></span>
+    <button type="button" data-cmd="bold" title="加粗"><b>B</b></button>
+    <button type="button" data-cmd="hilite" title="荧光标记（用右侧标记色）">🖍</button>
+    <label title="文字颜色">🅰<input type="color" id="wb-fg" value="#333333"></label>
+    <label title="荧光标记颜色">🎨<input type="color" id="wb-hl" value="#FFF176"></label>
+    <span class="wb-sep"></span>
+    <button type="button" data-cmd="justifyLeft" title="左对齐">◧</button>
+    <button type="button" data-cmd="justifyCenter" title="居中对齐">◫</button>
+    <button type="button" data-cmd="justifyRight" title="右对齐">◨</button>
+    <span class="wb-sep"></span>
+    <button type="button" data-cmd="undo" title="撤销">↶</button>
+    <button type="button" data-cmd="redo" title="重做">↷</button>
+    <button type="button" data-cmd="clear" class="wb-danger" title="清空">🗑 清空</button>
+    <button type="button" data-cmd="help" title="说明">?</button>
+    <span class="wb-sep"></span>
+    <select id="wb-fs" title="字号">
+      <option>18</option><option>20</option><option>22</option><option>24</option>
+      <option selected>26</option><option>28</option><option>30</option><option>32</option>
+      <option>36</option><option>40</option>
+    </select>
+    <select id="wb-lh" title="行距">
+      <option>1.0</option><option>1.2</option><option>1.4</option>
+      <option selected>1.6</option><option>1.8</option><option>2.0</option><option>2.2</option>
+    </select>
+    <span id="wb-align" style="font-size:12px;color:#2b6f92">对齐左</span>
+    <button type="button" data-cmd="save" class="wb-save" title="保存并返回">✅ 保存并返回</button>
+  </div>
+  <div id="wb-doc" contenteditable="true">
+`;
 
   htmlContent += `<h1>${fileNamePrefix} - 复习资料</h1>\n`;
 
@@ -2622,7 +2669,97 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
 
   for (const rootFolder of (childrenOf.get('__root__') || [])) await renderFolder(rootFolder, 0);
 
-  htmlContent += `</body></html>`;
+  htmlContent += `</div>
+<script>
+(function(){
+  var doc = document.getElementById('wb-doc');
+  var bar = document.getElementById('wb-edit-bar');
+  if (!doc || !bar) return;
+  var fsSel = document.getElementById('wb-fs');
+  var lhSel = document.getElementById('wb-lh');
+  var alignLbl = document.getElementById('wb-align');
+  var fgInput = document.getElementById('wb-fg');
+  var hlInput = document.getElementById('wb-hl');
+  var lastRange = null;
+  var baseFs = 26;
+
+  // 记住用户选中的文本区间：只对"作用于选区"的按钮阻止默认以保住选区；
+  // select / 颜色输入 / 下载清空等按钮不能阻止，否则下拉框打不开。
+  bar.addEventListener('mousedown', function (e) {
+    var b = e.target.closest('button[data-cmd]');
+    if (!b) return;
+    var c = b.getAttribute('data-cmd');
+    if (c === 'bold' || c === 'hilite' || c === 'forecolor' || c === 'justifyLeft' || c === 'justifyCenter' || c === 'justifyRight') e.preventDefault();
+  });
+  document.addEventListener('selectionchange', function () {
+    var s = window.getSelection();
+    if (s && s.rangeCount && doc.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange();
+  });
+  function restoreSel() {
+    var s = window.getSelection();
+    s.removeAllRanges();
+    if (lastRange) s.addRange(lastRange);
+    else { var r = document.createRange(); r.selectNodeContents(doc); s.addRange(r); }
+  }
+  function exec(cmd, val) {
+    doc.focus(); restoreSel();
+    try { document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, val); } catch (e) {}
+    syncAlign();
+  }
+  function syncAlign() {
+    var a = '左';
+    try {
+      if (document.queryCommandState('justifyCenter')) a = '中';
+      else if (document.queryCommandState('justifyRight')) a = '右';
+    } catch (e) {}
+    alignLbl.textContent = '对齐' + a;
+  }
+
+  bar.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-cmd]');
+    if (!b) return;
+    var cmd = b.getAttribute('data-cmd');
+    if (cmd === 'copy') {
+      doc.focus(); restoreSel();
+      try { document.execCommand('copy'); alert('已复制，可直接粘贴到 Word'); } catch (err) { alert('复制失败，请手动选择内容'); }
+    } else if (cmd === 'cut') {
+      exec('cut');
+    } else if (cmd === 'download' || cmd === 'save') {
+      var full = '<!DOCTYPE html>\\n' + document.documentElement.outerHTML;
+      var blob = new Blob([full], { type: 'text/html;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = (document.title || '复习资料') + '_已编辑.html';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      if (cmd === 'save') { var t = b.textContent; b.textContent = '✅ 已保存'; setTimeout(function () { b.textContent = t; }, 1500); }
+    } else if (cmd === 'bold') exec('bold');
+    else if (cmd === 'hilite') exec('hiliteColor', hlInput.value);
+    else if (cmd === 'forecolor') exec('foreColor', fgInput.value);
+    else if (cmd === 'justifyLeft') exec('justifyLeft');
+    else if (cmd === 'justifyCenter') exec('justifyCenter');
+    else if (cmd === 'justifyRight') exec('justifyRight');
+    else if (cmd === 'undo') exec('undo');
+    else if (cmd === 'redo') exec('redo');
+    else if (cmd === 'clear') {
+      if (confirm('⚠️ 确定要清空当前预览里的所有内容吗？')) doc.innerHTML = '<h1>新文档</h1><p>在这里开始输入内容...</p>';
+    } else if (cmd === 'help') {
+      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 改文字颜色，🎨 改荧光标记颜色；\\n3. 字号、行距调整整篇文档；\\n4. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
+    }
+  });
+
+  // 字号：按比例缩放整篇（以 26px 为基准）；行距：改正文行高
+  fsSel.addEventListener('change', function () {
+    var v = Number(fsSel.value) || 26;
+    doc.style.zoom = (v / baseFs).toFixed(3);
+  });
+  lhSel.addEventListener('change', function () {
+    doc.style.lineHeight = lhSel.value;
+  });
+  fgInput.addEventListener('change', function () { exec('foreColor', fgInput.value); });
+  hlInput.addEventListener('change', function () { exec('hiliteColor', hlInput.value); });
+})();
+</script></body></html>`;
   return htmlContent;
 }
 
