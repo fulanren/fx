@@ -24,7 +24,7 @@
  * 规则：改了任何 JS/CSS 就把 N 加一号，新 SW 接管时 activate 会自动删掉旧缓存。
  * 注意回退：从高版本改回小号（例如 v3→v1）时，如果老机器上还留着同名的 kg-shell-v1，
  * 可能命中其中过期条目 —— 装完硬刷新一次（Ctrl+Shift+R）即可清掉。 */
-const VERSION = 'v2';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
+const VERSION = 'v1';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 200;               // 运行时缓存条目上限，超出按先进先出清
