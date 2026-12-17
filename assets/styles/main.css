@@ -1677,3 +1677,14 @@ span[style*="color"] {
     display: none !important;
   }
 }
+
+/* 文件夹页卡片分帧渲染占位：真实卡片建好前的轻量占位，保持行高/分隔线不跳动 */
+.point-card-placeholder {
+  min-height: 22px;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(142, 202, 230, 0.4);
+}
+.outline-cards-container .point-card-placeholder,
+.point-card-placeholder.in-outline {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}

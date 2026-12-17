@@ -7,19 +7,33 @@ import { confirmBox } from '../ui/confirm.js';
 import { parseLinks, ptSelected, ptMulti, renderFolderDetail } from './chapter.js';
 import { hydrateExplainImgsForDisplay, fitExplainDisplay } from '../utils/richimg.js';
 
+// 列表渲染时给「全量卡片数组」建一次 id->卡片 索引，避免每张卡片都 store.getPoint 全表扫描（O(N²)）
+const __ptsMapCache = new WeakMap();
+function getPtsMap(allPts) {
+  let m = __ptsMapCache.get(allPts);
+  if (!m) {
+    m = new Map();
+    for (let i = 0; i < allPts.length; i++) {
+      const x = allPts[i];
+      if (x && x.id) m.set(x.id, x);
+    }
+    __ptsMapCache.set(allPts, m);
+  }
+  return m;
+}
+
 // ============ 极简卡片渲染 ============
 export function pointCard(p, folderId, allPtsCache = null) {
   let isExpanded = false;
+  let bodyBuilt = false; // 解释区+底部按钮改为首次展开时才构建（折叠时占全卡 DOM/工作量的大头）
   const isSelected = ptSelected.has(p.id);
 
   const allPts = allPtsCache || JSON.parse(localStorage.getItem('kg_points') || '[]');
-  const freshP = allPts.find(x => x.id === p.id) || p;
+  const freshP = getPtsMap(allPts).get(p.id) || p;
 
-  const _sp = (typeof store !== 'undefined' && store.getPoint) ? (store.getPoint(p.id) || {}) : {};
   const cardTags =
     (p.tags && p.tags.length) ? p.tags :
-      (freshP.tags && freshP.tags.length) ? freshP.tags :
-        (_sp.tags && _sp.tags.length) ? _sp.tags : [];
+      (freshP.tags && freshP.tags.length) ? freshP.tags : [];
 
   // 干掉虚线和顶部留白，完全透明
   const contentBox = el('div', {
@@ -58,6 +72,7 @@ export function pointCard(p, folderId, allPtsCache = null) {
 
       isExpanded = !isExpanded;
       contentBox.style.display = isExpanded ? 'block' : 'none';
+      if (isExpanded) buildBody();
 
       // 精准滚到当前卡片的中间，并防止因为高度不够导致跳到底部
       if (isExpanded) {
@@ -182,6 +197,11 @@ export function pointCard(p, folderId, allPtsCache = null) {
       ])
     ])
   ]);
+
+  // 展开时才构建解释区与底部按钮；列表首次渲染只建卡片标题行，几千张卡也能尽快出画面
+  function buildBody() {
+    if (bodyBuilt) return;
+    bodyBuilt = true;
 
   if (p.explanation) {
     // 读取编辑卡片时存的背景色，如果没有就用透明
@@ -449,6 +469,9 @@ export function pointCard(p, folderId, allPtsCache = null) {
 
   footerRow.appendChild(actions);
   contentBox.appendChild(footerRow);
+  }
+  // 供「专注列表复习」等外部直接切换 contentBox 显示时按需构建内容
+  contentBox.__wbEnsureBody = buildBody;
 
   card.appendChild(header);
   card.appendChild(contentBox);

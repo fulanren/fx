@@ -26,6 +26,8 @@ const PDF_TAG_PRESETS = [
 
 // 终极防跳盾牌
 let __lastValidFolderId = null;
+// 文件夹页分帧渲染令牌：新一轮渲染会让上一轮未完成的卡片补齐循环自动退出
+let __folderRenderSeq = 0;
 
 window.addEventListener('hashchange', () => {
   const hash = window.location.hash;
@@ -560,9 +562,10 @@ export function refreshFolderById(explicitId = null) {
   renderFolderDetail({ params: { taskId: id }, query: {} });
 }
 
-export function renderFolderDetail({ params, query }) {
+export async function renderFolderDetail({ params, query }) {
   // 本次渲染共用一份卡片池快照，避免 pointCard 逐卡 JSON.parse 整个 kg_points（O(N²) 卡顿）
   const _allPtsCache = store.getPoints() || [];
+  const __renderSeq = ++__folderRenderSeq;
 
   // 刷新能力统一走 refreshFolderById：以「当前 URL 的文件夹」为准，
   // 不再闭包捕获渲染时的 params（否则从搜索/待复习/首页回来会刷成上一次的文件夹，表现为“跳到第一个文件夹”）
@@ -1941,15 +1944,14 @@ export function renderFolderDetail({ params, query }) {
       // 卡片归属只允许由用户显式的"移动卡片"操作改变，渲染过程严禁写盘。
       // 这里仅统计孤儿卡片用于日志提示，不执行任何 updatePoint。
       const allPointsCache = store.getPoints() || [];
+      const allPointIdSet = new Set(allPointsCache.map(x => x && x.id));
       let orphanCount = 0;
       validOutlines.forEach(n => {
         if (n.links) {
           n.links.forEach(link => {
             [link.startId, link.endId].forEach(pid => {
-              if (!pid) return;
-              const p = allPointsCache.find(x => x.id === pid);
-              // 只统计"卡片引用失效"（卡片不存在）的情况，不做任何归属改写
-              if (!p) orphanCount++;
+              // 只统计"卡片引用失效"（卡片不存在），不做任何归属改写
+              if (pid && !allPointIdSet.has(pid)) orphanCount++;
             });
           });
         }
@@ -2054,6 +2056,11 @@ export function renderFolderDetail({ params, query }) {
     // 预声明清洗过程需要的集合
     const groupedCardIds = new Set();
     const outlineMeta = {};
+    // 卡片索引：大纲匹配/统计时直接查表，避免反复 store.getPoints 全表扫描 + find
+    const pointsById = new Map(points.map(p => [p.id, p]));
+    const ptsByContent = new Map();
+    points.forEach(p => { if (p.content && !ptsByContent.has(p.content)) ptsByContent.set(p.content, p); });
+    const outlinesById = new Map(customOutlines.map(o => [o.id, o]));
 
     // 在遍历完大纲，收集好所有被收编的卡片后，同步到全局供卡片操作按钮使用
     window.__kgGroupedCardIds = groupedCardIds;
@@ -2102,9 +2109,7 @@ export function renderFolderDetail({ params, query }) {
       // 这里按当前文件夹抓是安全的，也让每个大纲只属于它卡片所在的文件夹。
       if (allCardIdsInLinks.size > 0) {
         points.forEach(p => {
-          if (allCardIdsInLinks.has(p.id) && !matchedCards.find(m => m.id === p.id)) {
-            matchedCards.push(p);
-          }
+          if (allCardIdsInLinks.has(p.id)) matchedCards.push(p);
         });
       }
       // 老数据兜底，按起止点切
@@ -2123,7 +2128,7 @@ export function renderFolderDetail({ params, query }) {
           const descendants = getDescendants(outline.id);
 
           descendants.forEach(descId => {
-            const descNode = customOutlines.find(o => o.id === descId);
+            const descNode = outlinesById.get(descId);
             if (descNode && descNode.links) {
               descNode.links.forEach(link => {
                 if (link.cardIds && link.cardIds.length > 0) {
@@ -2194,6 +2199,16 @@ export function renderFolderDetail({ params, query }) {
     // 核心防重容器：只记录 ID，不要记录名字！
     const renderedOutlines = new Set();
 
+    // 卡片 DOM 分帧构建：先按顺序放轻量占位，等主线程空闲时逐帧替换成真实卡片
+    const cardJobs = [];
+    const enqueueCard = (container, point, outlineMode) => {
+      const ph = document.createElement('div');
+      // 占位样式走 CSS 类，避免给几千个占位逐个解析内联样式
+      ph.className = 'point-card-placeholder' + (outlineMode ? ' in-outline' : '');
+      container.appendChild(ph);
+      cardJobs.push({ ph, point, outlineMode });
+    };
+
     function buildOutlineBox(outline, depth) {
       if (renderedOutlines.has(outline.id)) return null;
       const meta = outlineMeta[outline.id];
@@ -2211,7 +2226,7 @@ export function renderFolderDetail({ params, query }) {
           if (l.cardIds && Array.isArray(l.cardIds)) {
             l.cardIds.forEach(id => childCardIds.add(id));
           } else {
-            const p = store.getPoints(folderId).find(pt => pt.content === o.text);
+            const p = ptsByContent.get(o.text);
             if (p) childCardIds.add(p.id);
 
             if (l.startType === 'point' && l.startId) childCardIds.add(l.startId);
@@ -2227,25 +2242,18 @@ export function renderFolderDetail({ params, query }) {
       childOutlines.forEach(childOutline => {
         // 在渲染之前，先检查子大纲里的卡片是不是全被删了
         let validSubCards = [];
-        const allFolderPoints = (store.getPoints(folderId) || []).filter(p => !p.deletedAt).sort((a, b) => (a.order || 0) - (b.order || 0));
+        const validSubSeen = new Set();
+        const pushSubCard = (p) => {
+          if (p && !validSubSeen.has(p.id)) { validSubSeen.add(p.id); validSubCards.push(p); }
+        };
 
         (childOutline.links || []).forEach(l => {
           if (l.cardIds && Array.isArray(l.cardIds)) {
-            l.cardIds.forEach(id => {
-              const p = allFolderPoints.find(x => x.id === id);
-              if (p) validSubCards.push(p);
-            });
+            l.cardIds.forEach(id => pushSubCard(pointsById.get(id)));
           } else {
-            const p = store.getPoints(folderId).find(pt => pt.content === childOutline.text);
-            if (p && !validSubCards.find(v => v.id === p.id)) validSubCards.push(p);
-            if (l.startType === 'point' && l.startId) {
-              const startP = allFolderPoints.find(x => x.id === l.startId);
-              if (startP && !validSubCards.find(v => v.id === startP.id)) validSubCards.push(startP);
-            }
-            if (l.endType === 'point' && l.endId) {
-              const endP = allFolderPoints.find(x => x.id === l.endId);
-              if (endP && !validSubCards.find(v => v.id === endP.id)) validSubCards.push(endP);
-            }
+            pushSubCard(ptsByContent.get(childOutline.text));
+            if (l.startType === 'point' && l.startId) pushSubCard(pointsById.get(l.startId));
+            if (l.endType === 'point' && l.endId) pushSubCard(pointsById.get(l.endId));
           }
         });
 
@@ -2354,24 +2362,12 @@ export function renderFolderDetail({ params, query }) {
         // 按照 order 升序排序，这就是最终混合渲染的顺序
         renderItems.sort((a, b) => a.order - b.order);
 
-        // 依次渲染
+        // 依次渲染（只放占位，真实卡片由下方分帧统一补齐，避免一次同步建几千个卡片 DOM）
         renderItems.forEach(item => {
           if (item.type === 'kid') {
             cardsContainer.appendChild(item.data);
           } else {
-            const cardDom = pointCard(item.data, folderId, _allPtsCache);
-            if (cardDom) {
-              cardDom.style.setProperty('margin', '0', 'important');
-              cardDom.style.setProperty('padding', '0', 'important');
-              cardDom.style.setProperty('border', 'none', 'important');
-              cardDom.style.setProperty('border-bottom', '1px solid rgba(0,0,0,0.05)', 'important');
-              cardDom.style.setProperty('border-radius', '0', 'important');
-              cardDom.style.setProperty('box-shadow', 'none', 'important');
-              cardDom.style.setProperty('width', '100%', 'important');
-              cardDom.style.setProperty('box-sizing', 'border-box', 'important');
-              cardDom.style.setProperty('background', 'transparent', 'important');
-              cardsContainer.appendChild(cardDom);
-            }
+            enqueueCard(cardsContainer, item.data, true);
           }
         });
 
@@ -2400,13 +2396,12 @@ export function renderFolderDetail({ params, query }) {
         if (box) {
           // 计算这个大纲的最小 order
           let minOrder = Infinity;
-          const allPts = store.getPoints(folderId) || [];
           (o.links || []).forEach(l => {
             let ids = [];
             if (l.cardIds) ids = l.cardIds;
             else { if (l.startId) ids.push(l.startId); if (l.endId) ids.push(l.endId); }
             ids.forEach(id => {
-              const p = allPts.find(x => x.id === id);
+              const p = pointsById.get(id);
               if (p && p.order < minOrder) minOrder = p.order;
             });
           });
@@ -2427,16 +2422,49 @@ export function renderFolderDetail({ params, query }) {
     // 4. 按 order 物理混合排序
     topLevelItems.sort((a, b) => a.order - b.order);
 
-    // 5. 依次渲染到列表中
+    // 5. 依次放入列表：普通卡片先占位，大纲盒结构已建好；真实卡片分帧填充
     topLevelItems.forEach(item => {
       if (item.type === 'outline') {
         list.appendChild(item.dom);
       } else {
-        list.appendChild(pointCard(item.data, folderId, _allPtsCache));
+        enqueueCard(list, item.data, false);
       }
     });
 
     cardListWrap.appendChild(list);
+
+    // 逐帧把占位替换为真实卡片：先同步渲染约 12ms 的首屏，剩余 setTimeout(0) 分批补齐。
+    // 卡片多时页面能立刻显示出顶栏和第一批卡片，不再白屏干等全部 DOM 建完。
+    {
+      let idx = 0;
+      const stale = () => __renderSeq !== __folderRenderSeq || !list.isConnected;
+      while (idx < cardJobs.length) {
+        if (stale()) return;
+        const t0 = performance.now();
+        while (idx < cardJobs.length && performance.now() - t0 < 12) {
+          const job = cardJobs[idx++];
+          if (!job.ph.isConnected) continue;
+          const cardDom = pointCard(job.point, folderId, _allPtsCache);
+          if (!cardDom) { job.ph.remove(); continue; }
+          if (job.outlineMode) {
+            cardDom.style.setProperty('margin', '0', 'important');
+            cardDom.style.setProperty('padding', '0', 'important');
+            cardDom.style.setProperty('border', 'none', 'important');
+            cardDom.style.setProperty('border-bottom', '1px solid rgba(0,0,0,0.05)', 'important');
+            cardDom.style.setProperty('border-radius', '0', 'important');
+            cardDom.style.setProperty('box-shadow', 'none', 'important');
+            cardDom.style.setProperty('width', '100%', 'important');
+            cardDom.style.setProperty('box-sizing', 'border-box', 'important');
+            cardDom.style.setProperty('background', 'transparent', 'important');
+          }
+          job.ph.replaceWith(cardDom);
+        }
+        if (idx < cardJobs.length) {
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+      if (stale()) return;
+    }
 
     // 在列表渲染完毕后，执行自动定位
     const focusId = query?.focusId;

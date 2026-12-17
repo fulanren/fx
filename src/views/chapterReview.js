@@ -722,6 +722,7 @@ export function startFocusListMode(points, chapterId) {
       const innerCard = el.querySelector('.point-card-content') || el;
       const contentBox = innerCard.children[1];
       if (contentBox) {
+        if (isExpanded && typeof contentBox.__wbEnsureBody === 'function') contentBox.__wbEnsureBody();
         contentBox.style.display = isExpanded ? 'block' : 'none';
       }
 
