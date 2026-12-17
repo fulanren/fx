@@ -2513,9 +2513,9 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar .wb-sep { width: 1px; height: 14px; background: #cfe0ea; margin: 0 1px; }
     #wb-edit-bar label { display: inline-flex; align-items: center; gap: 1px; font-size: 11px; color: #2b6f92; white-space: nowrap; }
     #wb-edit-bar input[type=color] { width: 18px; height: 20px; padding: 0; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; cursor: pointer; }
-    #wb-edit-bar input[type=number] { width: 32px; height: 20px; font-size: 11px; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; color: #2b6f92; padding: 0 2px; }
-    #wb-edit-bar input[type=number]::-webkit-inner-spin-button, #wb-edit-bar input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-    #wb-edit-bar input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+    #wb-edit-bar input[type=checkbox] { width: 12px; height: 12px; margin: 0; vertical-align: middle; cursor: pointer; accent-color: #2b6f92; }
+    #wb-edit-bar input[type=number] { width: 28px; height: 20px; font-size: 11px; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; color: #2b6f92; padding: 0; }
+    #wb-edit-bar input[type=number]::-webkit-inner-spin-button, #wb-edit-bar input[type=number]::-webkit-outer-spin-button { opacity: 1; margin: 0; }
     #wb-doc { outline: none; }
     /* 一键紧凑排版：间距由工具栏「紧凑度」(--wb-cgap，默认5px) 统一驱动，数字越小越紧 */
     #wb-doc.wb-compact .point { margin-bottom: var(--wb-cgap) !important; padding: calc(var(--wb-cgap) * 0.8) calc(var(--wb-cgap) * 1.2) !important; }
@@ -2538,7 +2538,8 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
 
   // 工具栏（复制/下载/剪切/加粗/荧光/文字色/标记色/对齐/撤销重做/清空/字号/行距/保存）
   htmlContent += `<div id="wb-edit-bar">
-    <button type="button" data-cmd="copy" title="复制全部内容">📋</button>
+    <button type="button" data-cmd="copy" title="复制选中内容">📋</button>
+    <label title="勾选：连样式一起复制（粘到 Word 保留配色排版）；不勾选：只复制普通内容"><input type="checkbox" id="wb-copy-style" checked>带样式</label>
     <button type="button" data-cmd="download" title="下载 HTML">💾</button>
     <button type="button" data-cmd="cut" title="剪切选中内容">✂</button>
     <span class="wb-sep"></span>
@@ -2546,8 +2547,8 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     <button type="button" data-cmd="hilite" title="荧光标记（用右侧标记色）">🖍</button>
     <label title="文字颜色">🅰<input type="color" id="wb-fg" value="#333333"></label>
     <label title="荧光标记颜色">🎨<input type="color" id="wb-hl" value="#FFF176"></label>
-    <label title="蓝色主题：标题分隔线/文件夹层级/标签统一调色">🔵<input type="color" id="wb-blue-theme" value="#5FA8C7"></label>
-    <label title="黄色主题：卡片左边框统一调色">🟡<input type="color" id="wb-yellow-theme" value="#FFD166"></label>
+    <label title="文件夹主题：标题分隔线/文件夹层级/标签统一调色">🔵<input type="color" id="wb-blue-theme" value="#5FA8C7"></label>
+    <label title="卡片主题：卡片左边框/大纲标题统一调色">🟡<input type="color" id="wb-yellow-theme" value="#FFD166"></label>
     <span class="wb-sep"></span>
     <button type="button" data-cmd="justifyLeft" title="左对齐">◧</button>
     <button type="button" data-cmd="justifyCenter" title="居中对齐">◫</button>
@@ -2560,14 +2561,18 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     <button type="button" id="wb-compact-btn" data-cmd="compact" title="一键紧凑排版：缩短卡片间距、标题间距（再点恢复）">📐 紧凑</button>
     <label title="紧凑度：数字越小越紧凑（默认5，开紧凑后即时生效）">紧凑度<input type="number" id="wb-cgap" value="5" min="0" max="40" step="1"></label>
     <span class="wb-sep"></span>
-    <select id="wb-fs" title="字号">
+    <select id="wb-fs" title="字号：显示当前光标处的字号；选中文字可统一修改；选「清空样式」恢复默认">
+      <option value="" selected></option>
+      <option value="__clear__">🧹 清空样式</option>
       <option>18</option><option>20</option><option>22</option><option>24</option>
-      <option selected>26</option><option>28</option><option>30</option><option>32</option>
+      <option>26</option><option>28</option><option>30</option><option>32</option>
       <option>36</option><option>40</option>
     </select>
-    <select id="wb-lh" title="行距">
+    <select id="wb-lh" title="行距：显示当前光标处的行距；选中文字可统一修改；选「清空样式」恢复默认">
+      <option value="" selected></option>
+      <option value="__clear__">🧹 清空样式</option>
       <option>1.0</option><option>1.2</option><option>1.4</option>
-      <option selected>1.6</option><option>1.8</option><option>2.0</option><option>2.2</option>
+      <option>1.6</option><option>1.8</option><option>2.0</option><option>2.2</option>
     </select>
     <span id="wb-align" style="font-size:12px;color:#2b6f92">对齐左</span>
     <button type="button" data-cmd="save" class="wb-save" title="保存并返回">✅ 保存并返回</button>
@@ -2756,8 +2761,62 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   var blueTheme = document.getElementById('wb-blue-theme');
   var yellowTheme = document.getElementById('wb-yellow-theme');
   var cgapInput = document.getElementById('wb-cgap');
+  var copyStyleChk = document.getElementById('wb-copy-style');
   var lastRange = null;
   var baseFs = 26;
+
+  // 自定义撤销/重做：原生 execCommand 的 undo 栈只管富文本动作，管不到颜色主题/字号/行距/紧凑度
+  // 这些改 style/class 的操作。这里用整份文档快照，让所有编辑步骤都能前进/撤退。
+  var undoStack = [];
+  var redoStack = [];
+  var MAX_HISTORY = 100;
+  function snapshot() {
+    return { html: doc.innerHTML, style: doc.getAttribute('style') || '', cls: doc.className };
+  }
+  function applySnapshot(s) {
+    doc.innerHTML = s.html;
+    if (s.style) doc.setAttribute('style', s.style); else doc.removeAttribute('style');
+    doc.className = s.cls;
+    syncToolbar();
+    lastRange = null;
+    try { doc.focus(); } catch (e) {}
+    setTimeout(syncStyleIndicators, 0);
+  }
+  function record() {
+    undoStack.push(snapshot());
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+  }
+  function doUndo() {
+    if (!undoStack.length) { alert('没有可撤销的操作'); return; }
+    redoStack.push(snapshot());
+    applySnapshot(undoStack.pop());
+  }
+  function doRedo() {
+    if (!redoStack.length) { alert('没有可重做的操作'); return; }
+    undoStack.push(snapshot());
+    applySnapshot(redoStack.pop());
+  }
+  // 撤销/重做后把工具栏控件同步回文档当前状态
+  function syncToolbar() {
+    var st = doc.style;
+    var blue = st.getPropertyValue('--wb-blue');
+    if (blue && blue.charAt(0) === '#') { try { blueTheme.value = blue; } catch (e) {} }
+    var yellow = st.getPropertyValue('--wb-yellow');
+    if (yellow && yellow.charAt(0) === '#') { try { yellowTheme.value = yellow; } catch (e) {} }
+    var cg = st.getPropertyValue('--wb-cgap');
+    if (cg) cgapInput.value = parseInt(cg, 10) || 0;
+    var compact = doc.classList.contains('wb-compact');
+    var cb = document.getElementById('wb-compact-btn');
+    if (cb) { cb.classList.toggle('wb-on', compact); cb.textContent = compact ? '📐 恢复间距' : '📐 紧凑'; }
+  }
+  // 取色器/数字框拖动时 input 连续触发，用防抖把一次调整合并成一步历史
+  var debounceTimer = null;
+  function recordDebounced() {
+    if (debounceTimer) return;
+    record();
+    debounceTimer = setTimeout(function () { debounceTimer = null; }, 500);
+  }
 
   // 记住用户选中的文本区间：只对"作用于选区"的按钮阻止默认以保住选区；
   // select / 颜色输入 / 下载清空等按钮不能阻止，否则下拉框打不开。
@@ -2769,8 +2828,85 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   });
   document.addEventListener('selectionchange', function () {
     var s = window.getSelection();
-    if (s && s.rangeCount && doc.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange();
+    // 只在选区非空时记住：点字号/行距下拉会让选区瞬间塌陷，若用它覆盖会误判成"没选中文字"，导致字号改不动
+    if (s && s.rangeCount && !s.isCollapsed && doc.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange();
+    syncStyleIndicators();
   });
+
+  // 让字号/行距下拉实时显示光标所在处的样式；选区跨了多种值则显示空白
+  function setSelValue(sel, val) {
+    if (val === null) { sel.value = ''; return; }
+    var str = String(val);
+    // 已有完全匹配的选项就选它
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === str) { sel.selectedIndex = i; return; }
+    }
+    // 没有匹配（如正文 14px）：临时插一个选项显示真实值，并保留为可选
+    var opt = document.createElement('option');
+    opt.value = str; opt.textContent = str; opt.setAttribute('data-auto', '1');
+    // 清掉上一个自动项，避免堆积
+    for (var j = sel.options.length - 1; j >= 0; j--) {
+      if (sel.options[j].getAttribute('data-auto') === '1') sel.remove(j);
+    }
+    // 按数值插到有序位置
+    var num = parseFloat(str), inserted = false;
+    for (var k = 1; k < sel.options.length; k++) {
+      if (sel.options[k].value !== '' && parseFloat(sel.options[k].value) > num) { sel.insertBefore(opt, sel.options[k]); inserted = true; break; }
+    }
+    if (!inserted) sel.appendChild(opt);
+    sel.value = str;
+  }
+  function readFsLh(el) {
+    var cs = window.getComputedStyle(el);
+    var fs = Math.round(parseFloat(cs.fontSize));
+    var lhPx = parseFloat(cs.lineHeight);
+    var lh = null;
+    if (fs && lhPx && cs.lineHeight.indexOf('px') >= 0) lh = Math.round((lhPx / fs) * 10) / 10;
+    return { fs: isNaN(fs) ? null : fs, lh: lh };
+  }
+  // 收集选区覆盖的所有元素，判断字号/行距是否单一
+  function collectRangeStyles(range) {
+    var els = [];
+    var fragNodes = [];
+    try { fragNodes = range.cloneContents().querySelectorAll('*'); } catch (e) {}
+    // cloneContents 的节点取不到计算样式，改用真实文档里与选区相交的元素
+    var walker = doc.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT, null, false);
+    var node;
+    while ((node = walker.nextNode())) {
+      try { if (range.intersectsNode(node)) els.push(node); } catch (e) {}
+    }
+    if (!els.length) {
+      var n = range.startContainer;
+      if (n.nodeType === 3) n = n.parentElement;
+      if (n) els = [n];
+    }
+    return els;
+  }
+  function syncStyleIndicators() {
+    // 正在操作字号/行距下拉时不要回填，避免选到一半值被改跳
+    var ae = document.activeElement;
+    if (ae === fsSel || ae === lhSel) return;
+    var s = window.getSelection();
+    if (!s || !s.rangeCount || !doc.contains(s.anchorNode)) return;
+    var range = s.getRangeAt(0);
+    var els;
+    if (s.isCollapsed) {
+      var n = range.startContainer;
+      if (n.nodeType === 3) n = n.parentElement;
+      if (!n) return;
+      els = [n];
+    } else {
+      els = collectRangeStyles(range);
+    }
+    var fsSet = {}, lhSet = {}, fsCount = 0, lhCount = 0;
+    els.forEach(function (el) {
+      var v = readFsLh(el);
+      if (v.fs != null && !(v.fs in fsSet)) { fsSet[v.fs] = 1; fsCount++; }
+      if (v.lh != null && !(v.lh in lhSet)) { lhSet[v.lh] = 1; lhCount++; }
+    });
+    setSelValue(fsSel, fsCount === 1 ? Object.keys(fsSet)[0] : null);
+    setSelValue(lhSel, lhCount === 1 ? Object.keys(lhSet)[0] : null);
+  }
   function restoreSel() {
     var s = window.getSelection();
     s.removeAllRanges();
@@ -2778,6 +2914,7 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     else { var r = document.createRange(); r.selectNodeContents(doc); s.addRange(r); }
   }
   function exec(cmd, val) {
+    record(); // 每步编辑前存快照，保证撤销/重做覆盖所有步骤
     doc.focus(); restoreSel();
     try { document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, val); } catch (e) {}
     syncAlign();
@@ -2797,7 +2934,8 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     var cmd = b.getAttribute('data-cmd');
     if (cmd === 'copy') {
       doc.focus(); restoreSel();
-      try { document.execCommand('copy'); alert('已复制（含完整样式），可直接粘贴到 Word'); } catch (err) { alert('复制失败，请手动选择内容'); }
+      var withStyle = !!(copyStyleChk && copyStyleChk.checked);
+      try { document.execCommand('copy'); alert(withStyle ? '已复制（含完整样式），可直接粘贴到 Word' : '已复制（纯文字，不含样式）'); } catch (err) { alert('复制失败，请手动选择内容'); }
     } else if (cmd === 'cut') {
       exec('cut');
     } else if (cmd === 'download' || cmd === 'save') {
@@ -2833,52 +2971,133 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     else if (cmd === 'justifyLeft') exec('justifyLeft');
     else if (cmd === 'justifyCenter') exec('justifyCenter');
     else if (cmd === 'justifyRight') exec('justifyRight');
-    else if (cmd === 'undo') exec('undo');
-    else if (cmd === 'redo') exec('redo');
+    else if (cmd === 'undo') doUndo();
+    else if (cmd === 'redo') doRedo();
     else if (cmd === 'clear') {
-      if (confirm('⚠️ 确定要清空当前预览里的所有内容吗？')) doc.innerHTML = '<h1>新文档</h1><p>在这里开始输入内容...</p>';
+      if (confirm('⚠️ 确定要清空当前预览里的所有内容吗？')) { record(); doc.innerHTML = '<h1>新文档</h1><p>在这里开始输入内容...</p>'; }
     } else if (cmd === 'compact') {
+      record();
       var on = doc.classList.toggle('wb-compact');
       b.classList.toggle('wb-on', on);
       b.textContent = on ? '📐 恢复间距' : '📐 紧凑';
     } else if (cmd === 'help') {
-      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 文字色，🎨 荧光色，🔵 蓝色主题，🟡 黄色主题（统一改全篇配色）；\\n3. 字号、行距：先选中文字再选，只作用于选区（不选中会提示）；\\n4. 📐 紧凑：缩短卡片/标题间距，旁边「紧凑度」数字可自调，越小越紧（再点紧凑恢复）；\\n5. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
+      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 文字色，🎨 荧光色，🔵 文件夹主题，🟡 卡片主题（统一改全篇配色）；\\n3. 字号、行距：先选中文字再选，只作用于选区（不选中会提示）；\\n4. 📐 紧凑：缩短卡片/标题间距，旁边「紧凑度」数字可自调，越小越紧（再点紧凑恢复）；\\n5. 📋 复制旁的「带样式」勾选：勾选=连配色排版一起复制（粘 Word 保留样式），不勾选=纯文字；\\n6. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
     }
   });
 
-  // 字号/行距：只作用于当前选中的文字（未选中则提示，不再整体缩放）
-  function applySelStyle(prop, value) {
-    // 只认 selectionchange 记住的选区：没选中文字就提示，绝不用 restoreSel 的全选兜底（否则会整体调）
+  // 取当前有效选区（没选中就提示并返回 null）
+  function getSelRange(tip) {
     if (!lastRange || lastRange.collapsed || !doc.contains(lastRange.commonAncestorContainer)) {
-      alert('请先选中要调整的文字，再改字号/行距（不选中则不影响全文）');
-      return;
+      alert(tip);
+      return null;
     }
     doc.focus();
     var sel = window.getSelection();
     sel.removeAllRanges(); sel.addRange(lastRange);
     var range = sel.getRangeAt(0);
-    if (!doc.contains(range.commonAncestorContainer)) return;
+    return doc.contains(range.commonAncestorContainer) ? range : null;
+  }
+  // 字号：包住选中的文字，只对选区生效
+  function applyFont(value) {
+    var range = getSelRange('请先选中要调整的文字，再改字号（不选中则不影响全文）');
+    if (!range) return;
+    record();
     var span = doc.createElement('span');
-    span.style[prop] = value;
+    span.style.fontSize = value;
     try {
       span.appendChild(range.extractContents());
       range.insertNode(span);
+      var sel = window.getSelection();
       var nr = doc.createRange(); nr.selectNodeContents(span);
       sel.removeAllRanges(); sel.addRange(nr);
       lastRange = nr.cloneRange();
     } catch (e) {}
     syncAlign();
   }
+  // 行距：line-height 设在 inline span 上单行文字看不出变化，必须作用到选区所在的块级元素（段落/标题）
+  function applyLineHeight(value) {
+    var range = getSelRange('请先选中要调整的文字，再改行距（不选中则不影响全文）');
+    if (!range) return;
+    record();
+    var node = range.startContainer;
+    if (node.nodeType === 3) node = node.parentElement;
+    // 从选区起点向上找到最近的块级元素
+    var block = null;
+    while (node && node !== doc) {
+      var tag = (node.tagName || '').toUpperCase();
+      if (/^(P|DIV|H1|H2|H3|H4|H5|H6|LI|BLOCKQUOTE|SECTION|SPAN)$/.test(tag)) {
+        // 跳过纯 inline 的 span，继续往上找真正的块
+        if (tag !== 'SPAN') { block = node; break; }
+      }
+      node = node.parentElement;
+    }
+    if (!block) block = doc;
+    var targets = [];
+    // 选区跨越多个块时，一并调整起始块到结束块之间的同层块
+    var endNode = range.endContainer;
+    if (endNode.nodeType === 3) endNode = endNode.parentElement;
+    var endBlock = endNode;
+    while (endBlock && endBlock !== doc && !/^(P|DIV|H1|H2|H3|H4|H5|H6|LI|BLOCKQUOTE|SECTION)$/.test((endBlock.tagName || '').toUpperCase())) endBlock = endBlock.parentElement;
+    if (block === endBlock || !endBlock) targets = [block];
+    else {
+      var all = Array.prototype.slice.call(doc.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,section'));
+      var si = all.indexOf(block), ei = all.indexOf(endBlock);
+      if (si >= 0 && ei >= si) targets = all.slice(si, ei + 1);
+      else targets = [block];
+    }
+    targets.forEach(function (b) { b.style.lineHeight = value; });
+    syncAlign();
+  }
+  // 彻底清空样式：去掉行内 style，并解包工具栏生成的纯样式包裹标签，恢复最初的干净文字。
+  // 有选区只清选区涉及的元素；无选区清全文。
+  function clearStyles() {
+    record();
+    var s = window.getSelection();
+    var els;
+    if (lastRange && !lastRange.collapsed && doc.contains(lastRange.commonAncestorContainer)) {
+      els = [];
+      var walker = doc.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT, null, false);
+      var node;
+      while ((node = walker.nextNode())) {
+        try { if (lastRange.intersectsNode(node)) els.push(node); } catch (e) {}
+      }
+    } else {
+      els = Array.prototype.slice.call(doc.querySelectorAll('*'));
+    }
+    // 先去掉所有行内样式（字号/行距/颜色/对齐等）
+    els.forEach(function (el) { el.removeAttribute('style'); });
+    // 解包纯样式包裹标签：font / span 这类只为带样式而生，清掉后把内容提升出来
+    var WRAP = /^(FONT|SPAN)$/;
+    var wraps = els.filter(function (el) { return WRAP.test(el.tagName || ''); });
+    // 由深到浅解包，避免嵌套时漏掉
+    wraps.sort(function (a, b) {
+      var da = 0, na = a; while (na && na !== doc) { da++; na = na.parentElement; }
+      var db = 0, nb = b; while (nb && nb !== doc) { db++; nb = nb.parentElement; }
+      return db - da;
+    });
+    wraps.forEach(function (el) {
+      if (!el.parentNode) return;
+      try {
+        while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+        el.parentNode.removeChild(el);
+      } catch (e) {}
+    });
+    lastRange = null;
+    syncAlign();
+    setTimeout(syncStyleIndicators, 0);
+  }
   fsSel.addEventListener('change', function () {
-    applySelStyle('fontSize', (Number(fsSel.value) || 26) + 'px');
+    if (fsSel.value === '__clear__') { clearStyles(); return; }
+    applyFont((Number(fsSel.value) || 26) + 'px');
   });
   lhSel.addEventListener('change', function () {
-    applySelStyle('lineHeight', lhSel.value);
+    if (lhSel.value === '__clear__') { clearStyles(); return; }
+    applyLineHeight(lhSel.value);
   });
   fgInput.addEventListener('change', function () { exec('foreColor', fgInput.value); });
   hlInput.addEventListener('change', function () { exec('hiliteColor', hlInput.value); });
 
-  // 蓝色主题生成一个由深到浅的阶梯，统一驱动标题分隔线/文件夹层级/标签
+  // 文件夹主题生成一个由深到浅的阶梯，统一驱动标题分隔线/文件夹层级/标签
   function wbTint(hex, ratio) {
     var h = String(hex).replace('#', '');
     if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
@@ -2887,15 +3106,17 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     return '#' + [r, g, b].map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
   }
   blueTheme.addEventListener('input', function () {
+    recordDebounced();
     var c = blueTheme.value;
     doc.style.setProperty('--wb-blue', c);
     doc.style.setProperty('--wb-blue-2', wbTint(c, 0.25));
     doc.style.setProperty('--wb-blue-3', wbTint(c, 0.5));
     doc.style.setProperty('--wb-blue-4', wbTint(c, 0.72));
   });
-  yellowTheme.addEventListener('input', function () { doc.style.setProperty('--wb-yellow', yellowTheme.value); });
+  yellowTheme.addEventListener('input', function () { recordDebounced(); doc.style.setProperty('--wb-yellow', yellowTheme.value); });
   cgapInput.addEventListener('input', function () {
     if (cgapInput.value === '' || Number(cgapInput.value) < 0) return;
+    recordDebounced();
     doc.style.setProperty('--wb-cgap', cgapInput.value + 'px');
   });
 
@@ -2913,10 +3134,14 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
       if (el.nodeType !== 1) return;
       var cs = window.getComputedStyle(el);
       var css = '';
-      var props = ['font-family','font-size','font-weight','font-style','color','background-color',
-        'line-height','text-align','text-decoration','text-indent','letter-spacing','vertical-align',
-        'margin-top','margin-right','margin-bottom','margin-left',
-        'padding-top','padding-right','padding-bottom','padding-left'];
+      // 针对 Word 优化的内联清单：只带 Word 能正确渲染、且对配色/层次关键的属性。
+      // 刻意不带：background-color（Word 里变一块块底色，且会覆盖用户用 🎨 设的荧光高亮）、
+      // padding（Word 里造成怪异缩进）、line-height（Word 里偏大）、
+      // letter-spacing/vertical-align/text-indent（Word 支持差）、margin 左右（避免横向缩进）。
+      // 保留：字体/字号/字重/文字色/对齐 + 上下 margin（段落间距）+ 四边框（蓝色层级线、黄色卡片线）。
+      var props = ['font-family','font-size','font-weight','font-style','color',
+        'text-align','text-decoration',
+        'margin-top','margin-bottom'];
       props.forEach(function (p) {
         var v = cs.getPropertyValue(p);
         if (v) css += p + ':' + v + ';';
@@ -2940,6 +3165,7 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   }
   doc.addEventListener('copy', function (e) {
     if (!e.clipboardData) return;
+    if (copyStyleChk && !copyStyleChk.checked) return; // 未勾选「带样式」：交回浏览器默认复制（纯文字）
     var sel = window.getSelection();
     if (!sel || !sel.rangeCount || sel.isCollapsed) return; // 交给默认行为
     var frag = sel.getRangeAt(0).cloneContents();
