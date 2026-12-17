@@ -393,6 +393,17 @@ export function renderEditPoint({ params, query }) {
           }
         }, '📷 拍照识别文字'),
 
+        // 相册/本地选一张图片识别文字
+        el('button', {
+          class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
+            sheet.remove();
+            const fileInput = document.createElement('input');
+            fileInput.type = 'file'; fileInput.accept = 'image/*';
+            fileInput.onchange = (e) => { const f = e.target.files[0]; if (f) handleImageImport(f, targetInput, isExplanation); };
+            fileInput.click();
+          }
+        }, '🔍 图片识别文字'),
+
         // 本地图片
         el('button', {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
