@@ -1319,6 +1319,26 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
     updateStatus();
   };
 
+  // 颜色调节：点系统取色器会让 iframe 失焦、选区丢失，所以先存选区，上色前恢复
+  let savedRange = null;
+  const saveSel = () => {
+    const doc = iframe.contentWindow?.document;
+    const sel = doc && doc.getSelection();
+    if (sel && sel.rangeCount > 0) savedRange = sel.getRangeAt(0).cloneRange();
+  };
+  const applyColor = (cmd, val) => {
+    const doc = iframe.contentWindow?.document;
+    if (!doc) return;
+    const sel = doc.getSelection();
+    try {
+      if (savedRange && sel) { sel.removeAllRanges(); sel.addRange(savedRange); }
+      else doc.body.focus();
+      doc.execCommand('styleWithCSS', false, true);
+      doc.execCommand(cmd, false, val);
+    } catch (e) { console.warn('应用颜色失败', e); }
+    updateStatus();
+  };
+
   // 未授权剪贴板读取时，提示用户在编辑器里按 Ctrl+V，从 paste 事件读取外部复制的带格式/纯文本内容
   const waitPasteInEditor = (withFormat) => {
     const tip = el('div', {
@@ -1508,6 +1528,16 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
 
         // 2. 文字格式（去掉了斜体和下划线）
         createBtn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"></path></svg>`, '加粗', () => execCmd('bold')),
+
+        // 文字颜色 / 荧光标记色（先选中文字，再点取色器即生效）
+        el('label', { title: '文字颜色：先选中文字再点此取色', style: { display: 'inline-flex', alignItems: 'center', gap: '2px', fontSize: '12px', color: 'var(--primary-dark)', cursor: 'pointer', padding: '0 2px' } }, [
+          el('span', { text: '🅰' }),
+          el('input', { type: 'color', value: '#2B2D42', style: { width: '20px', height: '26px', padding: 0, border: '1px solid #bcdcec', borderRadius: '5px', background: '#fff', cursor: 'pointer' }, onMousedown: saveSel, onTouchstart: saveSel, onInput: (e) => applyColor('foreColor', e.target.value) })
+        ]),
+        el('label', { title: '荧光标记色：先选中文字再点此取色', style: { display: 'inline-flex', alignItems: 'center', gap: '2px', fontSize: '12px', color: 'var(--primary-dark)', cursor: 'pointer', padding: '0 2px' } }, [
+          el('span', { text: '🖍' }),
+          el('input', { type: 'color', value: '#FFF176', style: { width: '20px', height: '26px', padding: 0, border: '1px solid #bcdcec', borderRadius: '5px', background: '#fff', cursor: 'pointer' }, onMousedown: saveSel, onTouchstart: saveSel, onInput: (e) => applyColor('hiliteColor', e.target.value) })
+        ]),
 
         el('div', { style: { width: '1px', height: '20px', background: '#e0e0e0', margin: '0 4px' } }),
 
@@ -2464,7 +2494,13 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar label { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #2b6f92; }
     #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
     #wb-doc { outline: none; }
-    @media print { #wb-edit-bar { display: none !important; } body { padding: 0; } }
+    @media print {
+      @page { margin: 12mm; }
+      html, body { padding: 0 !important; margin: 0 !important; max-width: 100% !important; background: #fff !important; }
+      #wb-edit-bar, #wb-edit-bar * { display: none !important; }
+      #wb-doc { outline: none !important; }
+      .point, .attachment-item { page-break-inside: avoid; }
+    }
   </style></head><body>\n`;
 
   // 工具栏（复制/下载/剪切/加粗/荧光/文字色/标记色/对齐/撤销重做/清空/字号/行距/保存）
