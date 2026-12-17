@@ -2473,27 +2473,28 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 // ============ 抽离的公共函数：生成打印版 HTML ============
 async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName = null, exportOutlines = []) {
   let htmlContent = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${fileNamePrefix} - 打印版</title><style>
+    :root { --wb-blue: #5FA8C7; --wb-blue-2: #8ECAE6; --wb-blue-3: #B7D7E8; --wb-blue-4: #D6E8F2; --wb-yellow: #FFD166; --wb-outline: #B8860B; --wb-cgap: 5px; }
     body { font-family: 'PingFang SC', 'Microsoft YaHei', 'SimHei', sans-serif; line-height: 1.6; color: #000; max-width: 900px; margin: 0 auto; padding: 20px; }
     h1 { text-align: center; border-bottom: 2px solid #333; padding-bottom: 8px; }
-    h2 { border-bottom: 2px solid #8ECAE6; padding-bottom: 3px; margin-top: 22px; page-break-after: avoid; }
+    h2 { border-bottom: 2px solid var(--wb-blue-2); padding-bottom: 3px; margin-top: 22px; page-break-after: avoid; }
     h3 { color: #333; margin-top: 14px; page-break-after: avoid; }
     
     /* 知识点卡片：把所有内容包在一起 */
-    .point { margin-bottom: 16px; padding: 8px; border: 1px solid #eee; border-left: 4px solid #FFD166; border-radius: 6px; page-break-inside: avoid; background: #fff; }
+    .point { margin-bottom: 16px; padding: 8px; border: 1px solid #eee; border-left: 4px solid var(--wb-yellow); border-radius: 6px; page-break-inside: avoid; background: #fff; }
     .point-title { font-size: 16px; font-weight: bold; margin-bottom: 6px; color: #333; }
     .explanation { color: #333; font-size: 14px; margin-bottom: 8px; background: #f9f9f9; padding: 6px; border-radius: 4px; }
 
     /* 文件夹层级标题：越深字号越小、左边框越浅 */
-    .folder-lv0 { border-left: 5px solid #5FA8C7; padding-left: 8px; }
-    .folder-lv1 { border-left: 4px solid #8ECAE6; }
-    .folder-lv2 { border-left: 3px solid #B7D7E8; }
-    .folder-lv3, .folder-lv4 { border-left: 2px solid #D6E8F2; }
+    .folder-lv0 { border-left: 5px solid var(--wb-blue); padding-left: 8px; }
+    .folder-lv1 { border-left: 4px solid var(--wb-blue-2); }
+    .folder-lv2 { border-left: 3px solid var(--wb-blue-3); }
+    .folder-lv3, .folder-lv4 { border-left: 2px solid var(--wb-blue-4); }
 
     /* 大纲分组标题 */
-    .outline-title { color: #B8860B; font-size: 15px; margin-top: 12px; page-break-after: avoid; }
+    .outline-title { color: var(--wb-outline); font-size: 15px; margin-top: 12px; page-break-after: avoid; }
     /* 标签（数据里若带 statusTags/tags 才显示） */
     .tags { margin: 2px 0 5px; }
-    .tag { display: inline-block; font-size: 12px; color: #5FA8C7; background: rgba(142,202,230,.12); border: 1px solid #8ECAE6; border-radius: 10px; padding: 1px 8px; margin-right: 6px; }
+    .tag { display: inline-block; font-size: 12px; color: var(--wb-blue); background: rgba(142,202,230,.12); border: 1px solid var(--wb-blue-2); border-radius: 10px; padding: 1px 8px; margin-right: 6px; }
 
     /* 附件相册网格 */
     .attachment-gallery { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
@@ -2512,16 +2513,17 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar .wb-sep { width: 1px; height: 18px; background: #cfe0ea; margin: 0 3px; }
     #wb-edit-bar label { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #2b6f92; }
     #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
+    #wb-edit-bar input[type=number] { width: 46px; height: 26px; font-size: 12px; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; color: #2b6f92; padding: 0 4px; }
     #wb-doc { outline: none; }
-    /* 一键紧凑排版：缩短卡片间距、标题间距 */
-    #wb-doc.wb-compact .point { margin-bottom: 5px !important; padding: 4px 6px !important; }
-    #wb-doc.wb-compact .point-title { margin-bottom: 3px !important; }
-    #wb-doc.wb-compact .explanation { margin-bottom: 4px !important; padding: 3px 5px !important; }
-    #wb-doc.wb-compact h1 { padding-bottom: 4px !important; }
-    #wb-doc.wb-compact h2 { margin-top: 7px !important; padding-bottom: 1px !important; }
-    #wb-doc.wb-compact h3, #wb-doc.wb-compact .outline-title { margin-top: 4px !important; }
-    #wb-doc.wb-compact .tags { margin: 1px 0 3px !important; }
-    #wb-doc.wb-compact .attachment-gallery { gap: 4px !important; margin-top: 3px !important; }
+    /* 一键紧凑排版：间距由工具栏「紧凑度」(--wb-cgap，默认5px) 统一驱动，数字越小越紧 */
+    #wb-doc.wb-compact .point { margin-bottom: var(--wb-cgap) !important; padding: calc(var(--wb-cgap) * 0.8) calc(var(--wb-cgap) * 1.2) !important; }
+    #wb-doc.wb-compact .point-title { margin-bottom: calc(var(--wb-cgap) * 0.5) !important; }
+    #wb-doc.wb-compact .explanation { margin-bottom: calc(var(--wb-cgap) * 0.7) !important; padding: calc(var(--wb-cgap) * 0.5) calc(var(--wb-cgap) * 0.8) !important; }
+    #wb-doc.wb-compact h1 { padding-bottom: calc(var(--wb-cgap) * 0.7) !important; }
+    #wb-doc.wb-compact h2 { margin-top: calc(var(--wb-cgap) * 1.4) !important; padding-bottom: 1px !important; }
+    #wb-doc.wb-compact h3, #wb-doc.wb-compact .outline-title { margin-top: calc(var(--wb-cgap) * 0.7) !important; }
+    #wb-doc.wb-compact .tags { margin: 1px 0 calc(var(--wb-cgap) * 0.5) !important; }
+    #wb-doc.wb-compact .attachment-gallery { gap: calc(var(--wb-cgap) * 0.8) !important; margin-top: calc(var(--wb-cgap) * 0.5) !important; }
     #wb-compact-btn.wb-on { background: #dff0f9 !important; border-color: #69b7a5 !important; font-weight: 600; }
     @media print {
       @page { margin: 12mm; }
@@ -2542,6 +2544,8 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     <button type="button" data-cmd="hilite" title="荧光标记（用右侧标记色）">🖍</button>
     <label title="文字颜色">🅰<input type="color" id="wb-fg" value="#333333"></label>
     <label title="荧光标记颜色">🎨<input type="color" id="wb-hl" value="#FFF176"></label>
+    <label title="蓝色主题：标题分隔线/文件夹层级/标签统一调色">🔵<input type="color" id="wb-blue-theme" value="#5FA8C7"></label>
+    <label title="黄色主题：卡片左边框统一调色">🟡<input type="color" id="wb-yellow-theme" value="#FFD166"></label>
     <span class="wb-sep"></span>
     <button type="button" data-cmd="justifyLeft" title="左对齐">◧</button>
     <button type="button" data-cmd="justifyCenter" title="居中对齐">◫</button>
@@ -2552,6 +2556,7 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     <button type="button" data-cmd="clear" class="wb-danger" title="清空">🗑 清空</button>
     <button type="button" data-cmd="help" title="说明">?</button>
     <button type="button" id="wb-compact-btn" data-cmd="compact" title="一键紧凑排版：缩短卡片间距、标题间距（再点恢复）">📐 紧凑</button>
+    <label title="紧凑度：数字越小越紧凑（默认5，开紧凑后即时生效）">紧凑度<input type="number" id="wb-cgap" value="5" min="0" max="40" step="1"></label>
     <span class="wb-sep"></span>
     <select id="wb-fs" title="字号">
       <option>18</option><option>20</option><option>22</option><option>24</option>
@@ -2746,6 +2751,9 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   var alignLbl = document.getElementById('wb-align');
   var fgInput = document.getElementById('wb-fg');
   var hlInput = document.getElementById('wb-hl');
+  var blueTheme = document.getElementById('wb-blue-theme');
+  var yellowTheme = document.getElementById('wb-yellow-theme');
+  var cgapInput = document.getElementById('wb-cgap');
   var lastRange = null;
   var baseFs = 26;
 
@@ -2814,20 +2822,62 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
       b.classList.toggle('wb-on', on);
       b.textContent = on ? '📐 恢复间距' : '📐 紧凑';
     } else if (cmd === 'help') {
-      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 改文字颜色，🎨 改荧光标记颜色；\\n3. 字号、行距调整整篇文档；\\n4. 📐 紧凑：一键缩短卡片间距、标题间距（再点恢复）；\\n5. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
+      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 文字色，🎨 荧光色，🔵 蓝色主题，🟡 黄色主题（统一改全篇配色）；\\n3. 字号、行距：先选中文字再选，只作用于选区（不选中会提示）；\\n4. 📐 紧凑：缩短卡片/标题间距，旁边「紧凑度」数字可自调，越小越紧（再点紧凑恢复）；\\n5. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
     }
   });
 
-  // 字号：按比例缩放整篇（以 26px 为基准）；行距：改正文行高
+  // 字号/行距：只作用于当前选中的文字（未选中则提示，不再整体缩放）
+  function applySelStyle(prop, value) {
+    // 只认 selectionchange 记住的选区：没选中文字就提示，绝不用 restoreSel 的全选兜底（否则会整体调）
+    if (!lastRange || lastRange.collapsed || !doc.contains(lastRange.commonAncestorContainer)) {
+      alert('请先选中要调整的文字，再改字号/行距（不选中则不影响全文）');
+      return;
+    }
+    doc.focus();
+    var sel = window.getSelection();
+    sel.removeAllRanges(); sel.addRange(lastRange);
+    var range = sel.getRangeAt(0);
+    if (!doc.contains(range.commonAncestorContainer)) return;
+    var span = doc.createElement('span');
+    span.style[prop] = value;
+    try {
+      span.appendChild(range.extractContents());
+      range.insertNode(span);
+      var nr = doc.createRange(); nr.selectNodeContents(span);
+      sel.removeAllRanges(); sel.addRange(nr);
+      lastRange = nr.cloneRange();
+    } catch (e) {}
+    syncAlign();
+  }
   fsSel.addEventListener('change', function () {
-    var v = Number(fsSel.value) || 26;
-    doc.style.zoom = (v / baseFs).toFixed(3);
+    applySelStyle('fontSize', (Number(fsSel.value) || 26) + 'px');
   });
   lhSel.addEventListener('change', function () {
-    doc.style.lineHeight = lhSel.value;
+    applySelStyle('lineHeight', lhSel.value);
   });
   fgInput.addEventListener('change', function () { exec('foreColor', fgInput.value); });
   hlInput.addEventListener('change', function () { exec('hiliteColor', hlInput.value); });
+
+  // 蓝色主题生成一个由深到浅的阶梯，统一驱动标题分隔线/文件夹层级/标签
+  function wbTint(hex, ratio) {
+    var h = String(hex).replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    var r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    r = Math.round(r + (255 - r) * ratio); g = Math.round(g + (255 - g) * ratio); b = Math.round(b + (255 - b) * ratio);
+    return '#' + [r, g, b].map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+  blueTheme.addEventListener('input', function () {
+    var c = blueTheme.value;
+    doc.style.setProperty('--wb-blue', c);
+    doc.style.setProperty('--wb-blue-2', wbTint(c, 0.25));
+    doc.style.setProperty('--wb-blue-3', wbTint(c, 0.5));
+    doc.style.setProperty('--wb-blue-4', wbTint(c, 0.72));
+  });
+  yellowTheme.addEventListener('input', function () { doc.style.setProperty('--wb-yellow', yellowTheme.value); });
+  cgapInput.addEventListener('input', function () {
+    if (cgapInput.value === '' || Number(cgapInput.value) < 0) return;
+    doc.style.setProperty('--wb-cgap', cgapInput.value + 'px');
+  });
 })();
 </script></body></html>`;
   return htmlContent;
