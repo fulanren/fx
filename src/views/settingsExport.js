@@ -5,7 +5,7 @@ import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
-import { showCustomColorManager, getCustomColors, MODULES } from './settings.js';
+import { showCustomColorManager, getCustomColors, MODULES } from '../utils/backupShared.js';
 
 // ============ 导出弹窗============
 export function openExportModal(defaultTaskId = null, defaultChapterId = null) {

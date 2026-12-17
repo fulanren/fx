@@ -132,6 +132,7 @@ const SHELL = [
   './src/views/textToolbarContent.js',
   './src/views/textToolbarPanels.js',
   './src/utils/favFolders.js',
+  './src/utils/backupShared.js',
   './src/views/favFolderPicker.js',
 
   /* ==== 静态依赖闭包（断网必修）====

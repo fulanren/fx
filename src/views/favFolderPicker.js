@@ -139,7 +139,19 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       style: { width: '26px', height: '26px', minHeight: '0', padding: '0', fontSize: '14px', flexShrink: '0' },
       onClick: () => closeBrowser(null)
     });
-    header.append(titleWrap, closeBtn);
+    // 排序切换：名称 → 修改时间倒序（新→旧） → 修改时间正序（旧→新）
+    const SORT_STATES = [
+      { mode: 'name', label: '名称', title: '当前按名称排序，点击切换为：修改时间 倒序（新→旧）' },
+      { mode: 'time-desc', label: '时间↓', title: '当前按修改时间倒序（新→旧），点击切换为：修改时间 正序（旧→新）' },
+      { mode: 'time-asc', label: '时间↑', title: '当前按修改时间正序（旧→新），点击切换为：按名称排序' },
+    ];
+    let sortMode = 'name';
+    const sortBtn = el('button', {
+      class: 'btn btn-sm btn-ghost', text: '名称', title: SORT_STATES[0].title,
+      style: { height: '26px', minHeight: '0', padding: '0 6px', fontSize: '11px', flexShrink: '0', color: 'var(--text)' },
+      onClick: () => changeSort()
+    });
+    header.append(titleWrap, sortBtn, closeBtn);
 
     const listBox = el('div', {
       style: { flex: '1', overflowY: 'auto', padding: '2px 8px 6px', WebkitOverflowScrolling: 'touch' }
@@ -248,46 +260,121 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       syncFooter();
     }
 
-    /** 渐进加载每个文件的修改时间 / 大小 / 图片缩略图（最多 4 个并发，切目录自动作废） */
+    const metaText = (file) => file ? [fmtTime(file.lastModified), fmtSize(file.size)].filter(Boolean).join(' · ') : '';
+    const cmpName = (a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+    let sortBusy = false;
+
+    function sortedFiles() {
+      const arr = lastFiles.slice();
+      if (sortMode === 'name') { arr.sort(cmpName); return arr; }
+      const dir = sortMode === 'time-desc' ? -1 : 1;
+      arr.sort((a, b) => {
+        const am = a._file ? a._file.lastModified : 0;
+        const bm = b._file ? b._file.lastModified : 0;
+        if (am !== bm) return dir * (am - bm);
+        return cmpName(a, b);
+      });
+      return arr;
+    }
+
+    /** 给缩略图容器套上已缓存的图片 objectURL（切排序重绘时复用，不重复读盘/建 URL） */
+    function applyThumb(refs, entry) {
+      if (!refs || !refs.thumbEl) return;
+      if (entry._thumbFailed || !entry._thumbUrl) {
+        refs.thumbEl.textContent = fileIcon(entry.name);
+        return;
+      }
+      if (refs.thumbEl.dataset.thumbUrl === entry._thumbUrl && refs.thumbEl.firstChild) return;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+      img.onerror = () => {
+        entry._thumbFailed = true;
+        if (entry._thumbUrl) {
+          try { URL.revokeObjectURL(entry._thumbUrl); } catch (e) { }
+          thumbUrls.delete(entry._thumbUrl);
+          entry._thumbUrl = null;
+        }
+        try { img.remove(); } catch (e) { }
+        refs.thumbEl.dataset.thumbUrl = '';
+        refs.thumbEl.textContent = fileIcon(entry.name);
+      };
+      img.src = entry._thumbUrl;
+      refs.thumbEl.textContent = '';
+      refs.thumbEl.dataset.thumbUrl = entry._thumbUrl;
+      refs.thumbEl.appendChild(img);
+    }
+
+    /** 把还没读过的文件元数据（修改时间 / 大小 / File 对象）全部读出来，供按修改时间排序 */
+    async function ensureAllFiles(token) {
+      const missing = lastFiles.filter(e => !e._file);
+      let idx = 0;
+      const worker = async () => {
+        while (idx < missing.length) {
+          if (token !== metaToken) return;
+          const entry = missing[idx++];
+          try { entry._file = await entry.handle.getFile(); } catch (e) { /* 单个文件失败保留占位 */ }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, missing.length || 1) }, worker));
+    }
+
+    /** 点击排序按钮：名称 → 修改时间倒序 → 修改时间正序 循环 */
+    async function changeSort() {
+      if (sortBusy) return;
+      const curIdx = SORT_STATES.findIndex(s => s.mode === sortMode);
+      const next = SORT_STATES[(curIdx + 1) % SORT_STATES.length];
+      sortMode = next.mode;
+      const token = ++metaToken; // 作废上一轮尚未完成的元数据/缩略图回填
+      rowRefs.clear();
+      if (sortMode !== 'name') {
+        sortBusy = true;
+        sortBtn.disabled = true;
+        sortBtn.textContent = '读取中…';
+        try { await ensureAllFiles(token); } catch (e) { }
+        sortBusy = false;
+        sortBtn.disabled = false;
+        if (token !== metaToken) return; // 期间已切目录或关闭
+        sortBtn.textContent = next.label;
+        sortBtn.title = next.title;
+      } else {
+        sortBtn.textContent = next.label;
+        sortBtn.title = next.title;
+      }
+      if (token !== metaToken) return;
+      renderRows();
+    }
+
+    /** 渐进加载每个文件的修改时间 / 大小 / 图片缩略图（最多 6 个并发，切目录自动作废） */
     function startMetaLoad(token) {
       const queue = lastFiles.slice();
       let active = 0;
       const pump = () => {
         if (token !== metaToken) return;
-        while (active < 4 && queue.length) {
+        while (active < 6 && queue.length) {
           const entry = queue.shift();
           active++;
           (async () => {
             try {
-              const file = await entry.handle.getFile();
-              entry._file = file;
+              let file = entry._file;
+              if (!file) {
+                file = await entry.handle.getFile();
+                entry._file = file;
+              }
               if (token !== metaToken) return;
               const refs = rowRefs.get(entry);
               if (!refs) return;
-              const meta = [fmtTime(file.lastModified), fmtSize(file.size)].filter(Boolean).join(' · ');
-              if (refs.metaEl) refs.metaEl.textContent = meta;
+              if (refs.metaEl) refs.metaEl.textContent = metaText(file);
               if (isImageName(entry.name) || (file.type || '').startsWith('image/')) {
-                let url = null;
-                try { url = URL.createObjectURL(file); } catch (e) { url = null; }
-                if (url) {
-                  thumbUrls.add(url);
-                  const img = document.createElement('img');
-                  img.alt = '';
-                  img.loading = 'lazy';
-                  img.decoding = 'async';
-                  img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
-                  img.onerror = () => {
-                    try { img.remove(); } catch (e) { }
-                    thumbUrls.delete(url);
-                    try { URL.revokeObjectURL(url); } catch (e) { }
-                    if (refs.thumbEl) refs.thumbEl.textContent = fileIcon(entry.name);
-                  };
-                  img.src = url;
-                  if (token === metaToken && refs.thumbEl) {
-                    refs.thumbEl.textContent = '';
-                    refs.thumbEl.appendChild(img);
-                  }
+                if (!entry._thumbUrl && !entry._thumbFailed) {
+                  let url = null;
+                  try { url = URL.createObjectURL(file); } catch (e) { url = null; }
+                  if (url) { entry._thumbUrl = url; thumbUrls.add(url); }
+                  else entry._thumbFailed = true;
                 }
+                applyThumb(refs, entry);
               }
             } catch (e) {
               // 单个文件读取失败：保留图标占位，不影响其它行
@@ -305,13 +392,15 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       listBox.innerHTML = '';
       rowRefs.clear();
       const dirs = lastDirs;
-      const files = lastFiles;
+      const files = sortedFiles();
+      displayedFiles = files;
       const token = metaToken;
       if (!dirs.length && !files.length) {
         listBox.appendChild(el('div', {
           text: lastRawFileCount > 0 ? '没有符合条件的文件' : '这个文件夹是空的',
           style: { textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', padding: '12px 8px' }
         }));
+        syncFooter();
         return;
       }
       dirs.forEach(d => {
@@ -327,6 +416,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           el('span', { text: '›', style: { color: 'var(--text-3)', fontSize: '13px' } }),
         ]));
       });
+      const frag = document.createDocumentFragment();
       files.forEach(entry => {
         const isSel = selected.has(entry.handle);
         const cb = multiple ? el('input', {
@@ -344,7 +434,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           }
         });
         const metaEl = el('span', {
-          text: '',
+          text: entry._file ? metaText(entry._file) : '',
           style: {
             fontSize: '10px', color: 'var(--text-3)', lineHeight: '13px', height: '13px',
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
@@ -380,9 +470,12 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           ]),
           multiple ? null : el('span', { text: '选择 ›', style: { fontSize: '11px', color: 'var(--primary)', flexShrink: '0' } }),
         ]);
-        rowRefs.set(entry, { row, cb, metaEl, thumbEl });
-        listBox.appendChild(row);
+        const refs = { row, cb, metaEl, thumbEl };
+        rowRefs.set(entry, refs);
+        if (entry._thumbUrl) applyThumb(refs, entry);
+        frag.appendChild(row);
       });
+      listBox.appendChild(frag);
       syncFooter();
       startMetaLoad(token);
     }
@@ -392,9 +485,10 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
     async function loadDir(retryAfterPerm = true) {
       const cur = pathStack[pathStack.length - 1];
       // 切目录/重试：作废上一批尚未完成的元数据与缩略图
-      metaToken++;
+      const token = ++metaToken;
       cleanupThumbs();
       rowRefs.clear();
+      sortBtn.disabled = true;
       backBtn.style.display = pathStack.length > 1 ? '' : 'none';
       pathLine.textContent = pathStack.map(p => p.name).join(' / ');
       listBox.innerHTML = '';
@@ -402,6 +496,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       listBox.appendChild(el('div', { text: '正在读取文件夹…', style: { textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', padding: '18px 0' } }));
       try {
         const { dirs, files } = await listDirEntries(cur.handle);
+        if (token !== metaToken) return;
         const matchFiles = files.filter(f => matcher(f.name));
         lastDirs = dirs;
         lastFiles = matchFiles;
@@ -411,8 +506,15 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
         infoLine.textContent = multiple
           ? `${matchFiles.length} 个可选文件${dirs.length ? '，' + dirs.length + ' 个子文件夹' : ''}（可多选）`
           : `${matchFiles.length} 个可选文件${dirs.length ? '，' + dirs.length + ' 个子文件夹' : ''}`;
+        // 当前按修改时间排序：先把所有文件的修改时间读出来再排，避免先按名称闪现再跳序
+        if (sortMode !== 'name' && matchFiles.length) {
+          await ensureAllFiles(token);
+          if (token !== metaToken) return;
+        }
+        sortBtn.disabled = false;
         renderRows();
       } catch (e) {
+        if (token !== metaToken) return;
         // 权限可能刚刚被撤销/过期：尝试重新申请一次
         if (retryAfterPerm) {
           try {
@@ -421,6 +523,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           } catch (err) { }
         }
         console.warn('[favFolder] 读取目录失败', e);
+        sortBtn.disabled = false;
         listBox.innerHTML = '';
         listBox.appendChild(el('div', {
           text: '无法读取这个文件夹（权限被拒绝，或文件夹已被移动/删除）',
@@ -457,7 +560,10 @@ export async function openFileSourceChooser(opts = {}) {
   if (activeChooserSheet) { try { activeChooserSheet.remove(); } catch (e) { } activeChooserSheet = null; }
   document.querySelectorAll('.fav-source-sheet').forEach(n => n.remove());
 
-  let folders = await listFavFolders();
+  // 先立刻把面板弹出来（不等待 IndexedDB 读取常用文件夹），冷启动第一次点也不会有"按了没反应"的迟滞
+  let folders = [];
+  let foldersLoaded = false;
+  let foldersReqId = 0;
   let manageMode = false;
   let selected = new Set();
   let busyPick = false;
@@ -552,6 +658,11 @@ export async function openFileSourceChooser(opts = {}) {
         ]));
       });
       panel.appendChild(list);
+    } else if (!foldersLoaded) {
+      panel.appendChild(el('div', {
+        text: '正在读取常用文件夹…',
+        style: { textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', lineHeight: '1.6', padding: '10px', background: 'var(--bg)', borderRadius: '8px' }
+      }));
     } else {
       panel.appendChild(el('div', {
         text: '还没有常用文件夹。添加后，选文件时可以直接从里面挑，不用每次都逐层找文件夹。',
@@ -566,7 +677,9 @@ export async function openFileSourceChooser(opts = {}) {
         const r = await pickAndAddFavFolder();
         if (r.ok) {
           toastSuccess(`已添加常用文件夹「${r.folder.name}」`);
+          foldersReqId++;
           folders = await listFavFolders();
+          foldersLoaded = true;
           renderNormal();
         } else if (r.duplicate) {
           toastError(`「${r.folder.name}」已在常用文件夹中`);
@@ -704,4 +817,18 @@ export async function openFileSourceChooser(opts = {}) {
   };
 
   renderNormal();
+  // 常用文件夹列表异步回填：读完之前面板已经可点「添加/从设备/取消」，不会被冷启动的 IndexedDB 打开拖住
+  const reqId = ++foldersReqId;
+  Promise.resolve().then(() => listFavFolders()).then((list) => {
+    if (reqId !== foldersReqId) return;
+    folders = Array.isArray(list) ? list : [];
+    foldersLoaded = true;
+    if (activeChooserSheet !== sheet) return;
+    if (manageMode) renderManage(); else renderNormal();
+  }).catch(() => {
+    if (reqId !== foldersReqId) return;
+    foldersLoaded = true;
+    if (activeChooserSheet !== sheet) return;
+    if (!manageMode) renderNormal();
+  });
 }

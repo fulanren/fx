@@ -98,8 +98,8 @@ async function boot() {
       },
       { id: 'review', icon: '🎯', title: '去复习', href: '#/review' },
       { id: 'search', icon: '🔍', title: '全局搜索', href: '#/search' },
-      { id: 'export', icon: '📤', title: '导出数据', action: () => import('./views/settings.js').then(m => m.openExportModal()) },
-      { id: 'import', icon: '📥', title: '导入数据', action: () => import('./views/settings.js').then(m => m.openImportModal()) },
+      { id: 'export', icon: '📤', title: '导出数据', action: () => import('./views/settingsExport.js').then(m => m.openExportModal()) },
+      { id: 'import', icon: '📥', title: '导入数据', action: () => import('./views/settingsImport.js').then(m => m.openImportModal()) },
       { id: 'template', icon: '📑', title: '资料模板', href: '#/template' },
       { id: 'importDoc', icon: '📄', title: '文档导入', action: () => import('./views/importDoc.js').then(m => m.globalImportDocModal()) },
       { id: 'home', icon: '🏠', title: '首页', href: '#/' },
@@ -155,6 +155,10 @@ async function boot() {
             e.stopPropagation();
             if (tool.href) window.location.hash = tool.href;
             else if (tool.action) tool.action();
+          },
+          onPointerdown: () => {
+            if (tool.id === 'import' && typeof window.__preloadImportModal === 'function') window.__preloadImportModal();
+            else if (tool.id === 'export' && typeof window.__preloadExportModal === 'function') window.__preloadExportModal();
           }
         });
         topbarActions.insertBefore(btn, btnMore);
@@ -295,6 +299,51 @@ async function boot() {
     });
   };
   scheduleSettingsWarmup();
+
+  // 顶部「导入数据 / 导出数据」弹窗模块：内容较大（导出含完整处理器），空闲时提前拉好，
+  // 避免冷启动第一次点顶部快捷按钮时才去加载解析导致卡顿（注意：不再经过 settings.js 连带全页）。
+  let __importModalPreloadPromise = null;
+  const preloadImportModal = () => {
+    if (!__importModalPreloadPromise) {
+      __importModalPreloadPromise = import('./views/settingsImport.js').catch((e) => {
+        console.warn('[preload] settingsImport 预热失败', e);
+        __importModalPreloadPromise = null;
+        return null;
+      });
+    }
+    return __importModalPreloadPromise;
+  };
+  let __exportModalPreloadPromise = null;
+  const preloadExportModal = () => {
+    if (!__exportModalPreloadPromise) {
+      __exportModalPreloadPromise = import('./views/settingsExport.js').catch((e) => {
+        console.warn('[preload] settingsExport 预热失败', e);
+        __exportModalPreloadPromise = null;
+        return null;
+      });
+    }
+    return __exportModalPreloadPromise;
+  };
+  window.__preloadImportModal = preloadImportModal;
+  window.__preloadExportModal = preloadExportModal;
+  const scheduleBackupModalWarmup = () => {
+    if (location.hash.startsWith('#/settings')) return;
+    const idle = (fn) => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => fn(), { timeout: 1500 });
+      } else {
+        setTimeout(fn, 800);
+      }
+    };
+    idle(() => {
+      const p = typeof window.__preloadEditPoint === 'function' ? window.__preloadEditPoint() : null;
+      Promise.resolve(p).then(
+        () => idle(() => { preloadImportModal(); preloadExportModal(); }),
+        () => idle(() => { preloadImportModal(); preloadExportModal(); })
+      );
+    });
+  };
+  scheduleBackupModalWarmup();
 
   startRouter();
 
@@ -443,8 +492,8 @@ function openMoreMenu() {
             const currentChapId = chapterMatch ? chapterMatch[1] : null;
             import('./views/importDoc.js').then(m => m.globalBatchImportModal(currentChapId));
           }
-          else if (it.action === 'export') { import('./views/settings.js').then(m => m.openExportModal()); }
-          else if (it.action === 'import') { import('./views/settings.js').then(m => m.openImportModal()); }
+          else if (it.action === 'export') { import('./views/settingsExport.js').then(m => m.openExportModal()); }
+          else if (it.action === 'import') { import('./views/settingsImport.js').then(m => m.openImportModal()); }
         }
       }, [el('span', { text: it.icon }), el('span', { text: it.label })]));
     }

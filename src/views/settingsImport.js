@@ -3,13 +3,22 @@ import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut, dbAll } from '../db.js';
-import { hydrateForExport } from '../utils/richimg.js';
-import { ocrRecognize } from '../utils/deps.js';
-import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
-import { MODULES } from './settings.js';
+import { MODULES } from '../utils/backupShared.js';
+// 注意：richimg / richtext / deps(OCR) 不再顶层静态引入：
+// 导入弹窗第一次打开就不必连带解析这些大模块，只在真正用到 OCR 时再动态加载。
 
 // ============ 导入弹窗 ============
 export function openImportModal() {
+  // 隐藏的文件选择框常驻在弹窗里：避免每次点击临时创建 input 在部分手机浏览器上延迟弹出选择框
+  const fileInput = el('input', {
+    type: 'file', accept: '.zip,.json,.md,.txt,.html,.pdf',
+    style: { display: 'none' },
+    onChange: (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) doImportFile(f, mask);
+      try { e.target.value = ''; } catch (err) { }
+    }
+  });
   const mask = el('div', { class: 'confirm-mask', style: { zIndex: 9999 } }, [
     el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '480px', textAlign: 'center' } }, [
       el('h3', { text: '📥 导入数据' }),
@@ -37,13 +46,7 @@ export function openImportModal() {
           const file = e.dataTransfer.files[0];
           if (file) doImportFile(file, mask);
         },
-        onClick: () => {
-          const input = document.createElement('input');
-          input.type = 'file';
-          input.accept = '.zip,.json,.md,.txt,.html,.pdf';
-          input.onchange = (e) => { if (e.target.files[0]) doImportFile(e.target.files[0], mask); };
-          input.click();
-        }
+        onClick: () => { try { fileInput.value = ''; } catch (e) { } fileInput.click(); }
       }, [
         el('div', { style: { fontSize: '32px', marginBottom: '8px' }, text: '📁' }),
         el('div', { style: { fontWeight: '600', color: 'var(--primary-dark)' }, text: '点击选择或拖拽文件到此处' }),
@@ -71,6 +74,7 @@ export function openImportModal() {
     ])
   ]);
   document.body.appendChild(mask);
+  mask.appendChild(fileInput);
 }
 
 async function doImportParse(file, mask) {
@@ -874,6 +878,7 @@ async function doImportFile(file, mask) {
         // 3. 如果没文字，用 OCR 提取
         if (pageText.length < 10) {
           statusEl.textContent = `第 ${i} / ${total} 页无原生文字，正在进行 OCR 识别...`;
+          const { ocrRecognize } = await import('../utils/deps.js');
           const result = await ocrRecognize(imgBlob, 'chi_sim+eng', {
             logger: m => {
               if (m.status === 'recognizing text') {
