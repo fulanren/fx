@@ -48,6 +48,7 @@ const SHELL = [
   './src/autosave.js',
   './src/migrate.js',
   './src/utils/deps.js',
+  './src/utils/ocrFilter.js',
   './src/utils/dom.js',
   './src/utils/id.js',
   './src/utils/date.js',

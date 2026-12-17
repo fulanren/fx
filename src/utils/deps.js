@@ -1,3 +1,4 @@
+import { filterOcrResult } from './ocrFilter.js';
 
 // src/utils/deps.js
 // ============ 依赖守卫：联网模式，第三方库走 CDN(cdnjs/unpkg) ============
@@ -207,6 +208,22 @@ export async function prewarmOcrWorker(langs = 'chi_sim+eng') {
   }
 }
 
+// 只取 text + blocks（词级置信度/坐标用于乱码过滤），关掉用不到的 hocr/tsv 减少传输
+const OCR_OUTPUT = { text: true, blocks: true, hocr: false, tsv: false };
+
+/** 统一清洗 OCR 结果：把 data.text 替换为过滤掉乱码后的文字，原始过滤详情挂在 data.__ocrQuality */
+function cleanOcrResult(result) {
+  try {
+    const data = result && result.data;
+    if (data && typeof data.text === 'string') {
+      const f = filterOcrResult(data, data.text);
+      data.__ocrQuality = f;
+      data.text = f.ok ? f.text : '';
+    }
+  } catch (e) { /* 过滤异常不影响原结果 */ }
+  return result;
+}
+
 async function recognizeOnSharedWorker(input, langs, logger) {
   const run = async () => {
     __ocrBusy++;
@@ -215,14 +232,14 @@ async function recognizeOnSharedWorker(input, langs, logger) {
     try {
       const worker = await getOcrWorker(langs);
       try {
-        return await worker.recognize(input);
+        return cleanOcrResult(await worker.recognize(input, {}, OCR_OUTPUT));
       } catch (e) {
         // 常驻 worker 可能已异常崩溃：销毁重建后重试一次
         console.warn('[OCR] worker 识别失败，重建 worker 重试：', ocrErrText(e));
         try { await worker.terminate(); } catch (_) { }
         __ocrWorkers.delete(langs);
         const fresh = await getOcrWorker(langs);
-        return await fresh.recognize(input);
+        return cleanOcrResult(await fresh.recognize(input, {}, OCR_OUTPUT));
       }
     } finally {
       __ocrActiveLogger = null;
@@ -253,10 +270,10 @@ export async function ocrRecognize(input, langs = 'chi_sim+eng', extraOptions = 
   for (let i = 0; i < OCR_SOURCES.length; i++) {
     const src = OCR_SOURCES[i];
     try {
-      return await window.Tesseract.recognize(input, langs, {
+      return cleanOcrResult(await window.Tesseract.recognize(input, langs, {
         ...src,
         ...extraOptions,             // logger 等原参数照旧透传（同名 key 以调用方为准）
-      });
+      }));
     } catch (e) {
       last = e;
       const text = ocrErrText(e);
