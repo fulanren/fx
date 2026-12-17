@@ -16,9 +16,12 @@ const EDGE_JUNK = new Set('|!?.,:;\'"`~^_—–…·•\\/'.split(''));
 // 允许出现在最终文本里的字符（用于计算有效字符占比）
 const ALLOWED_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaffA-Za-z0-9\s\u3000-\u303f\uff00-\uffef.,!?;:'"()\[\]{}\-—–…·、。，！？；：“”‘’（）《》<>%+=/\\&#@$~*]/;
 
-const MIN_WORD_CONF = 45;     // 单个词低于这个置信度直接丢
-const MIN_SEGMENT_CONF = 55;  // 一行/一段平均置信度低于这个丢
-const MIN_RESULT_CONF = 50;   // 整张结果平均置信度低于这个丢
+// 置信度阈值故意放低：平板/手机拍照的光线、倾斜、分辨率差，正常中文/英文置信度常在 40~60，
+// 阈值太高会把整页真文字都当成乱码丢掉。乱码主要靠下面的字符构成/间距/孤立碎片规则挡。
+const MIN_WORD_CONF = 20;     // 单个词低于这个置信度直接丢（只挡接近 0 的噪声）
+const MIN_SEGMENT_CONF = 25;  // 一行/一段平均置信度低于这个丢
+const MIN_RESULT_CONF = 25;   // 整张结果平均置信度低于这个丢
+const MIN_CJK_CONF = 45;      // 少数字（2~3 个汉字）片段的最低平均置信度；4 字以上整句直接放行
 const GAP_SPLIT_FACTOR = 2.2; // 词间距超过字高 2.2 倍视为两段（防止散落碎片互相“壮胆”）
 
 function statsOf(s) {
@@ -90,7 +93,6 @@ function judgeWord(word) {
   const st = statsOf(core);
   if (st.meaningful === 0) return null;
   if (st.other > st.meaningful) return null;
-  if (conf !== null && conf < MIN_WORD_CONF) return null;
 
   const base = {
     text: core, conf, bbox,
@@ -101,10 +103,11 @@ function judgeWord(word) {
   if (st.cjk > 0) {
     if (st.cjk >= 2) return { ...base, strong: true, weak: false };
     // 单个汉字：夹着符号/拉丁+数字多半是噪声（如 “-局”“x局4”）
+    // 不按单字置信度丢弃：Tesseract 偶尔给正常汉字个位数置信度（如“管”=6.9），丢了会缺字；
+    // 是否整段可信交给 isSubstantiveSegment 的整段汉字数与平均置信度判断。
     if (st.other > 0) return null;
     if (st.latin > 0 && st.digit > 0) return null;
     if (st.latin > 0 || st.digit > 0) return { ...base, strong: false, weak: true };
-    if (conf !== null && conf < 55) return null;
     return { ...base, strong: false, weak: true };
   }
 
@@ -112,7 +115,8 @@ function judgeWord(word) {
   if (st.latin === 0) {
     if (st.digit === 0) return null;
     const digits = core.replace(/[^0-9]/g, '');
-    if (digits.length === 1 && conf !== null && conf < 55) return null;
+    if (digits.length === 1 && conf !== null && conf < MIN_WORD_CONF) return null;
+    if (conf !== null && conf < 12) return null;
     if (digits.length >= 2) return { ...base, strong: true, weak: false };
     return { ...base, strong: false, weak: true };
   }
@@ -125,9 +129,10 @@ function judgeWord(word) {
 
   // 单个字母（O / l / I 这类）
   if (letters.length === 1 && digits.length === 0) {
-    if (conf !== null && conf < 60) return null;
+    if (conf !== null && conf < 25) return null;
     return { ...base, strong: false, weak: true };
   }
+  if (conf !== null && conf < MIN_WORD_CONF) return null;
   // xzgGY / abcDE：小写开头后突然连续多个大写
   if (/^[a-z]+[A-Z]{2,}$/.test(letters)) return null;
   // aBcD：短串大小写反复横跳
@@ -144,18 +149,29 @@ function judgeWord(word) {
 
 /** 判断一段（同一行内相邻的一组词）是否够“像正常文字” */
 function isSubstantiveSegment(seg) {
-  // 只把非标点、非运算符、非孤立单字/单字母的词当作文字证据
+  // 非标点、非运算符、非孤立单字/单字母的词
   const evid = seg.filter(t => !t.punct && !t.op && !t.weak);
   const opCount = seg.filter(t => t.op).length;
   const alnumCount = seg.filter(t => !t.punct && !t.op && t.meaningful > 0).length;
 
-  let hasStrongCjk = false;
+  // 汉字按整段累计：Tesseract 的 chi_sim 经常把中文拆成逐字词（“数”“据”“库”），
+  // 不能只认“单个词里 ≥2 个汉字”，否则整句中文会被误杀。
+  let cjkTotal = 0, cjkConfSum = 0, cjkConfN = 0;
+  for (const t of seg) {
+    if (t.punct || t.op || !t.cjk) continue;
+    cjkTotal += t.cjk;
+    if (typeof t.conf === 'number') { cjkConfSum += t.conf; cjkConfN++; }
+  }
+  const cjkConf = cjkConfN ? cjkConfSum / cjkConfN : null;
+  // 2~3 个汉字：需要平均置信度过关（挡住噪点被认成“下一一”这种短词）；
+  // 4 个汉字以上：整句基本不可能是噪声，置信度低也保留。
+  if (cjkTotal >= 2 && (cjkConf === null || cjkConf >= MIN_CJK_CONF || cjkTotal >= 4)) return true;
+
   let maxLatin = 0;
   let maxDigit = 0;
   let total = 0;
   let confSum = 0, confN = 0;
   for (const t of evid) {
-    if (t.cjk >= 2) hasStrongCjk = true;
     if (t.latin > maxLatin) maxLatin = t.latin;
     if (t.digit > maxDigit) maxDigit = t.digit;
     total += t.meaningful;
@@ -164,13 +180,13 @@ function isSubstantiveSegment(seg) {
   const avgConf = confN ? confSum / confN : null;
   if (avgConf !== null && avgConf < MIN_SEGMENT_CONF) return false;
 
-  // 明确可信：连续两个以上汉字 / 4 个字母以上的词 / 两位以上数字
-  if (hasStrongCjk || maxLatin >= 4 || maxDigit >= 2) return true;
+  // 明确可信：4 个字母以上的词 / 两位以上数字
+  if (maxLatin >= 4 || maxDigit >= 2) return true;
   // 公式行（如 x = 5、a + b）：运算符两边至少有 2 个字母数字片段
   if (opCount > 0 && alnumCount >= 2) return true;
   if (!evid.length) return false;
-  // 多个短词组合（如 “the cat”），需要总字符足够多且置信度较高；“ABR BE”只有 5 个字符会被挡住
-  if (evid.length >= 2 && total >= 6 && (avgConf === null || avgConf >= 70)) return true;
+  // 多个短词组合（如 “the cat”），需要总字符足够多；“ABR BE”只有 5 个字符会被挡住
+  if (evid.length >= 2 && total >= 6 && (avgConf === null || avgConf >= 60)) return true;
   return false;
 }
 
