@@ -13,7 +13,7 @@ export async function runOCR(imageId) {
     if (cached && cached.text && cached.text.trim()) return cached;
 
     if (!window.Tesseract) {
-      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
+      await loadScript();
     }
     if (!window.Tesseract) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
 
@@ -127,14 +127,40 @@ function evaluateOcrQuality(data, text) {
   return { ok: true, conf, ratio };
 }
 
-function loadScript(src) {  return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.appendChild(s);
-  });
+// 多源加载 tesseract 主脚本：等脚本真正加载出 window.Tesseract 才 resolve（避免冷启动误报未加载）
+const OCR_MAIN_URLS = [
+  'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
+  'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
+];
+let __ocrMainPromise = null;
+function loadScript() {
+  if (window.Tesseract) return Promise.resolve();
+  if (__ocrMainPromise) return __ocrMainPromise;
+  __ocrMainPromise = new Promise((resolve, reject) => {
+    let idx = 0;
+    const tryNext = () => {
+      if (window.Tesseract) { resolve(); return; }
+      if (idx >= OCR_MAIN_URLS.length) { reject(new Error('OCR 引擎脚本加载失败')); return; }
+      const s = document.createElement('script');
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (ok && window.Tesseract) resolve();
+        else { try { s.remove(); } catch (e) { } tryNext(); }
+      };
+      const timer = setTimeout(() => finish(false), 8000);
+      s.src = OCR_MAIN_URLS[idx++];
+      s.async = true;
+      s.onload = () => finish(true);
+      s.onerror = () => finish(false);
+      document.head.appendChild(s);
+    };
+    tryNext();
+  }).catch((e) => { __ocrMainPromise = null; throw e; });
+  return __ocrMainPromise;
 }
 
 export function renderOcrResult(imageId, text, pointId) {

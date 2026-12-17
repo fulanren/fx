@@ -3,11 +3,15 @@ import * as store from '../store.js';
 import { dbPut, putImageCached } from '../db.js';
 import { uuid } from '../utils/id.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { ensurePdfJs } from '../utils/deps.js';
+import { ensurePdfJsAsync } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 
 export async function pdfImportModal(pointId, options = {}) {
     const { skipPagePicker = false, wholeBook = false, files: passedFiles } = options;
+    // 新建卡片尚未保存：用 onImages 回调把生成的图片/占位 ID 交回编辑页暂存，保存卡片时再关联
+    const onImage = typeof options.onImages === 'function'
+        ? options.onImages
+        : (imageId) => store.addImageToPoint(pointId, imageId);
 
     let files = passedFiles;
     // 如果没有传文件，弹窗让用户选
@@ -26,22 +30,20 @@ export async function pdfImportModal(pointId, options = {}) {
 
     for (const file of files) {
         if (skipPagePicker || wholeBook) {
-            await importWholePdf(file, pointId);
+            await importWholePdf(file, pointId, onImage);
         } else {
-            await handleFile(file, pointId, null, false);
+            await handleFile(file, pointId, null, false, onImage);
         }
     }
 }
 
 // ==================== 核心导入逻辑 ====================
 
-async function importWholePdf(file, pointId) {
-    await handleFile(file, pointId, null, true);
+async function importWholePdf(file, pointId, onImage) {
+    await handleFile(file, pointId, null, true, onImage);
 }
 
-async function handleFile(file, pointId, resolve, isWholeBook = false) {
-    if (!window.pdfjsLib) { toastError('PDF.js 未加载'); if (resolve) resolve(false); return; }
-
+async function handleFile(file, pointId, resolve, isWholeBook = false, onImage) {
     try {
         // 1. 存下整个 PDF 文件
         const pdfId = uuid();
@@ -49,9 +51,10 @@ async function handleFile(file, pointId, resolve, isWholeBook = false) {
             id: pdfId, blob: file, name: file.name, createdAt: new Date().toISOString()
         });
 
-        // 2. 解析 PDF
+        // 2. 解析 PDF（冷启动时 pdf.js 可能仍在后台加载，等它就绪而不是直接报未加载）
         const buf = await file.arrayBuffer();
-        if (!ensurePdfJs()) { toastError('PDF.js 未加载'); if (resolve) resolve(false); return; }
+        const pdfReady = await ensurePdfJsAsync();
+        if (!pdfReady) { toastError('PDF 引擎未加载，请检查网络'); if (resolve) resolve(false); return; }
         const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
 
         // 3. 保存为附件占位图
@@ -79,12 +82,12 @@ async function handleFile(file, pointId, resolve, isWholeBook = false) {
             createdAt: new Date().toISOString()
         });
 
-        // 4. 写入知识点
-        store.addImageToPoint(pointId, fakeImageId);
+        // 4. 写入知识点（或新建卡片暂存）
+        if (onImage) onImage(fakeImageId); else store.addImageToPoint(pointId, fakeImageId);
 
-        // 5. 如果是选页模式，弹窗；否则提示成功
+        // 5. 如果是选页模式，弹窗并等用户确认选页完成（否则调用方会误以为已导入、自动 OCR 抓不到新页）
         if (!isWholeBook) {
-            showPagePicker(pdf, pointId, resolve);
+            await new Promise((res) => { showPagePicker(pdf, pointId, res, onImage); });
         } else {
             toastSuccess(`已成功添加 PDF：${file.name}`);
             if (resolve) resolve(true);
@@ -97,7 +100,7 @@ async function handleFile(file, pointId, resolve, isWholeBook = false) {
     }
 }
 
-function showPagePicker(pdf, pointId, resolve) {
+function showPagePicker(pdf, pointId, resolve, onImage) {
     const selected = new Set();
     const picker = buildQualityPicker({ collapsed: true, title: '页面清晰度' });
     const qualityBox = picker.box;
@@ -184,7 +187,7 @@ function showPagePicker(pdf, pointId, resolve) {
                         for (const n of pageNums) {
                             try {
                                 const page = await pdf.getPage(n);
-                                await renderPageToImage(page, n, pointId, scale);
+                                await renderPageToImage(page, n, pointId, scale, onImage);
                                 ok++;
                             } catch (e) { console.error(`第 ${n} 页导入失败`, e); }
                         }
@@ -245,7 +248,7 @@ function showPagePicker(pdf, pointId, resolve) {
     pending.forEach(p => thumbObserver.observe(p.row));
 }
 
-async function renderPageToImage(page, pageNum, pointId, scale = 2) {
+async function renderPageToImage(page, pageNum, pointId, scale = 2, onImage) {
     const vp = page.getViewport({ scale: scale });
     const c = document.createElement('canvas');
     c.width = vp.width; c.height = vp.height;
@@ -262,6 +265,6 @@ async function renderPageToImage(page, pageNum, pointId, scale = 2) {
         width: c.width, height: c.height, dpr: scale,
         createdAt: new Date().toISOString(),
     });
-    store.addImageToPoint(pointId, imageId);
+    if (onImage) onImage(imageId); else store.addImageToPoint(pointId, imageId);
     return imageId;
 }

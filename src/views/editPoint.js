@@ -10,6 +10,7 @@ import { isMobile } from '../utils/platform.js';
 import { audioRecorderModal, getAudiosForPoint, renderAudioList } from './audio.js';
 import { renderImageList } from './imageList.js';
 import { dbPut, dbAll, getImageCached } from '../db.js';
+import { uuid } from '../utils/id.js';
 import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
@@ -60,6 +61,8 @@ export function renderEditPoint({ params, query }) {
 
   let isNew = params.id === 'new';  // 保存后同步为编辑态，避免重复新建卡片
   const incomingImageId = query.imageId;
+  // 新建卡片时先暂存图片页 ID，保存创建卡片时再写入 imageIds（无需先保存再导入图片）
+  const pendingNewImageIds = [];
 
   const original = isNew
     ? { content: '', explanation: '', difficulty: 5, isErrorProne: false, reviewCount: 0, nextReviewAt: '' }
@@ -239,23 +242,21 @@ export function renderEditPoint({ params, query }) {
   // ============ 多源图片/OCR 导入逻辑 ============
   // 1. 通用处理函数：将图片入库、自动 OCR、插入目标框
   async function handleImageImport(file, targetInput, isExplanation) {
-    if (isNew || !params || !params.id || params.id === 'new') {
-      toastError('请先保存卡片，再添加图片');
-      return;
-    }
+    if (!file) return;
+    const existingPoint = (!isNew && params && params.id && params.id !== 'new') ? store.getPoint(params.id) : null;
 
     toastSuccess('正在保存图片...');
 
-    const pt = store.getPoint(params.id);
-    if (!pt) return;
-    if (!pt.imageIds) pt.imageIds = [];
+    // 新建卡片尚未入库：先记在待关联列表里，点保存创建卡片时一并写入 imageIds
+    const pt = existingPoint;
+    const linkedIds = pt ? (pt.imageIds = pt.imageIds || []) : pendingNewImageIds;
 
     // 生成防重名文件名
     let baseName = file.name ? file.name.split('.')[0] : '截图_' + new Date().getTime();
     let ext = file.name && file.name.includes('.') ? '.' + file.name.split('.').pop() : '.png';
     let finalName = baseName + ext;
     let counter = 1;
-    const existingRecs = await Promise.all(pt.imageIds.map(id => getImageCached(id)));
+    const existingRecs = await Promise.all(linkedIds.map(id => getImageCached(id)));
     const usedNames = new Set(existingRecs.map(r => r && r.name).filter(Boolean));
     while (usedNames.has(finalName)) {
       finalName = `${baseName} (${counter})${ext}`;
@@ -265,7 +266,7 @@ export function renderEditPoint({ params, query }) {
     // 获取图片尺寸
     const img = new Image();
     const url = URL.createObjectURL(file);
-    await new Promise(r => { img.onload = r; img.src = url; });
+    await new Promise(r => { img.onload = r; img.onerror = r; img.src = url; });
 
     // 入库前压缩：长边 >2000px 或体积 >500KB 时转 JPEG，避免一张截图就占几 MB
     let storedBlob = file;
@@ -300,9 +301,9 @@ export function renderEditPoint({ params, query }) {
       createdAt: new Date().toISOString()
     });
 
-    // 更新知识点，将 ID 加入关联数组
-    pt.imageIds.push(id);
-    store.updatePoint(pt.id, { imageIds: pt.imageIds });
+    // 更新知识点，将 ID 加入关联数组；新建卡片则暂存待保存时关联
+    linkedIds.push(id);
+    if (pt) store.updatePoint(pt.id, { imageIds: pt.imageIds });
     URL.revokeObjectURL(url);
 
     // 在“图文附件”区域插入图片，并把 OCR 留到后台：先后台跑识别，完成后再把文字填回占位处
@@ -449,19 +450,25 @@ export function renderEditPoint({ params, query }) {
 
   // 2b. PDF 选页导入（文件由「常用文件夹/设备选择」来源面板传入）
   async function importPdfFiles(files, targetInput, isExplanation) {
-    if (isNew || !params || !params.id || params.id === 'new') {
-      toastError('请先点击保存按钮，保存卡片后再添加 PDF');
-      return;
-    }
     if (!files || !files.length) return;
     try {
       const module = await import('./pdfImport.js');
       const pdfImportModal = module.pdfImportModal;
 
-      const oldPoint = store.getPoint(params.id);
+      const hasPoint = !isNew && params && params.id && params.id !== 'new' && !!store.getPoint(params.id);
+      const oldPoint = hasPoint ? store.getPoint(params.id) : null;
       const oldImageIds = oldPoint && oldPoint.imageIds ? [...oldPoint.imageIds] : [];
+      const createdIds = [];
 
-      await pdfImportModal(params.id, { files });
+      await pdfImportModal(hasPoint ? params.id : null, {
+        files,
+        // 新建卡片先暂存到待关联列表；已有卡片直接写入知识点
+        onImages: (id) => {
+          createdIds.push(id);
+          if (hasPoint) store.addImageToPoint(params.id, id);
+          else pendingNewImageIds.push(id);
+        }
+      });
 
       // 刷新界面
       if (typeof renderImgSection === 'function') {
@@ -469,43 +476,49 @@ export function renderEditPoint({ params, query }) {
         renderImgSection();
       }
 
-      // 自动 OCR 提取
-      const newPoint = store.getPoint(params.id);
-      if (newPoint && newPoint.imageIds) {
-        const newImageIds = newPoint.imageIds.filter(id => !oldImageIds.includes(id));
-        if (newImageIds.length > 0) {
-          toastSuccess(`成功导入 ${newImageIds.length} 页，正在识别文字...`);
-          const ocrModule = await import('./ocr.js');
+      // 自动 OCR 提取（过滤 PDF 占位记录，避免对空白封面做识别）
+      const newImageIds = hasPoint
+        ? ((store.getPoint(params.id) || {}).imageIds || []).filter(id => !oldImageIds.includes(id))
+        : createdIds.slice();
+      const ocrTargets = [];
+      for (const id of newImageIds) {
+        try {
+          const rec = await getImageCached(id);
+          if (rec && rec.type !== 'pdf_placeholder' && rec.originalBlob && rec.originalBlob.size > 0) ocrTargets.push(id);
+        } catch (e) { }
+      }
+      if (ocrTargets.length > 0) {
+        toastSuccess(`成功导入 ${ocrTargets.length} 页，正在识别文字...`);
+        const ocrModule = await import('./ocr.js');
 
-          let allText = '';
-          for (const imgId of newImageIds) {
-            try {
-              const res = await ocrModule.runOCR(imgId);
-              if (res && res.text && res.text.trim()) {
-                allText += res.text.trim() + '\n\n';
-              }
-            } catch (e) {
-              console.warn('单页识别失败:', e);
+        let allText = '';
+        for (const imgId of ocrTargets) {
+          try {
+            const res = await ocrModule.runOCR(imgId);
+            if (res && res.text && res.text.trim()) {
+              allText += res.text.trim() + '\n\n';
             }
+          } catch (e) {
+            console.warn('单页识别失败:', e);
           }
+        }
 
-          if (allText.trim()) {
-            targetInput.focus();
-            if (isExplanation) restoreExplainRange();
-            const text = allText.trim();
-            if (targetInput.isContentEditable) {
-              document.execCommand('insertText', false, '\n' + text);
-              if (isExplanation) { form.explanation = explainInput.innerHTML; saveExplainRange(); }
-              else { form.content = targetInput.innerHTML; }
-            } else {
-              targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-              form.content = targetInput.value;
-            }
-            queueSave();
-            toastSuccess('文字已提取并插入');
+        if (allText.trim()) {
+          targetInput.focus();
+          if (isExplanation) restoreExplainRange();
+          const text = allText.trim();
+          if (targetInput.isContentEditable) {
+            document.execCommand('insertText', false, '\n' + text);
+            if (isExplanation) { form.explanation = explainInput.innerHTML; saveExplainRange(); }
+            else { form.content = targetInput.innerHTML; }
           } else {
-            toastError('未从导入的页面中识别到文字');
+            targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+            form.content = targetInput.value;
           }
+          queueSave();
+          toastSuccess('文字已提取并插入');
+        } else {
+          toastError('未从导入的页面中识别到文字');
         }
       }
     } catch (err) {
@@ -590,12 +603,8 @@ export function renderEditPoint({ params, query }) {
 
         // PDF 选页
         el('button', {
-          class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
+          class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' },           onClick: () => {
             sheet.remove();
-            if (isNew || !params || !params.id || params.id === 'new') {
-              toastError('请先点击保存按钮，保存卡片后再添加 PDF');
-              return;
-            }
             openFileSourceChooser({
               title: '从 PDF 选页',
               hint: 'PDF 文件，可多选',
@@ -2706,7 +2715,13 @@ export function renderEditPoint({ params, query }) {
       imgSection.appendChild(imgBody);
 
       if (isNew) {
-        imgBody.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', padding: '8px 0', marginBottom: '8px' }, text: '先保存知识点，保存后可以在这里添加图片、导入 PDF。' }));
+        const pendingN = pendingNewImageIds.length;
+        imgBody.appendChild(el('div', {
+          style: { fontSize: '13px', color: 'var(--text-2)', padding: '8px 0', marginBottom: '8px' },
+          text: pendingN
+            ? `已添加 ${pendingN} 张图片/PDF 页面，保存卡片后会自动关联到这里。`
+            : '新建卡片也可以直接点上方 📷 添加图片或导入 PDF，保存卡片时会一并关联到图文附件。'
+        }));
         imgBody.appendChild(el('button', { class: 'btn btn-sm btn-primary', text: '保存并继续', onClick: () => doSave() }));
       } else {
         // 每次展开时，都重新渲染最新的列表
@@ -3454,11 +3469,12 @@ export function renderEditPoint({ params, query }) {
         difficulty: form.difficulty,
         showDifficultyBeforeExpand: finalShowDiff,
         showReviewCountBeforeExpand: finalShowCount,
-        imageIds: incomingImageId ? [incomingImageId] : []
+        imageIds: [...new Set([...pendingNewImageIds, ...(incomingImageId ? [incomingImageId] : [])])]
       });
 
       if (newPoint && newPoint.id) {
         finalPointId = newPoint.id;
+        pendingNewImageIds.length = 0; // 已写入 imageIds，清空待关联缓存
       } else {
         toastError('卡片保存异常');
         window.__isSavingPoint = false;
@@ -3541,6 +3557,8 @@ export function renderEditPoint({ params, query }) {
       isNew = false;
       entityId = finalPointId;
       params.id = finalPointId;
+      // 保存后把图文附件区切成已保存卡片的真实图片/PDF 列表
+      try { renderImgSection(); } catch (e) { }
 
       // 刷新侧边栏，更新卡片数量
       if (typeof window.renderSidebarGlobal === 'function') {

@@ -3,25 +3,43 @@
 //  - pickPdfPagesForOCR(file)：打开 PDF 选页框，返回 { pdf, pageNums, scale }，不落库任何文件
 import { el } from '../utils/dom.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { ensurePdfJs, ocrRecognize, ocrErrText, prewarmOcrWorker } from '../utils/deps.js';
+import { ensurePdfJsAsync, ocrRecognize, ocrErrText, prewarmOcrWorker } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 
+// tesseract 主脚本多源兜底：CDN 单个源不通/慢时不至于一直卡在「识别中」
+const OCR_MAIN_URLS = [
+  'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
+  'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
+];
 let __ocrScriptPromise = null;
-function loadScript(src) {
+function loadScript() {
   if (window.Tesseract) return Promise.resolve();
   if (__ocrScriptPromise) return __ocrScriptPromise;
   __ocrScriptPromise = new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${src}"]`);
-    const s = existing || document.createElement('script');
-    s.addEventListener('load', () => resolve());
-    s.addEventListener('error', () => { __ocrScriptPromise = null; reject(new Error('OCR 引擎脚本加载失败')); });
-    if (existing) {
-      if (window.Tesseract) resolve();
-      return;
-    }
-    s.src = src;
-    document.head.appendChild(s);
-  });
+    let idx = 0;
+    const tryNext = () => {
+      if (window.Tesseract) { resolve(); return; }
+      if (idx >= OCR_MAIN_URLS.length) { reject(new Error('OCR 引擎脚本加载失败')); return; }
+      const url = OCR_MAIN_URLS[idx++];
+      const s = document.createElement('script');
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (ok && window.Tesseract) resolve();
+        else { try { s.remove(); } catch (e) { } tryNext(); }
+      };
+      const timer = setTimeout(() => finish(false), 8000);
+      s.src = url;
+      s.async = true;
+      s.onload = () => finish(true);
+      s.onerror = () => finish(false);
+      document.head.appendChild(s);
+    };
+    tryNext();
+  }).catch((e) => { __ocrScriptPromise = null; throw e; });
   return __ocrScriptPromise;
 }
 
@@ -81,7 +99,7 @@ export async function blobToDataUrl(source, opts = {}) {
 export async function prewarmOCR() {
   try {
     if (!window.Tesseract) {
-      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
+      await loadScript();
     }
     if (!window.Tesseract) return false;
     return await prewarmOcrWorker('chi_sim+eng');
@@ -128,7 +146,7 @@ export async function runOCRBlob(blob, options = {}) {
     if (!blob) { toastError('图片文件为空'); return null; }
 
     if (!window.Tesseract) {
-      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
+      await loadScript();
     }
     if (!window.Tesseract) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
 
@@ -179,9 +197,9 @@ export async function runOCRBlob(blob, options = {}) {
 /** 打开 PDF 选页框（只选页、不保存）；确认后 resolve({ pdf, pageNums, scale }) */
 export async function pickPdfPagesForOCR(file) {
   if (!file) return null;
-  if (!window.pdfjsLib) { toastError('PDF.js 未加载'); return null; }
   try {
-    if (!ensurePdfJs()) { toastError('PDF.js 未加载'); return null; }
+    // 冷启动时 pdf.js 可能仍在后台异步加载：等它就绪，不能看一眼 window 就判失败
+    if (!(await ensurePdfJsAsync())) { toastError('PDF 引擎加载失败，请检查网络'); return null; }
     const buf = await file.arrayBuffer();
     const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
     return await new Promise((resolve) => showOcrPagePicker(pdf, resolve));
