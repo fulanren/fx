@@ -728,7 +728,17 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
     }
 
     // ============ 6. 还原大纲 / 书签 / 胶带 / 纸张 / 文字 ============
-    const { saveOutline, saveBookmarks } = await import('../utils/outlineStore.js');
+    // 直接内联写入，避免动态 import 在网络抖动时失败导致整个恢复中断（原 outlineStore.js 的去重/迁移逻辑）
+    const saveOutline = (id, val) => {
+      if (!id) return false;
+      try { localStorage.setItem('kg_outline_' + id, JSON.stringify(val)); return true; }
+      catch (e) { console.error('大纲存储失败', e); return false; }
+    };
+    const saveBookmarks = (id, val) => {
+      if (!id) return false;
+      try { localStorage.setItem('kg_outline_bookmarks_' + id, JSON.stringify(val)); return true; }
+      catch (e) { console.error('书签存储失败', e); return false; }
+    };
     const fileIdMap = {};
     Object.assign(fileIdMap, pdfIdMap || {});
     if (typeof otherFileIdMap === 'object' && otherFileIdMap) Object.assign(fileIdMap, otherFileIdMap);
