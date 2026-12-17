@@ -2795,18 +2795,36 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     var cmd = b.getAttribute('data-cmd');
     if (cmd === 'copy') {
       doc.focus(); restoreSel();
-      try { document.execCommand('copy'); alert('已复制，可直接粘贴到 Word'); } catch (err) { alert('复制失败，请手动选择内容'); }
+      try { document.execCommand('copy'); alert('已复制（含完整样式），可直接粘贴到 Word'); } catch (err) { alert('复制失败，请手动选择内容'); }
     } else if (cmd === 'cut') {
       exec('cut');
     } else if (cmd === 'download' || cmd === 'save') {
       var full = '<!DOCTYPE html>\\n' + document.documentElement.outerHTML;
-      var blob = new Blob([full], { type: 'text/html;charset=utf-8' });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url; a.download = (document.title || '复习资料') + '_已编辑.html';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
-      if (cmd === 'save') { var t = b.textContent; b.textContent = '✅ 已保存'; setTimeout(function () { b.textContent = t; }, 1500); }
+      var fname = (document.title || '复习资料') + '_已编辑.html';
+      var markSaved = function () { if (cmd === 'save') { var t = b.textContent; b.textContent = '✅ 已保存'; setTimeout(function () { b.textContent = t; }, 1500); } };
+      var fallbackDownload = function () {
+        var blob = new Blob([full], { type: 'text/html;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = fname;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        markSaved();
+      };
+      // 优先弹「另存为」让用户自己选路径；不支持/取消时回退到默认下载
+      if (window.showSaveFilePicker) {
+        window.showSaveFilePicker({
+          suggestedName: fname,
+          types: [{ description: 'HTML 网页', accept: { 'text/html': ['.html', '.htm'] } }]
+        }).then(function (handle) {
+          return handle.createWritable().then(function (w) { return w.write(full).then(function () { return w.close(); }); });
+        }).then(markSaved).catch(function (err) {
+          if (err && err.name === 'AbortError') return; // 用户主动取消，不重复下载
+          fallbackDownload();
+        });
+      } else {
+        fallbackDownload();
+      }
     } else if (cmd === 'bold') exec('bold');
     else if (cmd === 'hilite') exec('hiliteColor', hlInput.value);
     else if (cmd === 'forecolor') exec('foreColor', fgInput.value);
@@ -2877,6 +2895,47 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   cgapInput.addEventListener('input', function () {
     if (cgapInput.value === '' || Number(cgapInput.value) < 0) return;
     doc.style.setProperty('--wb-cgap', cgapInput.value + 'px');
+  });
+
+  // 复制时把"计算后的样式"全部内联到选区 HTML，粘到 Word 能完整保留排版/颜色/间距。
+  // Word 不认 <style> 里的类选择器，只认元素上的 style，所以必须内联。
+  function inlineStylesForCopy(root) {
+    var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll('*')));
+    els.forEach(function (el) {
+      if (el.nodeType !== 1) return;
+      var cs = window.getComputedStyle(el);
+      var css = '';
+      var props = ['font-family','font-size','font-weight','font-style','color','background-color','background',
+        'line-height','text-align','text-decoration','text-indent','letter-spacing','vertical-align',
+        'margin-top','margin-right','margin-bottom','margin-left',
+        'padding-top','padding-right','padding-bottom','padding-left',
+        'border-top','border-right','border-bottom','border-left',
+        'border-radius','width','height','display','page-break-inside','page-break-after'];
+      props.forEach(function (p) {
+        var v = cs.getPropertyValue(p);
+        if (v) css += p + ':' + v + ';';
+      });
+      el.setAttribute('style', (el.getAttribute('style') || '') + css);
+      // 清掉编辑工具栏残留的 id/class 干扰，但保留结构性 class 无所谓（样式已内联）
+      if (el.id === 'wb-doc') el.removeAttribute('id');
+    });
+    return root;
+  }
+  doc.addEventListener('copy', function (e) {
+    if (!e.clipboardData) return;
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return; // 交给默认行为
+    var frag = sel.getRangeAt(0).cloneContents();
+    var wrap = document.createElement('div');
+    wrap.appendChild(frag);
+    inlineStylesForCopy(wrap);
+    var html = wrap.innerHTML;
+    var text = wrap.textContent;
+    try {
+      e.clipboardData.setData('text/html', html);
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+    } catch (err) {}
   });
 })();
 </script></body></html>`;
