@@ -267,6 +267,35 @@ async function boot() {
   };
   scheduleEditPointWarmup();
 
+  // 设置页同样是懒加载：低优先级空闲时预热（放在编辑页预热之后，避免两块大模块同时解析抢占主线程）
+  let __settingsPreloadPromise = null;
+  const preloadSettings = () => {
+    if (!__settingsPreloadPromise) {
+      __settingsPreloadPromise = import('./views/settings.js').catch((e) => {
+        console.warn('[preload] settings 预热失败', e);
+        __settingsPreloadPromise = null;
+        return null;
+      });
+    }
+    return __settingsPreloadPromise;
+  };
+  window.__preloadSettings = preloadSettings;
+  const scheduleSettingsWarmup = () => {
+    if (location.hash.startsWith('#/settings')) return;
+    const idle = (fn) => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => fn(), { timeout: 4000 });
+      } else {
+        setTimeout(fn, 1800);
+      }
+    };
+    idle(() => {
+      const p = typeof window.__preloadEditPoint === 'function' ? window.__preloadEditPoint() : null;
+      Promise.resolve(p).then(() => idle(() => preloadSettings()), () => idle(() => preloadSettings()));
+    });
+  };
+  scheduleSettingsWarmup();
+
   startRouter();
 
   // ============ 全局返回按钮统一逻辑 ============
