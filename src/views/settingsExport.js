@@ -950,6 +950,10 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null, onSaved = nu
       .point-title { font-size: ${fontSize}; font-weight: 600; margin-bottom: 8px; line-height: 1.5; }
       .point-explain { font-size: ${fontSize}; color: ${isDark ? '#bbb' : '#555'}; line-height: 1.6; }
       .tag { display:inline-block; padding: 0 6px; margin-right:6px; border-radius:4px; background:${themeColor}15; color:${themeColor}; font-size: 12px; font-weight: normal; }
+      /* 一键紧凑排版 */
+      body.wb-compact h1 { margin-bottom: 8px !important; padding-bottom: 6px !important; }
+      body.wb-compact h2 { margin-top: 10px !important; margin-bottom: 6px !important; }
+      body.wb-compact .point-item { margin-bottom: 8px !important; padding-bottom: 6px !important; }
       ${extraStyles}
     </style></head><body contenteditable="true">
       <h1>${sampleTitle}</h1>
@@ -1543,6 +1547,16 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null, onSaved = nu
 
         // 背景与样式按钮
         createBtn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`, '背景与样式', showBgManager),
+
+        // 一键紧凑排版：缩短卡片/标题间距（切换 class）
+        (() => {
+          const cBtn = createBtn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="6" y1="12" x2="18" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>`, '一键紧凑排版（缩短卡片/标题间距，再点恢复）', () => {
+            const d = iframe.contentWindow.document;
+            const on = d.body.classList.toggle('wb-compact');
+            cBtn.style.background = on ? 'rgba(105,183,165,.18)' : 'transparent';
+          });
+          return cBtn;
+        })(),
 
         // 3. 排版对齐
         createBtn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="15" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>`, '左对齐', () => execCmd('justifyLeft')),
@@ -2498,6 +2512,15 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar label { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #2b6f92; }
     #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
     #wb-doc { outline: none; }
+    /* 一键紧凑排版：缩短卡片间距、标题间距 */
+    #wb-doc.wb-compact .point { margin-bottom: 8px !important; padding: 7px 10px !important; }
+    #wb-doc.wb-compact .explanation { margin-bottom: 6px !important; padding: 5px 8px !important; }
+    #wb-doc.wb-compact h1 { padding-bottom: 6px !important; }
+    #wb-doc.wb-compact h2 { margin-top: 10px !important; padding-bottom: 2px !important; }
+    #wb-doc.wb-compact h3, #wb-doc.wb-compact .outline-title { margin-top: 6px !important; }
+    #wb-doc.wb-compact .tags { margin: 2px 0 4px !important; }
+    #wb-doc.wb-compact .attachment-gallery { gap: 6px !important; margin-top: 4px !important; }
+    #wb-compact-btn.wb-on { background: #dff0f9 !important; border-color: #69b7a5 !important; font-weight: 600; }
     @media print {
       @page { margin: 12mm; }
       html, body { padding: 0 !important; margin: 0 !important; max-width: 100% !important; background: #fff !important; }
@@ -2526,6 +2549,7 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     <button type="button" data-cmd="redo" title="重做">↷</button>
     <button type="button" data-cmd="clear" class="wb-danger" title="清空">🗑 清空</button>
     <button type="button" data-cmd="help" title="说明">?</button>
+    <button type="button" id="wb-compact-btn" data-cmd="compact" title="一键紧凑排版：缩短卡片间距、标题间距（再点恢复）">📐 紧凑</button>
     <span class="wb-sep"></span>
     <select id="wb-fs" title="字号">
       <option>18</option><option>20</option><option>22</option><option>24</option>
@@ -2783,8 +2807,12 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     else if (cmd === 'redo') exec('redo');
     else if (cmd === 'clear') {
       if (confirm('⚠️ 确定要清空当前预览里的所有内容吗？')) doc.innerHTML = '<h1>新文档</h1><p>在这里开始输入内容...</p>';
+    } else if (cmd === 'compact') {
+      var on = doc.classList.toggle('wb-compact');
+      b.classList.toggle('wb-on', on);
+      b.textContent = on ? '📐 恢复间距' : '📐 紧凑';
     } else if (cmd === 'help') {
-      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 改文字颜色，🎨 改荧光标记颜色；\\n3. 字号、行距调整整篇文档；\\n4. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
+      alert('使用说明：\\n1. 先选中文字，再点 B（加粗）/ 🖍（荧光）/ 对齐按钮；\\n2. 🅰 改文字颜色，🎨 改荧光标记颜色；\\n3. 字号、行距调整整篇文档；\\n4. 📐 紧凑：一键缩短卡片间距、标题间距（再点恢复）；\\n5. 改好后点「✅ 保存并返回」下载编辑后的 HTML。');
     }
   });
 
