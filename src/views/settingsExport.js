@@ -2422,7 +2422,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 }
 
 // ============ 抽离的公共函数：生成打印版 HTML ============
-async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName = null) {
+async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName = null, exportOutlines = []) {
   let htmlContent = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${fileNamePrefix} - 打印版</title><style>
     body { font-family: 'PingFang SC', 'Microsoft YaHei', 'SimHei', sans-serif; line-height: 1.6; color: #000; max-width: 900px; margin: 0 auto; padding: 20px; }
     h1 { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; }
