@@ -110,13 +110,19 @@ export function missingLibMsg(winName) {
 // 第二个源是 jsdelivr 的 testingcf 节点，仅当 worker 级失败时换源重试一次。
 // 首选「同源自托管」：整站既然能从当前域名打开，说明这个源一定可达；
 // 手机/平板不再受 jsdelivr、cdnjs 等在移动网络下被墙/超时的影响。
-// 只有自托管资源缺失或个别老设备不支持 SIMD 时，才依次回落到下面的公共镜像。
+// core 目录同时放了 tesseract-core-simd-lstm.wasm.js 和 tesseract-core-lstm.wasm.js：
+// tesseract 会按设备是否支持 WASM SIMD 自动挑一个，老设备不支持 SIMD 时也有本地内核可用。
+// 只有自托管资源缺失时，才依次回落到下面的公共镜像。
+// 同源源放两次：本地半途网络抖动（比如下到一半连接断了）时先重试一次同源，
+// 而不是立刻切到在国内多半不通的公共 CDN 空等超时。
+const OCR_LOCAL_SOURCE = {
+  workerPath: vendorUrl('ocr-assets/tesseract/worker.min.js'),
+  corePath: vendorUrl('ocr-assets/tesseract/core'),
+  langPath: vendorUrl('ocr-assets/tesseract/lang'),
+};
 const OCR_SOURCES = [
-  {
-    workerPath: vendorUrl('ocr-assets/tesseract/worker.min.js'),
-    corePath: vendorUrl('ocr-assets/tesseract/core'),
-    langPath: vendorUrl('ocr-assets/tesseract/lang'),
-  },
+  OCR_LOCAL_SOURCE,
+  OCR_LOCAL_SOURCE,
   {
     workerPath: 'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/worker.min.js',
     corePath: 'https://registry.npmmirror.com/tesseract.js-core/5.1.1/files',
@@ -131,7 +137,8 @@ const OCR_SOURCES = [
 
 // 平板/手机弱网下 worker 初始化或识别可能无限等待（fetch 挂起不会报错），必须加兜底超时，
 // 否则「识别中」提示一直挂着，整条 OCR 队列也会被卡死，后续再点也没反应。
-const OCR_WORKER_INIT_TIMEOUT = 60000;
+// 建 worker 的超时按「无进展」计：有进度（下载内核/语言包）就重新计时，避免慢网下 4.7MB 语言包还没下完就被误判超时。
+const OCR_WORKER_INIT_TIMEOUT = 30000;
 const OCR_RECOGNIZE_TIMEOUT = 90000;
 const OCR_ONESHOT_TIMEOUT = 120000;
 
@@ -141,6 +148,27 @@ function withTimeout(promise, ms, message) {
     timer = setTimeout(() => reject(new Error(message)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+/** 空闲超时：每次 touch() 重新计时，超过 ms 没有任何进展才 reject */
+function withIdleTimeout(promise, ms, message) {
+  let timer = null;
+  let settled = false;
+  let rejectTimeout = null;
+  const timeoutPromise = new Promise((_, reject) => { rejectTimeout = reject; });
+  const touch = () => {
+    if (settled) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { if (!settled) rejectTimeout(new Error(message)); }, ms);
+  };
+  touch();
+  return {
+    touch,
+    promise: Promise.race([promise, timeoutPromise]).finally(() => {
+      settled = true;
+      if (timer) clearTimeout(timer);
+    }),
+  };
 }
 
 /** tesseract 的 worker 报错 reject 的是一个字符串（event.message），必须兼容成可读文本 */
@@ -173,12 +201,21 @@ async function createOcrWorker(langs) {
     let rawPromise = null;
     let gotWorker = null;
     try {
+      let touchInit = () => { };
       rawPromise = window.Tesseract.createWorker(langs, 1, {
         ...src,
         // 用代理 logger，让排队中的每个任务都能拿到自己的进度回调
-        logger: (m) => { try { if (__ocrActiveLogger) __ocrActiveLogger(m); } catch (_) { } },
+        logger: (m) => {
+          try { touchInit(); } catch (_) { }
+          try { if (__ocrActiveLogger) __ocrActiveLogger(m); } catch (_) { }
+        },
+        // 必须传 errorHandler：tesseract.js v5 在 worker reject 时若无 errorHandler 会直接 throw，
+        // 变成未捕获异常（页面顶部弹「页面发生了一点小错误」），且会打断我们自己的错误处理流程
+        errorHandler: (e) => { try { console.warn('[OCR] worker 报错：', ocrErrText(e)); } catch (_) { } },
       });
-      const worker = await withTimeout(rawPromise, OCR_WORKER_INIT_TIMEOUT, `创建 OCR 引擎超时（${Math.round(OCR_WORKER_INIT_TIMEOUT / 1000)} 秒）`);
+      const timedInit = withIdleTimeout(rawPromise, OCR_WORKER_INIT_TIMEOUT, `创建 OCR 引擎超时（${Math.round(OCR_WORKER_INIT_TIMEOUT / 1000)} 秒无进展）`);
+      touchInit = timedInit.touch;
+      const worker = await timedInit.promise;
       gotWorker = worker;
       try {
         // 图片是我们自己 canvas 转出来的，没有 DPI 信息；显式给 300 DPI 避免 Tesseract 乱估分辨率影响准确率
@@ -310,6 +347,7 @@ export async function ocrRecognize(input, langs = 'chi_sim+eng', extraOptions = 
     try {
       const r = await withTimeout(window.Tesseract.recognize(input, langs, {
         ...src,
+        errorHandler: (e) => { try { console.warn('[OCR] worker 报错：', ocrErrText(e)); } catch (_) { } },
         ...extraOptions,             // logger 等原参数照旧透传（同名 key 以调用方为准）
       }), OCR_ONESHOT_TIMEOUT, `识别文字超时（${Math.round(OCR_ONESHOT_TIMEOUT / 1000)} 秒）`);
       return cleanOcrResult(r);
