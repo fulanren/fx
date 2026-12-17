@@ -8,6 +8,7 @@ import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richt
 import { THEMES, FONTS, getTheme, getFont, setTheme, setFont } from '../ui/theme.js';
 import { getStorageInfo, requestPersist, formatBytes, quotaHint, estimateRecordBytes, cacheStats } from '../utils/storageBudget.js';
 import * as localFolder from '../utils/localFolder.js';
+import { navigate } from '../router.js';
 
 
 // 设置页同时作为共享层；导出/导入入口通过动态 import 断开循环依赖。
@@ -199,9 +200,9 @@ export function renderSettings() {
   document.getElementById('page-title').textContent = '设置';
   document.getElementById('btn-back').classList.remove('hidden');
 
-  //每次离开设置页，自动刷新一次页面以更新顶栏
+  // 顶栏快捷按钮的改动在「保存并应用」时已自行刷新；返回时直接回首页，不能 reload 否则会一直停在设置页
   document.getElementById('btn-back').onclick = () => {
-    location.reload();
+    navigate('#/');
   };
 
   // ============ 1. 外观与侧边栏 ============
