@@ -2505,15 +2505,17 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     @media print { body { padding: 0; max-width: 100%; } }
 
     /* ===== 打印版内嵌编辑工具栏：打开 HTML 即可调整样式/颜色 ===== */
-    #wb-edit-bar { position: sticky; top: 0; z-index: 9999; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin: -20px -20px 16px; background: #eef6fb; border-bottom: 1px solid #cfe6f2; }
-    #wb-edit-bar button, #wb-edit-bar select { height: 26px; min-height: 26px; font-size: 12px; border: 1px solid #bcdcec; background: #fff; color: #2b6f92; border-radius: 6px; padding: 0 7px; cursor: pointer; }
+    #wb-edit-bar { position: sticky; top: 0; z-index: 9999; display: flex; flex-wrap: wrap; gap: 2px; align-items: center; padding: 3px 5px; margin: -20px -20px 16px; background: #eef6fb; border-bottom: 1px solid #cfe6f2; }
+    #wb-edit-bar button, #wb-edit-bar select { height: 20px; min-height: 20px; font-size: 11px; border: 1px solid #bcdcec; background: #fff; color: #2b6f92; border-radius: 4px; padding: 0 4px; cursor: pointer; }
     #wb-edit-bar button:hover { background: #dff0f9; }
     #wb-edit-bar .wb-danger { color: #d63031; border-color: #e6b8b8; }
-    #wb-edit-bar .wb-save { background: #69b7a5; color: #fff; border-color: #69b7a5; font-weight: 600; }
-    #wb-edit-bar .wb-sep { width: 1px; height: 18px; background: #cfe0ea; margin: 0 3px; }
-    #wb-edit-bar label { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: #2b6f92; }
-    #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
-    #wb-edit-bar input[type=number] { width: 46px; height: 26px; font-size: 12px; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; color: #2b6f92; padding: 0 4px; }
+    #wb-edit-bar .wb-save { background: #69b7a5; color: #fff; border-color: #69b7a5; font-weight: 600; padding: 0 6px; }
+    #wb-edit-bar .wb-sep { width: 1px; height: 14px; background: #cfe0ea; margin: 0 1px; }
+    #wb-edit-bar label { display: inline-flex; align-items: center; gap: 1px; font-size: 11px; color: #2b6f92; white-space: nowrap; }
+    #wb-edit-bar input[type=color] { width: 18px; height: 20px; padding: 0; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; cursor: pointer; }
+    #wb-edit-bar input[type=number] { width: 32px; height: 20px; font-size: 11px; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; color: #2b6f92; padding: 0 2px; }
+    #wb-edit-bar input[type=number]::-webkit-inner-spin-button, #wb-edit-bar input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    #wb-edit-bar input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     #wb-doc { outline: none; }
     /* 一键紧凑排版：间距由工具栏「紧凑度」(--wb-cgap，默认5px) 统一驱动，数字越小越紧 */
     #wb-doc.wb-compact .point { margin-bottom: var(--wb-cgap) !important; padding: calc(var(--wb-cgap) * 0.8) calc(var(--wb-cgap) * 1.2) !important; }
@@ -3003,27 +3005,7 @@ async function doQuickBackupExport(opts = {}) {
 }
 
 export async function quickBackup(opts = {}) {
-  const silent = !!(opts && opts.silent);
-  // 静默自动备份（定时提醒里点「立即备份」等）不弹预览，直接导出
-  if (silent) return doQuickBackupExport(opts);
-
-  // 主动点「一键备份」：先弹带工具栏+调色的预览编辑弹窗，确认后再真正备份
-  const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; } };
-  const pts = readJSON('kg_points').filter(p => !p.deletedAt).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
-  const tasks = readJSON('kg_tasks').filter(t => !t.deletedAt);
-  const taskName = (id) => { const t = tasks.find(x => x.id === id); return t ? t.name : '未分类'; };
-  const plainText = (s) => { try { const d = document.createElement('div'); d.innerHTML = s || ''; return d.textContent || ''; } catch (e) { return s || ''; } };
-  const sample = pts.slice(0, 12).map((p, i) => ({
-    title: i === 0 ? '复习资料 · 备份预览' : undefined,
-    folderName: i === 0 ? '📁 ' + taskName(p.taskId || p.chapterId) : undefined,
-    content: (i + 1) + '. ' + plainText(p.content),
-    explanation: plainText(p.explanation)
-  }));
-  const styles = Object.assign({ theme: 'macaron', density: 'normal', size: 'medium', color: '#5FA8C7' }, readJSON('kg_export_style_memory'));
-
-  showHtmlPreviewModal(styles, sample, async () => {
-    await doQuickBackupExport(opts);
-  });
-  return { ok: true, preview: true };
+  // 一键备份统一直接导出（静默/主动都不再弹预览编辑窗）
+  return doQuickBackupExport(opts);
 }
 
