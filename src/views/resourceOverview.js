@@ -6,6 +6,7 @@ import * as store from '../store.js';
 import { dbGet, dbPut, dbDelete, dbAll } from '../db.js';
 import { navigate } from '../router.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
+import { uuid } from '../utils/id.js';
 
 export async function renderResourceOverview() {
     const view = document.getElementById('view');
@@ -32,7 +33,7 @@ export async function renderResourceOverview() {
     // 章节层已废弃：直接读全量卡片，用 taskId 反查所属文件夹（支持无限嵌套路径）
     const tasks = store.getTasks();
     const taskMap = new Map(tasks.map(t => [t.id, t]));
-    const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]');
+    const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => p && !p.deletedAt);
 
     // 任务即文件夹：用 kg_tasks 的 parentId 向上拼出「任务名路径」作为文件夹层级（如 1/2）
     function buildTaskPathMap(taskList) {
@@ -56,6 +57,19 @@ export async function renderResourceOverview() {
 
     let lostCount = 0;
 
+    // 同一个文件 id 可能被同张卡片重复引用（imageIds 与 compositeImageIds 都含它、数组内重复），
+    // 或被多张卡片引用。列表按【文件 id】去重只显示一行，避免「勾一个却选中一堆」。
+    const seenFileKeys = new Set();
+    function pushFile(entry) {
+        // 同一文件被同文件夹的多张卡片重复引用只留一行；
+        // 但被不同文件夹的卡片引用时各留一行，否则筛选其它文件夹会一张都看不到。
+        const key = entry.type + ':' + entry.id + '|' + (entry.pointFolder || '') + '|' + ((entry.rec && entry.rec.group) || '');
+        if (seenFileKeys.has(key)) return false;
+        seenFileKeys.add(key);
+        allFiles.push(entry);
+        return true;
+    }
+
     function pickName(obj, fallback) {
         if (!obj) return fallback;
         return obj.name || obj.pdfName || obj.filename || obj.title || fallback;
@@ -69,31 +83,34 @@ export async function renderResourceOverview() {
         const pointFolder = taskPathMap.get(point.taskId) || '';
         const _startIdx = allFiles.length;
 
-        [...(point.imageIds || []), ...(point.compositeImageIds || [])].forEach(id => {
+        // 记录引用来源（img/composite/pdf），复制到其它文件夹时挂回对应数组
+        const imgRefs = [
+            ...(point.imageIds || []).map(id => ({ id, kind: 'img' })),
+            ...(point.compositeImageIds || []).map(id => ({ id, kind: 'composite' }))
+        ];
+        imgRefs.forEach(({ id, kind }) => {
             if (imgMap.has(id)) {
                 const rec = imgMap.get(id);
                 if (rec.type === 'pdf_placeholder') {
-                    allFiles.push({ type: 'pdf', id: rec.pdfId || id, rec: pdfMap.get(rec.pdfId) || { id: rec.pdfId || id, name: pickName(rec, rec.pdfId || id), blob: null }, taskName, chapterName, pointContent: point.content, pointId: point.id });
+                    pushFile({ type: 'pdf', id: rec.pdfId || id, rec: pdfMap.get(rec.pdfId) || { id: rec.pdfId || id, name: pickName(rec, rec.pdfId || id), blob: null }, taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: kind });
                 } else {
-                    allFiles.push({ type: 'img', id, rec, taskName, chapterName, pointContent: point.content, pointId: point.id });
+                    pushFile({ type: 'img', id, rec, taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: kind });
                 }
             } else {
                 const isPdfPh = typeof id === 'string' && id.indexOf('pdf_') === 0;
                 if (isPdfPh) {
-                    allFiles.push({ type: 'pdf', id, rec: { id, name: id, pdfName: id, blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id });
+                    if (pushFile({ type: 'pdf', id, rec: { id, name: id, pdfName: id, blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: kind })) lostCount++;
                 } else {
-                    allFiles.push({ type: 'img', id, rec: { id, name: '图片_' + String(id).slice(0, 6), blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id });
+                    if (pushFile({ type: 'img', id, rec: { id, name: '图片_' + String(id).slice(0, 6), blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: kind })) lostCount++;
                 }
-                lostCount++;
             }
         });
 
         (point.pdfFiles || []).forEach(pdf => {
             if (pdfMap.has(pdf.id)) {
-                allFiles.push({ type: 'pdf', id: pdf.id, rec: pdfMap.get(pdf.id), taskName, chapterName, pointContent: point.content, pointId: point.id });
+                pushFile({ type: 'pdf', id: pdf.id, rec: pdfMap.get(pdf.id), taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: 'pdf' });
             } else {
-                allFiles.push({ type: 'pdf', id: pdf.id, rec: { id: pdf.id, name: pickName(pdf, 'PDF_' + String(pdf.id).slice(0, 6)), pdfName: pickName(pdf, 'PDF'), blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id });
-                lostCount++;
+                if (pushFile({ type: 'pdf', id: pdf.id, rec: { id: pdf.id, name: pickName(pdf, 'PDF_' + String(pdf.id).slice(0, 6)), pdfName: pickName(pdf, 'PDF'), blob: null, lost: true }, taskName, chapterName, pointContent: point.content, pointId: point.id, pointFolder, refKind: 'pdf' })) lostCount++;
             }
         });
         // 维度B：卡片内文件夹 = 图片/PDF 自身的 group（批量移动写入，目前多未赋值）
@@ -118,7 +135,7 @@ export async function renderResourceOverview() {
     }
 
     // ================= 2. 顶部工具栏 =================
-    const topBar = el('div', { style: { padding: '12px 16px', background: 'var(--card)', borderBottom: '1px solid rgba(0,0,0,.05)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', position: 'sticky', top: '0', zIndex: '10' } });
+    const topBar = el('div', { style: { padding: '10px 16px', background: 'var(--card)', borderBottom: '2px solid #8ECAE6', boxShadow: '0 1px 0 rgba(142,202,230,.25)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', position: 'sticky', top: '0', zIndex: '10' } });
     view.appendChild(topBar);
 
     const searchInput = el('input', {
@@ -148,8 +165,9 @@ export async function renderResourceOverview() {
     // groupDim: 'file' = 图片/PDF 自身所属文件夹; 'point' = 卡片(知识点)所属文件夹
     let groupDim = 'point';   // 'point'=按所属卡片的文件夹；'file'=按卡片内(图片/PDF)的文件夹
     let currentGroupFilter = 'all';
-    let folderById = new Map();       // taskId -> 树节点
-    let folderIdByPath = new Map();  // 任务名路径 -> 首个匹配 taskId（仅供维度B兜底）
+    let folderById = new Map();       // namePath -> 树节点（同路径合并后代表节点）
+    let folderIdByPath = new Map();  // namePath -> 首个匹配 taskId（兼容旧调用）
+    const collapsedFolders = new Set(); // 下拉里被折叠的文件夹 namePath
 
     function groupOf(f) {
         return (groupDim === 'point' ? f.pointFolder : f.fileGroup) || '';
@@ -161,33 +179,130 @@ export async function renderResourceOverview() {
         return !!g && (g === sel || g.startsWith(sel + '/'));
     }
 
-    const groupSelect = el('select', {
-        style: { padding: '6px 12px', borderRadius: '20px', border: '1px solid rgba(0,0,0,.1)', fontSize: '13px', outline: 'none', background: 'var(--bg)', maxWidth: '200px' },
-        onChange: (e) => { currentGroupFilter = e.target.value; renderContent(); }
+    // 文件夹筛选：同名合并成一个节点，点开后再选具体是哪一条完整路径
+    const groupBox = el('div', { style: { position: 'relative' } });
+    const groupBtn = el('button', {
+        class: 'btn btn-sm btn-ghost',
+        style: { display: 'flex', alignItems: 'center', gap: '6px', maxWidth: '220px' },
+        title: '选择文件夹筛选'
     });
+    const groupBtnText = el('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: '📁 全部文件夹' });
+    groupBtn.appendChild(groupBtnText);
+    groupBtn.appendChild(el('span', { text: '▾', style: { flexShrink: '0', fontSize: '10px' } }));
+    const groupPanel = el('div', {
+        style: { display: 'none', position: 'absolute', top: '100%', left: '0', marginTop: '4px', minWidth: '270px', maxWidth: '380px', maxHeight: '340px', overflowY: 'auto', background: 'var(--card)', border: '1px solid rgba(0,0,0,.12)', borderRadius: '10px', boxShadow: '0 6px 18px rgba(0,0,0,.14)', zIndex: '50', padding: '6px' }
+    });
+    groupBox.appendChild(groupBtn);
+    groupBox.appendChild(groupPanel);
+
+    function closeGroupPanel() { groupPanel.style.display = 'none'; }
+    groupBtn.onclick = (e) => {
+        e.stopPropagation();
+        groupPanel.style.display = (groupPanel.style.display === 'none') ? 'block' : 'none';
+    };
+    document.addEventListener('click', (e) => { if (!groupBox.contains(e.target)) closeGroupPanel(); });
+
+    function panelItem(text, title, active, onClick, extraStyle) {
+        return el('div', {
+            title: title || text,
+            style: Object.assign({
+                display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                background: active ? 'rgba(37,99,235,.1)' : 'transparent',
+                color: active ? 'var(--primary-dark)' : 'var(--text-1)',
+                fontWeight: active ? '600' : '400'
+            }, extraStyle || {}),
+            text,
+            onClick
+        });
+    }
+    function updateGroupBtn() {
+        let txt;
+        if (currentGroupFilter === 'all') txt = '📁 全部文件夹';
+        else if (currentGroupFilter === 'none') txt = '🗂 未归属';
+        else {
+            const node = folderById.get(currentGroupFilter);
+            txt = node ? ('📁 ' + node.namePath) : '📁 全部文件夹';
+        }
+        groupBtnText.textContent = txt;
+        groupBtn.title = txt;
+    }
+    function applyGroupFilter(key) {
+        currentGroupFilter = key;
+        closeGroupPanel();
+        updateGroupBtn();
+        renderContent();
+    }
     function refreshGroupSelect() {
-        // 直接用 kg_tasks + parentId 建完整文件夹树，跟侧边栏一样：
-        // 凡是任务(文件夹)都出现在下拉里，哪怕它下面暂时没有附件；靠 depth 缩进 + 任务名展示层级。
         const tree = buildTaskFolderTree();
-        clear(groupSelect);
-        groupSelect.appendChild(el('option', { value: 'all', text: groupDim === 'point' ? '📁 全部卡片文件夹' : '📁 全部文件文件夹' }));
-        groupSelect.appendChild(el('option', { value: 'none', text: groupDim === 'point' ? '🗂 无任务归属' : '🗂 未分组文件' }));
+        clear(groupPanel);
         folderById = new Map();
         folderIdByPath = new Map();
+
+        // 按「名路径」组装成真正的层级树：父路径 → 子路径嵌套；同一路径重复项合并
+        const nodeByPath = new Map();
+        const roots = [];
         tree.forEach(n => {
-            folderById.set(n.id, n);
-            if (!folderIdByPath.has(n.namePath)) folderIdByPath.set(n.namePath, n.id);
-            const indent = '\u00A0'.repeat(n.depth * 2);
-            const icon = n.hasChildren ? '📂' : '📄';
-            groupSelect.appendChild(el('option', { value: n.id, text: indent + icon + ' ' + n.name }));
+            const key = n.namePath || n.id;
+            folderById.set(key, n);
+            if (!folderIdByPath.has(key)) folderIdByPath.set(key, n.id);
+            if (nodeByPath.has(key)) return;
+            const node = { name: n.name, namePath: key, children: [] };
+            const parts = key.split('/');
+            const parentPath = parts.slice(0, -1).join('/');
+            const parent = parentPath ? nodeByPath.get(parentPath) : null;
+            if (parent) parent.children.push(node); else roots.push(node);
+            nodeByPath.set(key, node);
         });
-        groupSelect.value = currentGroupFilter;
+
+        // 当前筛选路径上的各级祖先自动展开
+        if (currentGroupFilter && currentGroupFilter !== 'all' && currentGroupFilter !== 'none') {
+            const parts = currentGroupFilter.split('/');
+            for (let i = 1; i < parts.length; i++) collapsedFolders.delete(parts.slice(0, i).join('/'));
+        }
+
+        groupPanel.appendChild(panelItem('📁 全部文件夹', '', currentGroupFilter === 'all', () => applyGroupFilter('all')));
+        groupPanel.appendChild(panelItem('🗂 未归属', '', currentGroupFilter === 'none', () => applyGroupFilter('none')));
+        groupPanel.appendChild(el('div', { style: { height: '1px', background: 'rgba(0,0,0,.08)', margin: '5px 2px' } }));
+
+        roots.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN', { numeric: true }));
+        const walk = (node, depth) => {
+            const hasKids = node.children.length > 0;
+            const collapsed = hasKids && collapsedFolders.has(node.namePath);
+            const active = currentGroupFilter === node.namePath;
+            const row = el('div', {
+                title: node.namePath,
+                style: { display: 'flex', alignItems: 'center', gap: '4px', padding: '5px 8px', paddingLeft: (8 + depth * 14) + 'px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', background: active ? 'rgba(37,99,235,.1)' : 'transparent' },
+                onClick: () => applyGroupFilter(node.namePath)
+            });
+            if (hasKids) {
+                row.appendChild(el('span', {
+                    text: collapsed ? '▸' : '▾',
+                    style: { flexShrink: '0', fontSize: '10px', width: '12px', textAlign: 'center', color: 'var(--text-2)' },
+                    onClick: (e) => {
+                        e.stopPropagation();
+                        if (collapsedFolders.has(node.namePath)) collapsedFolders.delete(node.namePath);
+                        else collapsedFolders.add(node.namePath);
+                        refreshGroupSelect();
+                    }
+                }));
+            } else {
+                row.appendChild(el('span', { text: '', style: { width: '12px', flexShrink: '0' } }));
+            }
+            row.appendChild(el('span', {
+                text: (hasKids ? '📂 ' : '📁 ') + node.name,
+                style: { overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: active ? '600' : '400', color: active ? 'var(--primary-dark)' : 'var(--text-1)' }
+            }));
+            groupPanel.appendChild(row);
+            if (hasKids && !collapsed) node.children.forEach(c => walk(c, depth + 1));
+        };
+        roots.forEach(r => walk(r, 0));
+        updateGroupBtn();
     }
     const dimToggle = el('button', {
-        class: 'btn btn-sm btn-ghost', text: '🃏 按卡片文件夹', title: '点击切换：按所属卡片的文件夹 ⇄ 按卡片内文件(图片/PDF)的文件夹',
+        class: 'btn btn-sm btn-ghost', text: '🃏 按卡片夹', title: '点击切换：按所属卡片的文件夹 ⇄ 按卡片内文件(图片/PDF)的文件夹',
         onClick: () => {
             groupDim = groupDim === 'point' ? 'file' : 'point';
-            dimToggle.textContent = groupDim === 'point' ? '🃏 按卡片文件夹' : '📁 按文件文件夹';
+            dimToggle.textContent = groupDim === 'point' ? '🃏 按卡片夹' : '📁 按文件夹';
             currentGroupFilter = 'all';
             refreshGroupSelect();
             renderContent();
@@ -195,7 +310,7 @@ export async function renderResourceOverview() {
     });
     refreshGroupSelect();
     topBar.appendChild(dimToggle);
-    topBar.appendChild(groupSelect);
+    topBar.appendChild(groupBox);
     const exportBtns = el('div', { style: { display: 'flex', gap: '4px' } }, [
         el('button', { class: 'btn btn-sm btn-ghost', text: '⬇ JSON', title: '导出当前总览为 JSON', onClick: exportJSON }),
         el('button', { class: 'btn btn-sm btn-ghost', text: '⬇ CSV', title: '导出当前总览为 CSV', onClick: exportCSV })
@@ -337,12 +452,9 @@ export async function renderResourceOverview() {
                 if (nid) node = folderById.get(nid);
             }
             if (node) {
-                if (groupDim === 'point') {
-                    const ids = collectTaskIdsWithDescendants(node.id);
-                    filtered = filtered.filter(f => ids.has(f.taskId));
-                } else {
-                    filtered = filtered.filter(f => inFolder(f.fileGroup, node.namePath));
-                }
+                // 统一按名路径匹配：pointFolder / fileGroup 都是名路径，
+                // 选一个节点即命中该路径及其所有子路径（含同名文件夹），与下拉去重口径一致。
+                filtered = filtered.filter(f => inFolder(groupOf(f), node.namePath));
             }
         }
 
@@ -408,10 +520,10 @@ export async function renderResourceOverview() {
             String(a.path).localeCompare(String(b.path), 'zh-CN', { numeric: true }));
 
         sorted.forEach(group => {
-            const section = el('div', { class: 'card', style: { marginBottom: '16px', padding: '16px' } });
-            section.appendChild(el('h3', { style: { color: 'var(--primary-dark)', marginBottom: '12px', fontSize: '15px' }, text: '📁 ' + group.path }));
+            const section = el('div', { class: 'card', style: { marginBottom: '10px', padding: '10px' } });
+            section.appendChild(el('h3', { style: { color: 'var(--primary-dark)', marginBottom: '7px', fontSize: '13px' }, text: '📁 ' + group.path }));
 
-            const grid = el('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } });
+            const grid = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } });
             group.items.forEach(item => grid.appendChild(createFileCard(item)));
             section.appendChild(grid);
             contentWrap.appendChild(section);
@@ -424,36 +536,44 @@ export async function renderResourceOverview() {
         navigate('#/folder/' + item.taskId);
     }
     // 按文件夹筛选（dim: 'point' 卡片文件夹 / 'file' 卡片内文件文件夹）
+    // 下拉 value 统一为名路径；入参 target 在维度A可能是 taskId，维度B是名路径。
     function filterByGroup(target, dim) {
         if (dim) groupDim = dim;
-        if (dimToggle) dimToggle.textContent = groupDim === 'point' ? '🃏 按卡片文件夹' : '📁 按文件文件夹';
-        let id = 'all';
+        if (dimToggle) dimToggle.textContent = groupDim === 'point' ? '🃏 按卡片夹' : '📁 按文件夹';
+        let key = 'all';
         if (groupDim === 'point') {
-            id = folderById.has(target) ? target : 'all';
+            if (!target) key = 'none';
+            else {
+                // taskId → 名路径（若传入的已是名路径则直接用）
+                key = taskPathMap.get(target) || target;
+                if (!folderById.has(key)) key = 'all';
+            }
         } else {
-            if (!target) id = 'none';
-            else id = folderIdByPath.get(target) || 'none';
+            if (!target) key = 'none';
+            else key = folderById.has(target) ? target : 'none';
         }
-        currentGroupFilter = id;
+        currentGroupFilter = key;
         refreshGroupSelect();
         renderContent();
-        const shown = (id !== 'all' && folderById.get(id)) ? folderById.get(id).name : (target || '未分组');
+        const shown = (key !== 'all' && folderById.get(key)) ? folderById.get(key).name : (target || '未分组');
         toastSuccess('已按' + (groupDim === 'point' ? '所属卡片' : '卡片内文件') + '文件夹筛选：' + shown);
     }
 
-    // 渲染扁平列表视图
+    // 渲染扁平列表视图（紧凑：无行间隙、最小留白）
     function renderFlatView(data) {
-        const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+        const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '0', background: 'var(--card)', borderRadius: '8px', overflow: 'hidden', border: '1px solid rgba(0,0,0,.06)' } });
 
-        data.forEach(item => {
+        data.forEach((item, rowIdx) => {
             const row = el('div', {
-                style: { display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', background: 'var(--card)', borderRadius: '8px', border: '1px solid rgba(0,0,0,.05)', cursor: 'pointer' },
+                style: { display: 'flex', alignItems: 'center', gap: '7px', padding: '3px 9px', minHeight: '28px', background: 'var(--card)', borderBottom: rowIdx === data.length - 1 ? 'none' : '1px solid rgba(0,0,0,.05)', cursor: 'pointer' },
                 onClick: () => handleItemClick(item)
             });
 
             if (isMulti) {
                 row.appendChild(el('input', {
-                    type: 'checkbox', checked: selectedIds.has(item.id), onChange: (e) => {
+                    type: 'checkbox', checked: selectedIds.has(item.id), style: { margin: '0', flexShrink: '0' },
+                    onClick: (e) => e.stopPropagation(),
+                    onChange: (e) => {
                         e.stopPropagation();
                         if (e.target.checked) selectedIds.add(item.id); else selectedIds.delete(item.id);
                         updateBatchBar();
@@ -462,7 +582,7 @@ export async function renderResourceOverview() {
             }
 
             //判断类型，分别获取缩略图
-            const thumbBox = el('div', { style: { width: '20px', height: '25px', borderRadius: '4px', overflow: 'hidden', background: '#eee', flexShrink: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid rgba(0,0,0,.08)' } });
+            const thumbBox = el('div', { style: { width: '17px', height: '21px', borderRadius: '3px', overflow: 'hidden', background: '#eee', flexShrink: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid rgba(0,0,0,.08)' } });
 
             if (item.type === 'pdf') {
                 thumbBox.style.background = '#FFF0F0';
@@ -472,7 +592,7 @@ export async function renderResourceOverview() {
                     thumbBox.appendChild(el('img', { src: item.rec.coverUrl, style: { width: '100%', height: '100%', objectFit: 'cover' } }));
                 } else {
                     // 没有封面，先显示图标
-                    thumbBox.appendChild(el('span', { style: { fontSize: '12px' }, text: '📄' }));
+                    thumbBox.appendChild(el('span', { style: { fontSize: '10px' }, text: '📄' }));
 
                     //在后台悄悄生成第一页的缩略图
                     if (item.rec.blob) {
@@ -505,7 +625,7 @@ export async function renderResourceOverview() {
                     const url = URL.createObjectURL(blob);
                     thumbBox.appendChild(el('img', { src: url, style: { width: '100%', height: '100%', objectFit: 'cover' }, onLoad: () => URL.revokeObjectURL(url) }));
                 } else {
-                    thumbBox.appendChild(el('span', { style: { fontSize: '12px' }, text: '🖼' }));
+                    thumbBox.appendChild(el('span', { style: { fontSize: '10px' }, text: '🖼' }));
                 }
             }
 
@@ -514,18 +634,18 @@ export async function renderResourceOverview() {
             //修复文件名显示，PDF 用 pdfName，图片用 name
             const displayName = item.type === 'pdf' ? (item.rec.name || '未命名 PDF') : (item.rec.name || '未命名图片');
 
-            row.appendChild(el('span', { style: { flex: '1', fontSize: '13px', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: displayName }));
+            row.appendChild(el('span', { style: { flex: '1', fontSize: '12px', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: '1.25' }, text: displayName }));
             // —— 右侧归属区：所属卡片（点击跳转）+ 所属文件夹（点击筛选） ——
             row.appendChild(el('span', {
                 title: '所属卡片：' + (item.pointContent || '(空卡片)') + '\n点击打开该卡片所在的真实文件夹页',
-                style: { fontSize: '11px', padding: '2px 6px', background: '#EAF1FF', borderRadius: '4px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', cursor: 'pointer', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', border: '1px solid rgba(37,99,235,.15)', flexShrink: '0' },
+                style: { fontSize: '10px', padding: '1px 5px', background: '#EAF1FF', borderRadius: '4px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', cursor: 'pointer', maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis', border: '1px solid rgba(37,99,235,.15)', flexShrink: '0', lineHeight: '1.4' },
                 text: '🃏 ' + (item.pointContent || '卡片').toString().slice(0, 10),
                 onClick: (e) => { e.stopPropagation(); goToPointFolder(item); }
             }));
             if (item.fileGroup) {
                 row.appendChild(el('span', {
                     title: '卡片内文件夹（图片/PDF 自身分组）：' + item.fileGroup + '\n点击按【卡片内文件】筛选',
-                    style: { fontSize: '11px', padding: '2px 6px', background: 'var(--bg)', borderRadius: '4px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', cursor: 'pointer', flexShrink: '0' },
+                    style: { fontSize: '10px', padding: '1px 5px', background: 'var(--bg)', borderRadius: '4px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', cursor: 'pointer', flexShrink: '0', lineHeight: '1.4' },
                     text: `🗂 ${item.fileGroup}`,
                     onClick: (e) => { e.stopPropagation(); filterByGroup(item.fileGroup, 'file'); }
                 }));
@@ -535,11 +655,11 @@ export async function renderResourceOverview() {
                 const fp = item.pointFolder || '';
                 row.appendChild(el('span', {
                     title: '所属卡片文件夹（按任务层级）：' + (fp || '未归属') + '\n点击按【所属卡片文件夹】筛选',
-                    style: { fontSize: '11px', padding: '2px 6px', background: fp ? '#F1E8FF' : '#f0f0f0', borderRadius: '4px', color: fp ? '#6B3FB0' : '#888', whiteSpace: 'nowrap', cursor: 'pointer', flexShrink: '0' },
+                    style: { fontSize: '10px', padding: '1px 5px', background: fp ? '#F1E8FF' : '#f0f0f0', borderRadius: '4px', color: fp ? '#6B3FB0' : '#888', whiteSpace: 'nowrap', cursor: 'pointer', flexShrink: '0', lineHeight: '1.4' },
                     text: '📁 ' + (fp || '未归属'),
                     onClick: (ev) => {
                         ev.stopPropagation();
-                        if (fp && folderById.has(item.taskId)) filterByGroup(item.taskId, 'point');
+                        if (fp) filterByGroup(item.taskId, 'point');
                         else { currentGroupFilter = 'none'; refreshGroupSelect(); renderContent(); }
                     }
                 }));
@@ -565,7 +685,9 @@ export async function renderResourceOverview() {
 
         if (isMulti) {
             card.appendChild(el('input', {
-                type: 'checkbox', checked: selectedIds.has(item.id), style: { position: 'absolute', top: '4px', left: '4px', zIndex: '2' }, onChange: (e) => {
+                type: 'checkbox', checked: selectedIds.has(item.id), style: { position: 'absolute', top: '4px', left: '4px', zIndex: '2' },
+                onClick: (e) => e.stopPropagation(),
+                onChange: (e) => {
                     e.stopPropagation();
                     if (e.target.checked) selectedIds.add(item.id); else selectedIds.delete(item.id);
                     card.style.border = e.target.checked ? '3px solid var(--primary)' : '1px solid rgba(0,0,0,.05)';
@@ -660,6 +782,137 @@ export async function renderResourceOverview() {
         document.body.appendChild(mask);
     }
 
+    // ===== 批量「移动 / 复制到」弹窗（同一套目标文件夹选择器） =====
+    function openMoveCopyDialog(mode) {
+        const isCopy = mode === 'copy';
+        const getFolders = () => JSON.parse(localStorage.getItem('kg_all_folders') || '[]');
+        let folders = getFolders();
+
+        const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
+            el('h3', { text: (isCopy ? '复制 ' : '移动 ') + selectedIds.size + ' 个文件' }),
+            el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: isCopy ? '请选择要复制到的目标文件夹：' : '请选择要移动到的目标文件夹：' }),
+        ]);
+        mask.appendChild(box);
+
+        const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '250px', overflowY: 'auto', marginBottom: '16px' } });
+
+        async function moveFilesTo(targetGroup) {
+            toastSuccess('正在移动...');
+            for (const id of Array.from(selectedIds)) {
+                const item = allFiles.find(f => f.id === id);
+                const storeName = item && item.type === 'pdf' ? 'pdfs' : 'images';
+                const rec = await dbGet(storeName, id);
+                if (rec) {
+                    if (targetGroup) rec.group = targetGroup;
+                    else delete rec.group;
+                    await dbPut(storeName, rec);
+                }
+            }
+            toastSuccess('移动成功');
+            selectedIds.clear();
+            isMulti = false;
+            renderResourceOverview();
+        }
+
+        async function copyFilesTo(targetGroup) {
+            toastSuccess('正在复制...');
+            for (const id of Array.from(selectedIds)) {
+                const item = allFiles.find(f => f.id === id);
+                if (!item) continue;
+                const pt = item.pointId ? store.getPoint(item.pointId) : null;
+                if (item.type === 'img') {
+                    const rec = await dbGet('images', id);
+                    if (!rec) continue;
+                    const newId = uuid();
+                    const copy = { ...rec, id: newId, createdAt: new Date().toISOString() };
+                    if (targetGroup) copy.group = targetGroup; else delete copy.group;
+                    await dbPut('images', copy);
+                    if (pt) {
+                        if (item.refKind === 'composite') {
+                            const arr = Array.isArray(pt.compositeImageIds) ? pt.compositeImageIds.slice() : [];
+                            arr.push(newId);
+                            store.updatePoint(pt.id, { compositeImageIds: arr });
+                        } else {
+                            const arr = Array.isArray(pt.imageIds) ? pt.imageIds.slice() : [];
+                            arr.push(newId);
+                            store.updatePoint(pt.id, { imageIds: arr });
+                        }
+                    }
+                } else if (item.type === 'pdf') {
+                    const rec = await dbGet('pdfs', id);
+                    if (!rec) continue;
+                    const newId = uuid();
+                    const copy = { ...rec, id: newId, createdAt: new Date().toISOString() };
+                    if (targetGroup) copy.group = targetGroup; else delete copy.group;
+                    await dbPut('pdfs', copy);
+                    if (pt) {
+                        const oldEntry = (pt.pdfFiles || []).find(pf => (pf.id || pf.pdfId) === id) || {};
+                        const arr = Array.isArray(pt.pdfFiles) ? pt.pdfFiles.slice() : [];
+                        arr.push(Object.assign({}, oldEntry, { id: newId, name: oldEntry.name || item.rec.name || 'PDF' }));
+                        store.updatePoint(pt.id, { pdfFiles: arr });
+                    }
+                }
+            }
+            toastSuccess('复制成功');
+            selectedIds.clear();
+            isMulti = false;
+            renderResourceOverview();
+        }
+
+        function renderFolders() {
+            list.innerHTML = '';
+            list.appendChild(el('div', {
+                style: { padding: '8px 10px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '13px', fontWeight: '600' },
+                text: isCopy ? '📄 未分组（不放入文件夹）' : '📄 移出文件夹 (未分组)',
+                onClick: async () => {
+                    if (isCopy) await copyFilesTo(null); else await moveFilesTo(null);
+                    mask.remove();
+                }
+            }));
+            if (folders.length === 0) {
+                list.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '10px' }, text: '暂无其他文件夹' }));
+            } else {
+                [...folders].sort((a, b) => a.split('/').join('\u0000').localeCompare(b.split('/').join('\u0000'))).forEach(f => {
+                    const lv = (f.match(/\//g) || []).length;
+                    const leaf = f.split('/').pop();
+                    list.appendChild(el('div', {
+                        title: f,
+                        style: { padding: '8px 10px', paddingLeft: (10 + lv * 16) + 'px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '13px' },
+                        text: (lv ? '　'.repeat(lv) : '') + '📁 ' + leaf,
+                        onClick: async () => {
+                            if (isCopy) await copyFilesTo(f); else await moveFilesTo(f);
+                            mask.remove();
+                        }
+                    }));
+                });
+            }
+        }
+
+        renderFolders();
+        box.appendChild(list);
+
+        box.appendChild(el('div', { class: 'confirm-actions', style: { justifyContent: 'space-between' } }, [
+            el('button', {
+                class: 'btn btn-primary', text: isCopy ? '📁+ 新建文件夹并复制' : '📁+ 新建文件夹并移入',
+                onClick: async () => {
+                    const newName = prompt('输入新文件夹名称：');
+                    if (!newName || !newName.trim()) return;
+                    const finalName = newName.trim();
+                    if (!folders.includes(finalName)) {
+                        folders.push(finalName);
+                        localStorage.setItem('kg_all_folders', JSON.stringify(folders));
+                    }
+                    if (isCopy) await copyFilesTo(finalName); else await moveFilesTo(finalName);
+                    mask.remove();
+                }
+            }),
+            el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
+        ]));
+
+        document.body.appendChild(mask);
+    }
+
     function updateBatchBar() {
         if (isMulti && selectedIds.size > 0) {
             batchBar.style.display = 'flex';
@@ -669,102 +922,29 @@ export async function renderResourceOverview() {
             // 批量移动到文件夹
             batchBar.appendChild(el('button', {
                 class: 'btn btn-sm btn-primary', text: '📁 移动到...',
-                onClick: () => {
-                    const getFolders = () => JSON.parse(localStorage.getItem('kg_all_folders') || '[]');
-                    const folders = getFolders();
-
-                    const mask = el('div', { class: 'confirm-mask', style: { zIndex: 99999 } });
-                    const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '360px', display: 'flex', flexDirection: 'column' } }, [
-                        el('h3', { text: `移动 ${selectedIds.size} 个文件` }),
-                        el('p', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '请选择要移动到的目标文件夹：' }),
-                    ]);
-                    mask.appendChild(box);
-
-                    const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '250px', overflowY: 'auto', marginBottom: '16px' } });
-
-                    function renderFolders() {
-                        list.innerHTML = '';
-                        list.appendChild(el('div', {
-                            style: { padding: '10px 12px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '14px', fontWeight: '600' },
-                            text: '📄 移出文件夹 (未分组)',
-                            onClick: async () => {
-                                await moveFilesTo(null);
-                                mask.remove();
-                            }
-                        }));
-
-                        if (folders.length === 0) {
-                            list.appendChild(el('div', { style: { fontSize: '13px', color: 'var(--text-2)', textAlign: 'center', padding: '12px' }, text: '暂无其他文件夹' }));
-                        } else {
-                            folders.forEach(f => {
-                                list.appendChild(el('div', {
-                                    style: { padding: '10px 12px', background: 'var(--bg)', borderRadius: '8px', cursor: 'pointer', border: '1px solid rgba(0,0,0,.05)', fontSize: '14px' },
-                                    text: `📁 ${f}`,
-                                    onClick: async () => {
-                                        await moveFilesTo(f);
-                                        mask.remove();
-                                    }
-                                }));
-                            });
-                        }
-                    }
-
-                    async function moveFilesTo(targetGroup) {
-                        toastSuccess('正在移动...');
-                        const selectedArray = Array.from(selectedIds);
-                        for (const id of selectedArray) {
-                            const rec = await dbGet('images', id);
-                            if (rec) {
-                                if (targetGroup) rec.group = targetGroup;
-                                else delete rec.group;
-                                await dbPut('images', rec);
-                            }
-                        }
-                        toastSuccess('移动成功');
-                        selectedIds.clear();
-                        isMulti = false;
-                        renderResourceOverview();
-                    }
-
-                    renderFolders();
-                    box.appendChild(list);
-
-                    box.appendChild(el('div', { class: 'confirm-actions', style: { justifyContent: 'space-between' } }, [
-                        el('button', {
-                            class: 'btn btn-primary', text: '📁+ 新建文件夹并移入',
-                            onClick: async () => {
-                                const newName = prompt('输入新文件夹名称：');
-                                if (!newName || !newName.trim()) return;
-                                const finalName = newName.trim();
-                                if (!folders.includes(finalName)) {
-                                    folders.push(finalName);
-                                    localStorage.setItem('kg_all_folders', JSON.stringify(folders));
-                                }
-                                await moveFilesTo(finalName);
-                                mask.remove();
-                            }
-                        }),
-                        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => mask.remove() })
-                    ]));
-
-                    document.body.appendChild(mask);
-                }
+                onClick: () => openMoveCopyDialog('move')
+            }));
+            // 批量复制到文件夹
+            batchBar.appendChild(el('button', {
+                class: 'btn btn-sm btn-primary', text: '📄 复制到...',
+                onClick: () => openMoveCopyDialog('copy')
             }));
             batchBar.appendChild(el('button', {
                 class: 'btn btn-sm btn-danger', text: '🗑 批量删除', onClick: async () => {
                     if (!confirm(`确定彻底删除选中的 ${selectedIds.size} 个文件吗？（不可恢复）`)) return;
                     toastSuccess('正在删除...');
-                    for (const id of selectedIds) {
+                    for (const id of Array.from(selectedIds)) {
                         await dbDelete('images', id);
                         await dbDelete('pdfs', id);
-                        const points = JSON.parse(localStorage.getItem('kg_points') || '[]');
-                        points.forEach(p => {
-                            if (p.imageIds) p.imageIds = p.imageIds.filter(i => i !== id);
-                            if (p.compositeImageIds) p.compositeImageIds = p.compositeImageIds.filter(i => i !== id);
-                            if (p.pdfFiles) p.pdfFiles = p.pdfFiles.filter(pf => pf.id !== id);
-                        });
-                        localStorage.setItem('kg_points', JSON.stringify(points));
                     }
+                    const killSet = new Set(selectedIds);
+                    store.getPoints().forEach(p => {
+                        const patch = {};
+                        if (Array.isArray(p.imageIds) && p.imageIds.some(i => killSet.has(i))) patch.imageIds = p.imageIds.filter(i => !killSet.has(i));
+                        if (Array.isArray(p.compositeImageIds) && p.compositeImageIds.some(i => killSet.has(i))) patch.compositeImageIds = p.compositeImageIds.filter(i => !killSet.has(i));
+                        if (Array.isArray(p.pdfFiles) && p.pdfFiles.some(pf => pf && killSet.has(pf.id))) patch.pdfFiles = p.pdfFiles.filter(pf => !(pf && killSet.has(pf.id)));
+                        if (Object.keys(patch).length) store.updatePoint(p.id, patch);
+                    });
                     toastSuccess('已删除');
                     selectedIds.clear(); isMulti = false;
                     multiBtn.className = 'btn btn-sm btn-ghost'; multiBtn.textContent = '☑ 多选';
@@ -783,6 +963,7 @@ export async function renderResourceOverview() {
 function buildTaskFolderTree() {
     let tasks = [];
     try { tasks = JSON.parse(localStorage.getItem('kg_tasks') || '[]'); } catch (e) { tasks = []; }
+    tasks = tasks.filter(t => t && !t.deletedAt);
 
     // 1. 建索引
     const map = new Map();

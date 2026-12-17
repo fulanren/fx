@@ -55,12 +55,14 @@ export async function runOCR(imageId) {
     };
 
     let text = '';
+    let data = {};
 
     try {
       // 走统一入口：内部固定了 worker / core / 语言包的国内可达镜像，
       // 直接 createWorker() 会用 jsdelivr 默认地址，国内多半 load 不起来。
       const result = await ocrRecognize(base64Image, 'chi_sim+eng');
-      text = ((result && result.data && result.data.text) || '').trim();
+      data = (result && result.data) || {};
+      text = (data.text || '').trim();
     } catch (err) {
       console.error('OCR 运行错误:', err);
       toastError('OCR 失败：' + ocrErrText(err));
@@ -72,6 +74,13 @@ export async function runOCR(imageId) {
     if (!text) {
       toastError('未识别到文字，图片可能是纯图形');
       return { id: imageId, text: '' };
+    }
+
+    // 纯图形（色块/照片）也会被 Tesseract 硬“认”出随机乱码，这里按置信度+字符构成过滤掉，避免把乱码插进正文
+    const qual = evaluateOcrQuality(data, text);
+    if (!qual.ok) {
+      console.warn('[OCR] 识别结果疑似乱码，已丢弃：', qual, text.slice(0, 80));
+      return { id: imageId, text: '', lowQuality: true };
     }
 
     await dbPut('ocr_cache', {
@@ -86,8 +95,39 @@ export async function runOCR(imageId) {
   }
 }
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
+/** 判断 OCR 结果是否可信，过滤纯图形/噪点被硬识别出的乱码 */
+function evaluateOcrQuality(data, text) {
+  const t = (text || '').trim();
+  if (t.length < 2) return { ok: false, reason: 'too-short' };
+
+  const confs = [];
+  const seen = new Set();
+  const walk = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > 6 || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) { node.forEach(n => walk(n, depth + 1)); return; }
+    if (typeof node.confidence === 'number' && typeof node.text === 'string' && node.text.trim()) {
+      confs.push(node.confidence);
+    }
+    ['blocks', 'paragraphs', 'lines', 'words', 'symbols'].forEach(k => { if (node[k]) walk(node[k], depth + 1); });
+  };
+  let conf = (typeof data.confidence === 'number' && isFinite(data.confidence)) ? data.confidence : null;
+  if (conf === null) {
+    walk(data.words, 0); walk(data.lines, 0); walk(data.blocks, 0);
+    if (confs.length) conf = confs.reduce((a, b) => a + b, 0) / confs.length;
+  }
+
+  // 有效字符占比（CJK/字母/数字/中英文标点）；控制符、替换符、生僻符号记为噪声
+  const compact = t.replace(/\s+/g, '');
+  const good = (compact.match(/[\u4e00-\u9fffA-Za-z0-9\u3000-\u303f\uff00-\uffef.,!?;:'"()\[\]{}\-—…·、。，！？；：“”‘’（）《》]/g) || []).length;
+  const ratio = compact.length ? good / compact.length : 0;
+
+  if (ratio < 0.6) return { ok: false, reason: 'symbols', conf, ratio };
+  if (conf !== null && conf < 40) return { ok: false, reason: 'low-confidence', conf, ratio };
+  return { ok: true, conf, ratio };
+}
+
+function loadScript(src) {  return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
     const s = document.createElement('script');
     s.src = src;

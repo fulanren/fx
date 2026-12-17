@@ -3,6 +3,7 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { parseLinks, findPdfId, ptSelected, globalUndoStack } from './chapter.js';
+import { hydrateExplainImgsForDisplay, fitExplainDisplay } from '../utils/richimg.js';
 
 // ============ 底部复习触控栏统一样式 ============
 // 所有按钮统一 26px 高 / 12px 字 / 相同的左右内边距与圆角，flex 双向居中；
@@ -272,16 +273,28 @@ export function startReviewMode(points, chapterId) {
       const expandBox = el('div', { style: { width: '100%', marginTop: '20px', paddingTop: '18px', borderTop: '1px dashed rgba(0,0,0,0.12)', display: 'flex', flexDirection: 'column', gap: '14px' } });
 
       if (p.explanation) {
-        expandBox.appendChild(el('div', {
+        const reviewExplainHtml = parseLinks(p.explanation);
+        const reviewExplainBox = el('div', {
           style: {
             width: '100%', boxSizing: 'border-box', textAlign: 'left',
             fontSize: '14px', lineHeight: '1.75', color: 'var(--text)',
             whiteSpace: 'pre-wrap', wordBreak: 'break-word',
             background: 'rgba(142,202,230,0.08)', border: '1px solid rgba(142,202,230,0.25)',
-            padding: '12px 14px', borderRadius: '10px'
+            padding: '12px 14px', borderRadius: '10px',
+            position: 'relative', isolation: 'isolate'
           },
-          innerHTML: parseLinks(p.explanation)
-        }));
+          innerHTML: reviewExplainHtml
+        });
+        expandBox.appendChild(reviewExplainBox);
+        fitExplainDisplay(reviewExplainBox);
+        if (/\bdata-img-id=/.test(reviewExplainHtml)) {
+          hydrateExplainImgsForDisplay(reviewExplainHtml).then(h => {
+            if (h !== reviewExplainHtml) {
+              reviewExplainBox.innerHTML = h;
+              fitExplainDisplay(reviewExplainBox);
+            }
+          }).catch(() => { });
+        }
       }
 
       const btnRow = el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' } });

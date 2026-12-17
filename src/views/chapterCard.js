@@ -5,6 +5,7 @@ import { navigate } from '../router.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { parseLinks, ptSelected, ptMulti, renderFolderDetail } from './chapter.js';
+import { hydrateExplainImgsForDisplay, fitExplainDisplay } from '../utils/richimg.js';
 
 // ============ 极简卡片渲染 ============
 export function pointCard(p, folderId, allPtsCache = null) {
@@ -192,7 +193,7 @@ export function pointCard(p, folderId, allPtsCache = null) {
       safeHtml = parseLinks(safeHtml);
     }
 
-    contentBox.appendChild(el('div', {
+    const explainBox = el('div', {
       style: {
         fontSize: '14px',
         color: 'var(--text-1)',
@@ -207,11 +208,24 @@ export function pointCard(p, folderId, allPtsCache = null) {
         background: bgStyle,
         borderRadius: '6px',
         padding: bgStyle !== 'transparent' ? '8px 12px' : '0',
-        lineHeight: '1.6'
+        lineHeight: '1.6',
+        position: 'relative',
+        isolation: 'isolate'
       },
       // 使用清洗过的安全 HTML
       innerHTML: safeHtml
-    }));
+    });
+    contentBox.appendChild(explainBox);
+    fitExplainDisplay(explainBox);
+    // 列表里的图片需要从 IndexedDB 水合 src，并还原为文档流显示（否则是空框/漂移）
+    if (/\bdata-img-id=/.test(safeHtml)) {
+      hydrateExplainImgsForDisplay(safeHtml).then(h => {
+        if (h !== safeHtml) {
+          explainBox.innerHTML = h;
+          fitExplainDisplay(explainBox);
+        }
+      }).catch(() => { });
+    }
   }
 
   // ====== 底部操作栏 ======

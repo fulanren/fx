@@ -759,6 +759,36 @@ export function createContentOps(api) {
   window.historyIndex = -1;
   window.isUndoRedoAction = false;
 
+  // 快照同时记录两个编辑框，避免在「内容」/「解释」间切换后撤销把另一个框的内容覆盖掉
+  function readEditorHtml(ed) {
+    if (!ed) return '';
+    return ed.tagName === 'TEXTAREA' ? (ed.value || '') : (ed.innerHTML || '');
+  }
+  function snapshotFields(activeEd, offset) {
+    const a = activeEd || ctx.activeEditor || contentInput || explainInput;
+    return {
+      // 老字段（兼容旧逻辑）
+      contentHtml: readEditorHtml(a),
+      bg: a ? a.style.background : '',
+      bgImage: a ? a.style.backgroundImage : '',
+      border: a ? a.style.border : '',
+      // 新字段：两个编辑框完整内容 + 各自背景样式
+      contentFull: readEditorHtml(contentInput),
+      explainFull: readEditorHtml(explainInput),
+      contentBg: contentInput ? contentInput.style.background : '',
+      contentBgImage: contentInput ? contentInput.style.backgroundImage : '',
+      contentBorder: contentInput ? contentInput.style.border : '',
+      explainBg: explainInput ? explainInput.style.background : '',
+      explainBgImage: explainInput ? explainInput.style.backgroundImage : '',
+      explainBorder: explainInput ? explainInput.style.border : '',
+      contentIso: contentInput ? (contentInput.style.isolation || '') : '',
+      explainIso: explainInput ? (explainInput.style.isolation || '') : '',
+      offsetEditor: activeEd ? (activeEd === contentInput ? 'content' : 'explain') : '',
+      offset: offset || null,
+      ts: Date.now()
+    };
+  }
+
   function initHistory() {
     // 1. 尝试从本地读取
     let savedData = null;
@@ -783,14 +813,7 @@ export function createContentOps(api) {
     window.historyStack = [];
     window.historyIndex = -1;
     if (ctx.activeEditor) {
-      window.historyStack.push({
-        contentHtml: ctx.activeEditor.innerHTML,
-        bg: ctx.activeEditor.style.background,
-        bgImage: ctx.activeEditor.style.backgroundImage,
-        border: ctx.activeEditor.style.border,
-        offset: null,
-        ts: Date.now()
-      });
+      window.historyStack.push(snapshotFields(ctx.activeEditor, null));
       window.historyIndex = 0;
       saveHistoryToDisk();
     }
@@ -815,30 +838,30 @@ export function createContentOps(api) {
 
   setTimeout(initHistory, 50);
 
-  window.pushHistoryGlobal = function () {
-    if (window.isUndoRedoAction || !ctx.activeEditor) return;
-    const currentEditor = ctx.activeEditor;
+  // targetEditor：图片控件等非聚焦操作可显式指定要记录的历史所属编辑框
+  window.pushHistoryGlobal = function (targetEditor) {
+    if (window.isUndoRedoAction) return;
+    const currentEditor = targetEditor && targetEditor.nodeType === 1 ? targetEditor : ctx.activeEditor;
+    if (!currentEditor) return;
     const sel = window.getSelection();
 
     let savedOffset = null;
-    if (sel.rangeCount > 0 && currentEditor.contains(sel.anchorNode)) {
+    if (sel.rangeCount > 0 && sel.anchorNode && currentEditor.contains(sel.anchorNode)) {
       const range = sel.getRangeAt(0);
       savedOffset = { start: range.startOffset, end: range.endOffset };
     }
 
-    const currentData = {
-      contentHtml: currentEditor.innerHTML,
-      bg: currentEditor.style.background,
-      bgImage: currentEditor.style.backgroundImage,
-      border: currentEditor.style.border,
-      offset: savedOffset,
-      ts: Date.now()
-    };
+    const currentData = snapshotFields(currentEditor, savedOffset);
 
     // 如果和上一步完全一样，不记录
     if (window.historyStack.length > 0 && window.historyIndex >= 0) {
       const last = window.historyStack[window.historyIndex];
-      if (last && last.contentHtml === currentData.contentHtml && last.bg === currentData.bg && last.bgImage === currentData.bgImage) {
+      if (last
+        && last.contentHtml === currentData.contentHtml
+        && last.contentFull === currentData.contentFull
+        && last.explainFull === currentData.explainFull
+        && last.bg === currentData.bg
+        && last.bgImage === currentData.bgImage) {
         return;
       }
     }
@@ -857,35 +880,72 @@ export function createContentOps(api) {
     saveHistoryToDisk(); // 每次记录后存盘
   };
 
+  function restoreHistoryState(state) {
+    if (!state) return;
+    const hasBoth = ('contentFull' in state) || ('explainFull' in state);
+    if (hasBoth) {
+      // 新版快照：两个编辑框一起恢复（内容 + 解释），避免互相覆盖
+      if (contentInput) {
+        if (state.contentFull !== undefined) {
+          if (contentInput.tagName === 'TEXTAREA') contentInput.value = state.contentFull || '';
+          else contentInput.innerHTML = state.contentFull || '';
+        }
+        contentInput.style.background = state.contentBg || '';
+        contentInput.style.backgroundImage = state.contentBgImage || '';
+        contentInput.style.border = state.contentBorder || '';
+        contentInput.style.isolation = state.contentIso || '';
+      }
+      if (explainInput) {
+        if (state.explainFull !== undefined) explainInput.innerHTML = state.explainFull || '';
+        explainInput.style.background = state.explainBg || '';
+        explainInput.style.backgroundImage = state.explainBgImage || '';
+        explainInput.style.border = state.explainBorder || '';
+        explainInput.style.isolation = state.explainIso || '';
+      }
+    } else if (ctx.activeEditor) {
+      // 旧版快照（localStorage 里残留的）：维持原逻辑只恢复当前编辑框
+      ctx.activeEditor.innerHTML = state.contentHtml || '';
+      ctx.activeEditor.style.background = state.bg || '';
+      ctx.activeEditor.style.backgroundImage = state.bgImage || '';
+      ctx.activeEditor.style.border = state.border || '';
+    }
+
+    // 恢复光标
+    if (state.offset) {
+      const targetEd = hasBoth
+        ? (state.offsetEditor === 'explain' ? explainInput : state.offsetEditor === 'content' ? contentInput : ctx.activeEditor)
+        : ctx.activeEditor;
+      if (targetEd) {
+        try {
+          const range = document.createRange();
+          const textNode = targetEd.childNodes[0] || targetEd;
+          const maxOffset = textNode.textContent ? textNode.textContent.length : 0;
+          range.setStart(textNode, Math.min(state.offset.start, maxOffset));
+          range.setEnd(textNode, Math.min(state.offset.end, maxOffset));
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (e) { }
+      }
+    }
+
+    // 两个编辑框都同步回表单
+    if (ctx.form) {
+      if (contentInput) ctx.form.content = contentInput.tagName === 'TEXTAREA' ? contentInput.value : contentInput.innerHTML;
+      if (explainInput) ctx.form.explanation = explainInput.innerHTML;
+    }
+    try { syncActiveForm(); } catch (e) { }
+    try { queueSave(); } catch (e) { }
+    if (typeof window.__wbDeselectImage === 'function') { try { window.__wbDeselectImage(); } catch (e) { } }
+  }
+
   window.doUndoGlobal = function () {
     if (window.historyIndex > 0) {
       window.isUndoRedoAction = true;
       window.historyIndex--;
       const state = window.historyStack[window.historyIndex];
-      const currentEditor = ctx.activeEditor;
-
       if (state) {
-        currentEditor.innerHTML = state.contentHtml || '';
-        currentEditor.style.background = state.bg || '';
-        currentEditor.style.backgroundImage = state.bgImage || '';
-        currentEditor.style.border = state.border || '';
-
-        // 尝试恢复光标
-        if (state.offset) {
-          try {
-            const range = document.createRange();
-            const textNode = currentEditor.childNodes[0] || currentEditor;
-            const maxOffset = textNode.textContent ? textNode.textContent.length : 0;
-            range.setStart(textNode, Math.min(state.offset.start, maxOffset));
-            range.setEnd(textNode, Math.min(state.offset.end, maxOffset));
-            const sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-          } catch (e) { }
-        }
-
-        syncActiveForm();
-        queueSave();
+        restoreHistoryState(state);
         saveHistoryToDisk(); // 撤销后存盘
       }
       setTimeout(() => { window.isUndoRedoAction = false; }, 50);
@@ -899,30 +959,8 @@ export function createContentOps(api) {
       window.isUndoRedoAction = true;
       window.historyIndex++;
       const state = window.historyStack[window.historyIndex];
-      const currentEditor = ctx.activeEditor;
-
       if (state) {
-        currentEditor.innerHTML = state.contentHtml || '';
-        currentEditor.style.background = state.bg || '';
-        currentEditor.style.backgroundImage = state.bgImage || '';
-        currentEditor.style.border = state.border || '';
-
-        // 恢复光标
-        if (state.offset) {
-          try {
-            const range = document.createRange();
-            const textNode = currentEditor.childNodes[0] || currentEditor;
-            const maxOffset = textNode.textContent ? textNode.textContent.length : 0;
-            range.setStart(textNode, Math.min(state.offset.start, maxOffset));
-            range.setEnd(textNode, Math.min(state.offset.end, maxOffset));
-            const sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-          } catch (e) { }
-        }
-
-        syncActiveForm();
-        queueSave();
+        restoreHistoryState(state);
         saveHistoryToDisk(); // 重做后存盘
       }
       setTimeout(() => { window.isUndoRedoAction = false; }, 50);

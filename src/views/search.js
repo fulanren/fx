@@ -125,9 +125,24 @@ function renderResultGroups(resultWrap, results, q, time, onPick) {
     resultWrap.appendChild(el('div', { style: headStyle, text: `💡 卡片（${points.length}）` }));
     points.forEach(p => {
       const path = pointPath(p.raw);
-      const displayContent = String(p.title || '').replace(/<[^>]+>/g, '').slice(0, 100);
+      const raw = p.raw || {};
+      const stripHtml = (s) => String(s || '').replace(/<[^>]+>/g, '').trim();
+      const displayContent = stripHtml(p.title).slice(0, 100);
+      // 解释若含关键词，截取命中处片段并显示，标明来自「解释」，让"搜到解释"可见
+      const explText = stripHtml(raw.explanation);
+      const lowerQ = q.toLowerCase();
+      let explLine = '';
+      if (explText && explText.toLowerCase().includes(lowerQ)) {
+        const idx = explText.toLowerCase().indexOf(lowerQ);
+        const from = Math.max(0, idx - 24);
+        const to = Math.min(explText.length, idx + q.length + 40);
+        const snippet = (from > 0 ? '…' : '') + explText.slice(from, to) + (to < explText.length ? '…' : '');
+        explLine = `<div style="font-size:12px;color:var(--text-1);margin-top:3px;line-height:1.5;">` +
+          `<span style="color:var(--primary-dark);font-weight:600;">解释：</span>${highlightText(snippet, q)}</div>`;
+      }
       resultWrap.appendChild(mkCard(
         `<div style="font-weight:600;font-size:13px;white-space:pre-wrap;">${highlightText(displayContent, q)}</div>` +
+        explLine +
         `<div style="font-size:11px;color:var(--text-2);margin-top:2px;">${path.text}</div>`,
         () => go(`#/edit-point/${p.id}?highlight=${encodeURIComponent(q)}`)
       ));

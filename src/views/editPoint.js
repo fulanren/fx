@@ -14,6 +14,7 @@ import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
+import { enableImageWidgets } from '../utils/imgWidget.js';
 import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
 // 粘贴净化五档（与 textToolbar.js、批量解析共用同一份实现）
 import { cleanPastedText, cleanPastedHtml } from '../utils/pasteClean.js';
@@ -243,7 +244,7 @@ export function renderEditPoint({ params, query }) {
     let ext = file.name && file.name.includes('.') ? '.' + file.name.split('.').pop() : '.png';
     let finalName = baseName + ext;
     let counter = 1;
-    const existingRecs = await Promise.all(pt.imageIds.map(id => dbGet('images', id)));
+    const existingRecs = await Promise.all(pt.imageIds.map(id => getImageCached(id)));
     const usedNames = new Set(existingRecs.map(r => r && r.name).filter(Boolean));
     while (usedNames.has(finalName)) {
       finalName = `${baseName} (${counter})${ext}`;
@@ -293,55 +294,71 @@ export function renderEditPoint({ params, query }) {
     store.updatePoint(pt.id, { imageIds: pt.imageIds });
     URL.revokeObjectURL(url);
 
-    //自动调用你的 runOCR 识别
-    toastSuccess('图片已保存，正在识别文字...');
-    let text = '';
-    try {
-      const ocrModule = await import('./ocr.js');
-      if (typeof ocrModule.runOCR === 'function') {
-        const res = await ocrModule.runOCR(id);
-        if (res && res.text) {
-          text = res.text;
-        }
-      } else {
-        console.warn('ocr.js 中没有找到 runOCR 函数');
-      }
-    } catch (err) {
-      console.warn('OCR 模块加载失败:', err);
-    }
-
-    //将文字和图片插入到编辑框
+    // 在“图文附件”区域插入图片，并把 OCR 留到后台：先后台跑识别，完成后再把文字填回占位处
     targetInput.focus();
     if (isExplanation) restoreExplainRange();
-
-    if (text && text.trim()) {
-      if (targetInput.isContentEditable) {
-        document.execCommand('insertText', false, '\n' + text.trim());
-      } else {
-        targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-      }
+    const previewUrl = imgObjectUrl(id, storedBlob);
+    const imgHtml = `<img src="${previewUrl}" data-img-id="${id}" style="max-width:100%; border-radius:8px; margin:8px 0; display:block;" />`;
+    if (targetInput.isContentEditable) {
+      // 先插占位节点再插图片：占位节点固定在原光标位置，OCR 回来时即使光标移走也能填对地方
+      document.execCommand('insertHTML', false, `<span data-ocr-slot="${id}"></span>` + imgHtml);
+    } else {
+      targetInput.innerHTML += imgHtml;
     }
-
-    // 在“图文附件”区域插入图片（如果是富文本框）
     if (isExplanation) {
-      // 只用 IndexedDB 本体的 objectURL 做即时预览，绝不再把整张图 base64 塞进 HTML
-      const previewUrl = imgObjectUrl(id, storedBlob);
-      document.execCommand('insertHTML', false, `<img src="${previewUrl}" data-img-id="${id}" style="max-width:100%; border-radius:8px; margin:8px 0; display:block;" />`);
-
       form.explanation = explainInput.innerHTML;
       saveExplainRange();
     } else {
-      form.content = targetInput.value || targetInput.innerHTML;
+      form.content = contentInput.innerHTML;
     }
-
     queueSave();
-    toastSuccess(text ? '识别成功，文字已插入！' : '图片已导入（未识别到文字）');
+    toastSuccess('图片已添加，正在后台识别文字...');
 
     //强制刷新下方的“图文附件”区域
     if (typeof renderImgSection === 'function') {
       isImgCollapsed = false; // 自动展开附件区
       renderImgSection();
     }
+
+    // 后台 OCR：不阻塞图片显示；完成后填回原占位节点（用户已删掉占位节点就不插文字）
+    (async () => {
+      let text = '';
+      let lowQuality = false;
+      try {
+        const ocrModule = await import('./ocr.js');
+        if (typeof ocrModule.runOCR === 'function') {
+          const res = await ocrModule.runOCR(id);
+          if (res && res.text) {
+            text = res.text;
+          } else if (res && res.lowQuality) {
+            lowQuality = true;
+          }
+        } else {
+          console.warn('ocr.js 中没有找到 runOCR 函数');
+        }
+      } catch (err) {
+        console.warn('OCR 模块加载失败:', err);
+      }
+
+      const slot = targetInput.querySelector(`[data-ocr-slot="${id}"]`);
+      if (slot) {
+        if (text && text.trim()) {
+          slot.replaceWith(document.createTextNode('\n' + text.trim()));
+        } else {
+          slot.remove();
+        }
+        if (isExplanation) {
+          form.explanation = explainInput.innerHTML;
+          saveExplainRange();
+        } else {
+          form.content = contentInput.innerHTML;
+        }
+        queueSave();
+      }
+      if (text && text.trim() && slot) toastSuccess('识别成功，文字已插入！');
+      else if (lowQuality) toastSuccess('图片已添加（识别到疑似乱码，已跳过插入）');
+      else if (text || slot) toastSuccess('图片已添加（未识别到文字）');
+    })();
   }
 
   // 2. 底部动作面板 (统一调用 handleImageImport)
@@ -561,6 +578,9 @@ export function renderEditPoint({ params, query }) {
   hydrateExplainImgs(form.explanation || '').then(h => {
     explainInput.innerHTML = formatTextLinks(h);
   });
+
+  // 正文/解释区图片：点选后可缩放、拖动、删除、复位（只改内联样式，随 innerHTML 持久化）
+  enableImageWidgets();
 
   // ==================== 原生精准定位高亮 (Range方案) ====================
   const clearSelectionAndBlur = () => {
