@@ -9,29 +9,14 @@ import { initShortcuts } from './ui/shortcuts.js';
 import { el } from './utils/dom.js';
 import { renderHome, renderSidebar } from './views/home.js';
 import { renderFolderDetail } from './views/chapter.js';
-import { renderEditTask } from './views/editTask.js';
-import { renderEditPoint } from './views/editPoint.js';
-import { renderReview } from './views/review.js';
-import { renderRecycle } from './views/recycle.js';
-import { renderSearch } from './views/search.js';
-import { renderInbox } from './views/inbox.js';
-import { renderAnnotator } from './views/annotator.js';
-import { renderComposer } from './views/composer.js';
-import { renderSettings } from './views/settings.js';
-import { renderHelp } from './views/help.js';
-import { renderTemplate } from './views/template.js';
-import { renderCountdownPage } from './views/countdownPage.js';
-import { renderErrorBook } from './views/errorBook.js';
+// 其它页面视图改为路由注册时按需 import（见下方「路由注册」）：
+// 之前全部静态 import，启动时一次要下载/解析 76 个模块约 2.7MB，弱网手机首屏要等很久。
 import { toastError, toastSuccess } from './ui/toast.js';
 import { getBackupReminder } from './ui/backupBanner.js';
-import { renderPdfViewer } from './views/pdfViewer.js';
-import { renderUploadPdf } from './views/uploadPdf.js';
-import { renderResourceOverview } from './views/resourceOverview.js';
 import { initEmojiReplacer } from './utils/emojiReplacer.js';
 import { ensurePdfJs } from './utils/deps.js';
 import { dbPut } from './db.js';
 import { uuid } from './utils/id.js';
-import { globalImportDocModal } from './views/importDoc.js';
 
 let hasShownGlobalError = false;
 window.addEventListener('error', (e) => {
@@ -79,7 +64,8 @@ async function boot() {
   if (!check.ok) { showStorageError(); return; }
 
   if (navigator.storage?.persist) {
-    try { await navigator.storage.persist(); } catch (e) { }
+    // 不阻塞首屏：持久化授权放后台申请
+    try { navigator.storage.persist().catch(() => { }); } catch (e) { }
   }
 
   // 3. 过期数据清理与主题初始化
@@ -222,25 +208,30 @@ async function boot() {
     }
   });
 
-  // ============ 路由注册 ============
+  // ============ 路由注册（按需加载：进入对应页面时才加载那一页的代码） ============
+  const lazyView = (loader, name) => async (ctx) => {
+    const m = await loader();
+    const fn = m && m[name];
+    return typeof fn === 'function' ? fn(ctx) : undefined;
+  };
   register('/', renderHome);
   register('/folder/:taskId', renderFolderDetail);
-  register('/edit-task/:id', renderEditTask);
-  register('/edit-point/:id', renderEditPoint);
-  register('/review', renderReview);
-  register('/trash', renderRecycle);
-  register('/search', renderSearch);
-  register('/inbox', renderInbox);
-  register('/annotate/:id', renderAnnotator);
-  register('/composer', renderComposer);
-  register('/settings', renderSettings);
-  register('/help', renderHelp);
-  register('/template', renderTemplate);
-  register('/countdown', renderCountdownPage);
-  register('/error-book', renderErrorBook);
-  register('/pdf-viewer/:id', renderPdfViewer);
-  register('/upload-pdf/:id', renderUploadPdf);
-  register('/resources', renderResourceOverview);
+  register('/edit-task/:id', lazyView(() => import('./views/editTask.js'), 'renderEditTask'));
+  register('/edit-point/:id', lazyView(() => import('./views/editPoint.js'), 'renderEditPoint'));
+  register('/review', lazyView(() => import('./views/review.js'), 'renderReview'));
+  register('/trash', lazyView(() => import('./views/recycle.js'), 'renderRecycle'));
+  register('/search', lazyView(() => import('./views/search.js'), 'renderSearch'));
+  register('/inbox', lazyView(() => import('./views/inbox.js'), 'renderInbox'));
+  register('/annotate/:id', lazyView(() => import('./views/annotator.js'), 'renderAnnotator'));
+  register('/composer', lazyView(() => import('./views/composer.js'), 'renderComposer'));
+  register('/settings', lazyView(() => import('./views/settings.js'), 'renderSettings'));
+  register('/help', lazyView(() => import('./views/help.js'), 'renderHelp'));
+  register('/template', lazyView(() => import('./views/template.js'), 'renderTemplate'));
+  register('/countdown', lazyView(() => import('./views/countdownPage.js'), 'renderCountdownPage'));
+  register('/error-book', lazyView(() => import('./views/errorBook.js'), 'renderErrorBook'));
+  register('/pdf-viewer/:id', lazyView(() => import('./views/pdfViewer.js'), 'renderPdfViewer'));
+  register('/upload-pdf/:id', lazyView(() => import('./views/uploadPdf.js'), 'renderUploadPdf'));
+  register('/resources', lazyView(() => import('./views/resourceOverview.js'), 'renderResourceOverview'));
 
   startRouter();
 

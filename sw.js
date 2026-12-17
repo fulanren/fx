@@ -24,7 +24,7 @@
  * 规则：改了任何 JS/CSS 就把 N 加一号，新 SW 接管时 activate 会自动删掉旧缓存。
  * 注意回退：从高版本改回小号（例如 v3→v1）时，如果老机器上还留着同名的 kg-shell-v1，
  * 可能命中其中过期条目 —— 装完硬刷新一次（Ctrl+Shift+R）即可清掉。 */
-const VERSION = 'v1';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
+const VERSION = 'v2';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 200;               // 运行时缓存条目上限，超出按先进先出清
@@ -159,7 +159,12 @@ self.addEventListener('install', (e) => {
     const cache = await caches.open(PRECACHE);
     for (const rel of SHELL) {
       try {
-        await cache.add(new Request(abs(rel), { cache: 'reload' }));
+        const url = abs(rel);
+        // 新版本安装时优先复用已有缓存（旧版本/运行时缓存里已经下过），不用把 90 个文件重新走一遍网络
+        if (await cache.match(url)) continue;
+        const old = await caches.match(url);
+        if (old) { await cache.put(url, old.clone()); continue; }
+        await cache.add(new Request(url, { cache: 'reload' }));
       } catch (err) {
       }
     }
@@ -196,6 +201,16 @@ self.addEventListener('message', (e) => {
 /** 可缓存的静态资源后缀（含 wasm / 语言包 / 字体） */
 const STATIC_RE = /\.(js|mjs|css|html|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|eot|wasm|json|map|pdf|traineddata(\.gz)?)$/i;
 
+/** 弱网兜底：网络优先但不等死。超过时限就先返回缓存，网络响应在后台继续写回缓存。
+ *  旧逻辑直接 await fetch(no-store) 没有超时：手机信号差/CDN 卡住时会一直等 TCP 超时，
+ *  PWA 启动画面（资料复习系统）就会卡很久。 */
+const NAV_TIMEOUT = 1200;    // 页面导航（index.html）
+const CODE_TIMEOUT = 600;    // 应用 JS/CSS：模块依赖是分波加载的，超时要短，否则每层都等一次
+const delay = (ms) => new Promise(r => setTimeout(r, ms));
+function raceTimeout(promise, ms) {
+  return Promise.race([promise, delay(ms).then(() => null)]);
+}
+
 /** 运行时缓存按先进先出裁剪，防止无限膨胀挤掉预缓存 */
 async function trim(cacheName, max) {
   try {
@@ -213,29 +228,38 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
 
-  /* 1) 页面导航（冷启动 / 点桌面图标）：先联网，断网回落缓存里的 index.html */
+  /* 1) 页面导航（冷启动 / 点桌面图标）：先联网，慢/断网回落缓存里的 index.html */
   if (req.mode === 'navigate') {
     e.respondWith((async () => {
-      try {
-        // no-store：绕过 HTTP 启发式缓存。本地静态服务器（python http.server / 类似工具）
-        // 不发 Cache-Control，浏览器会按 (now - Last-Modified)/10 自己缓存一段时间，
-        // 于是「改了 JS、刷新还是旧界面」——NetworkFirst 也就名存实亡了。
-        const res = await fetch(req, { cache: 'no-store' });
-        const c = await caches.open(PRECACHE);
-        await c.put(abs('./index.html'), res.clone());      // 顺手保鲜
+      const cache = await caches.open(PRECACHE);
+      const indexPath = abs('./index.html');
+      const cached = (await cache.match(indexPath)) || (await caches.match(abs('./')));
+      // no-store：绕过 HTTP 启发式缓存。本地静态服务器（python http.server / 类似工具）
+      // 不发 Cache-Control，浏览器会按 (now - Last-Modified)/10 自己缓存一段时间，
+      // 于是「改了 JS、刷新还是旧界面」——NetworkFirst 也就名存实亡了。
+      const netPromise = fetch(req, { cache: 'no-store' }).then(async (res) => {
+        if (res && res.ok) {
+          try { await cache.put(indexPath, res.clone()); } catch (_) { }
+        }
         return res;
-      } catch (err) {
-        const cached = (await caches.match(abs('./index.html'))) || (await caches.match(abs('./')));
-        if (cached) return cached;
-        return new Response(
-          '<!doctype html><meta charset="utf-8">'
-          + '<body style="font-family:system-ui,sans-serif;padding:28px;line-height:1.7">'
-          + '<h3>离线，且本机尚未缓存应用外壳</h3>'
-          + '<p>请先在有网络时打开一次本应用，让它把 index.html 与 src/ 抓下来；'
-          + '之后断网即可正常使用。</p></body>',
-          { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-        );
+      });
+      if (!cached) {
+        try {
+          return await netPromise;
+        } catch (err) {
+          return new Response(
+            '<!doctype html><meta charset="utf-8">'
+            + '<body style="font-family:system-ui,sans-serif;padding:28px;line-height:1.7">'
+            + '<h3>离线，且本机尚未缓存应用外壳</h3>'
+            + '<p>请先在有网络时打开一次本应用，让它把 index.html 与 src/ 抓下来；'
+            + '之后断网即可正常使用。</p></body>',
+            { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+          );
+        }
       }
+      netPromise.catch(() => { });
+      const fresh = await raceTimeout(netPromise.then(r => (r && r.ok ? r : null)).catch(() => null), NAV_TIMEOUT);
+      return fresh || cached;
     })());
     return;
   }
@@ -278,20 +302,23 @@ self.addEventListener('fetch', (e) => {
     if (isAppCode) {
       e.respondWith((async () => {
         const cache = await caches.open(RUNTIME);
-        try {
-          // no-store：见导航分支的说明。没有它，本地服务器的 JS 会被浏览器启发式缓存，
-          // 刷新时直接吃本地副本，改了代码也看不到变化。
-          const res = await fetch(req, { cache: 'no-store' });
+        const cached = await cache.match(req);
+        // no-store：见导航分支的说明。没有它，本地服务器的 JS 会被浏览器启发式缓存，
+        // 刷新时直接吃本地副本，改了代码也看不到变化。
+        const netPromise = fetch(req, { cache: 'no-store' }).then(async (res) => {
           if (res && res.ok && res.type === 'basic') {
-            await cache.put(req, res.clone());
-            trim(RUNTIME, RUNTIME_MAX);
+            try {
+              await cache.put(req, res.clone());
+              trim(RUNTIME, RUNTIME_MAX);
+            } catch (_) { }
           }
           return res;
-        } catch (err) {
-          const hit = await cache.match(req);
-          if (hit) return hit;
-          throw err;
-        }
+        });
+        if (!cached) return netPromise;
+        netPromise.catch(() => { });
+        // 网络快就永远用最新代码；超过 CODE_TIMEOUT 还没回来就先拿缓存启动，网络响应后台继续更新缓存
+        const fresh = await raceTimeout(netPromise.then(r => (r && r.ok ? r : null)).catch(() => null), CODE_TIMEOUT);
+        return fresh || cached;
       })());
       return;
     }
