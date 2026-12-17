@@ -139,15 +139,15 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       style: { width: '26px', height: '26px', minHeight: '0', padding: '0', fontSize: '14px', flexShrink: '0' },
       onClick: () => closeBrowser(null)
     });
-    // 排序切换：名称 → 修改时间倒序（新→旧） → 修改时间正序（旧→新）
+    // 排序切换：修改时间倒序（新→旧） → 修改时间正序（旧→新） → 名称
     const SORT_STATES = [
-      { mode: 'name', label: '名称', title: '当前按名称排序，点击切换为：修改时间 倒序（新→旧）' },
       { mode: 'time-desc', label: '时间↓', title: '当前按修改时间倒序（新→旧），点击切换为：修改时间 正序（旧→新）' },
       { mode: 'time-asc', label: '时间↑', title: '当前按修改时间正序（旧→新），点击切换为：按名称排序' },
+      { mode: 'name', label: '名称', title: '当前按名称排序，点击切换为：修改时间 倒序（新→旧）' },
     ];
-    let sortMode = 'name';
+    let sortMode = 'time-desc';
     const sortBtn = el('button', {
-      class: 'btn btn-sm btn-ghost', text: '名称', title: SORT_STATES[0].title,
+      class: 'btn btn-sm btn-ghost', text: SORT_STATES[0].label, title: SORT_STATES[0].title,
       style: { height: '26px', minHeight: '0', padding: '0 6px', fontSize: '11px', flexShrink: '0', color: 'var(--text)' },
       onClick: () => changeSort()
     });
@@ -321,7 +321,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       await Promise.all(Array.from({ length: Math.min(6, missing.length || 1) }, worker));
     }
 
-    /** 点击排序按钮：名称 → 修改时间倒序 → 修改时间正序 循环 */
+    /** 点击排序按钮：修改时间倒序 → 修改时间正序 → 名称 循环 */
     async function changeSort() {
       if (sortBusy) return;
       const curIdx = SORT_STATES.findIndex(s => s.mode === sortMode);
@@ -506,8 +506,11 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
         infoLine.textContent = multiple
           ? `${matchFiles.length} 个可选文件${dirs.length ? '，' + dirs.length + ' 个子文件夹' : ''}（可多选）`
           : `${matchFiles.length} 个可选文件${dirs.length ? '，' + dirs.length + ' 个子文件夹' : ''}`;
-        // 当前按修改时间排序：先把所有文件的修改时间读出来再排，避免先按名称闪现再跳序
+        // 默认按修改时间倒序：先把所有文件的修改时间读出来再排，避免先按名称闪现再跳序
         if (sortMode !== 'name' && matchFiles.length) {
+          listBox.textContent = '';
+          const tip = el('div', { text: '正在读取修改时间并排序…', style: { textAlign: 'center', color: 'var(--text-3)', fontSize: '12px', padding: '18px 0' } });
+          listBox.appendChild(tip);
           await ensureAllFiles(token);
           if (token !== metaToken) return;
         }
