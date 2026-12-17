@@ -893,7 +893,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
 }
 
 // ================= 实时预览与编辑弹窗（多排版 + 完美兼容 Word 复制粘贴） =================
-function showHtmlPreviewModal(currentStyles, realSampleData = null) {
+function showHtmlPreviewModal(currentStyles, realSampleData = null, onSaved = null) {
   const themeColor = currentStyles.color || '#5FA8C7';
 
   let densityPadding = '12px';
@@ -1604,15 +1604,19 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null) {
         // 状态栏
         statusBar,
 
-        // 保存并返回
+        // 保存并返回（若传入 onSaved 回调，如一键备份，则关闭后执行真正的备份）
         el('button', {
-          class: 'btn btn-sm btn-primary', text: '✅ 保存并返回',
+          class: 'btn btn-sm btn-primary', text: onSaved ? '✅ 确认并备份' : '✅ 保存并返回',
           style: { marginLeft: '12px', padding: '0 16px', height: '32px' },
           onMousedown: (e) => e.preventDefault(),
-          onClick: (e) => {
+          onClick: async (e) => {
             e.preventDefault();
             document.querySelectorAll('.confirm-mask').forEach(m => { if (m.style.display === 'none') m.style.display = ''; });
             mask.remove();
+            if (typeof onSaved === 'function') {
+              try { await onSaved(); }
+              catch (err) { console.error('保存后回调失败', err); toastError('操作失败：' + (err && err.message ? err.message : '未知错误')); }
+            }
           }
         })
       ]),
@@ -2839,8 +2843,8 @@ async function downloadBlob(blob, filename) {
   toastSuccess('已开始下载');
 }
 
-// ============ 一键备份：免选格式/范围，直接全量导出并留存一份可恢复 ============
-export async function quickBackup(opts = {}) {
+// ============ 一键备份：先弹可编辑预览（工具栏+调色），确认后再全量导出并留存 ============
+async function doQuickBackupExport(opts = {}) {
   const silent = !!(opts && opts.silent);
   try {
     if (!silent) toastSuccess('正在生成全量备份...');
@@ -2857,5 +2861,30 @@ export async function quickBackup(opts = {}) {
     if (!silent) toastError('备份失败：' + (e && e.message ? e.message : '未知错误'));
     return { ok: false, error: e };
   }
+}
+
+export async function quickBackup(opts = {}) {
+  const silent = !!(opts && opts.silent);
+  // 静默自动备份（定时提醒里点「立即备份」等）不弹预览，直接导出
+  if (silent) return doQuickBackupExport(opts);
+
+  // 主动点「一键备份」：先弹带工具栏+调色的预览编辑弹窗，确认后再真正备份
+  const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; } };
+  const pts = readJSON('kg_points').filter(p => !p.deletedAt).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+  const tasks = readJSON('kg_tasks').filter(t => !t.deletedAt);
+  const taskName = (id) => { const t = tasks.find(x => x.id === id); return t ? t.name : '未分类'; };
+  const plainText = (s) => { try { const d = document.createElement('div'); d.innerHTML = s || ''; return d.textContent || ''; } catch (e) { return s || ''; } };
+  const sample = pts.slice(0, 12).map((p, i) => ({
+    title: i === 0 ? '复习资料 · 备份预览' : undefined,
+    folderName: i === 0 ? '📁 ' + taskName(p.taskId || p.chapterId) : undefined,
+    content: (i + 1) + '. ' + plainText(p.content),
+    explanation: plainText(p.explanation)
+  }));
+  const styles = Object.assign({ theme: 'macaron', density: 'normal', size: 'medium', color: '#5FA8C7' }, readJSON('kg_export_style_memory'));
+
+  showHtmlPreviewModal(styles, sample, async () => {
+    await doQuickBackupExport(opts);
+  });
+  return { ok: true, preview: true };
 }
 

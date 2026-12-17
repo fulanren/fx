@@ -60,7 +60,7 @@ export function openImportModal() {
             btn.textContent = '备份中…';
             try {
               const { quickBackup } = await import('./settingsExport.js');
-              await quickBackup();
+              await quickBackup({ silent: true });
             } catch (err) { }
             btn.disabled = false;
             btn.textContent = old;
