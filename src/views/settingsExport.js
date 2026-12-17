@@ -943,17 +943,18 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null, onSaved = nu
 
   let sampleHtml = `
     <!DOCTYPE html><html><head><meta charset="utf-8"><style>
-      body { font-family: ${fontFamily}; line-height: 1.6; color: ${textColor}; background: ${bgBody}; padding: 30px; margin: 0; outline: none; }
-      h1 { color: ${themeColor}; font-size: 26px; font-weight: bold; margin-bottom: 20px; border-bottom: 2px solid ${borderColor}; padding-bottom: 10px; }
-      h2 { color: ${textColor}; font-size: 20px; font-weight: bold; margin-top: 24px; margin-bottom: 12px; }
-      .point-item { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px dashed ${borderColor}; }
-      .point-title { font-size: ${fontSize}; font-weight: 600; margin-bottom: 8px; line-height: 1.5; }
+      body { font-family: ${fontFamily}; line-height: 1.6; color: ${textColor}; background: ${bgBody}; padding: 24px; margin: 0; outline: none; }
+      h1 { color: ${themeColor}; font-size: 26px; font-weight: bold; margin-bottom: 14px; border-bottom: 2px solid ${borderColor}; padding-bottom: 8px; }
+      h2 { color: ${textColor}; font-size: 20px; font-weight: bold; margin-top: 18px; margin-bottom: 8px; }
+      .point-item { margin-bottom: 16px; padding: 10px 8px; border-bottom: 1px dashed ${borderColor}; }
+      .point-title { font-size: ${fontSize}; font-weight: 600; margin-bottom: 6px; line-height: 1.5; }
       .point-explain { font-size: ${fontSize}; color: ${isDark ? '#bbb' : '#555'}; line-height: 1.6; }
       .tag { display:inline-block; padding: 0 6px; margin-right:6px; border-radius:4px; background:${themeColor}15; color:${themeColor}; font-size: 12px; font-weight: normal; }
       /* 一键紧凑排版 */
-      body.wb-compact h1 { margin-bottom: 8px !important; padding-bottom: 6px !important; }
-      body.wb-compact h2 { margin-top: 10px !important; margin-bottom: 6px !important; }
-      body.wb-compact .point-item { margin-bottom: 8px !important; padding-bottom: 6px !important; }
+      body.wb-compact h1 { margin-bottom: 5px !important; padding-bottom: 4px !important; }
+      body.wb-compact h2 { margin-top: 7px !important; margin-bottom: 4px !important; }
+      body.wb-compact .point-item { margin-bottom: 5px !important; padding: 4px 6px !important; }
+      body.wb-compact .point-title { margin-bottom: 3px !important; }
       ${extraStyles}
     </style></head><body contenteditable="true">
       <h1>${sampleTitle}</h1>
@@ -2473,14 +2474,14 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName = null, exportOutlines = []) {
   let htmlContent = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${fileNamePrefix} - 打印版</title><style>
     body { font-family: 'PingFang SC', 'Microsoft YaHei', 'SimHei', sans-serif; line-height: 1.6; color: #000; max-width: 900px; margin: 0 auto; padding: 20px; }
-    h1 { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; }
-    h2 { border-bottom: 2px solid #8ECAE6; padding-bottom: 4px; margin-top: 30px; page-break-after: avoid; }
-    h3 { color: #333; margin-top: 20px; page-break-after: avoid; }
+    h1 { text-align: center; border-bottom: 2px solid #333; padding-bottom: 8px; }
+    h2 { border-bottom: 2px solid #8ECAE6; padding-bottom: 3px; margin-top: 22px; page-break-after: avoid; }
+    h3 { color: #333; margin-top: 14px; page-break-after: avoid; }
     
     /* 知识点卡片：把所有内容包在一起 */
-    .point { margin-bottom: 24px; padding: 12px; border: 1px solid #eee; border-left: 4px solid #FFD166; border-radius: 6px; page-break-inside: avoid; background: #fff; }
-    .point-title { font-size: 16px; font-weight: bold; margin-bottom: 8px; color: #333; }
-    .explanation { color: #333; font-size: 14px; margin-bottom: 12px; background: #f9f9f9; padding: 8px; border-radius: 4px; }
+    .point { margin-bottom: 16px; padding: 8px; border: 1px solid #eee; border-left: 4px solid #FFD166; border-radius: 6px; page-break-inside: avoid; background: #fff; }
+    .point-title { font-size: 16px; font-weight: bold; margin-bottom: 6px; color: #333; }
+    .explanation { color: #333; font-size: 14px; margin-bottom: 8px; background: #f9f9f9; padding: 6px; border-radius: 4px; }
 
     /* 文件夹层级标题：越深字号越小、左边框越浅 */
     .folder-lv0 { border-left: 5px solid #5FA8C7; padding-left: 8px; }
@@ -2489,13 +2490,13 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     .folder-lv3, .folder-lv4 { border-left: 2px solid #D6E8F2; }
 
     /* 大纲分组标题 */
-    .outline-title { color: #B8860B; font-size: 15px; margin-top: 18px; page-break-after: avoid; }
+    .outline-title { color: #B8860B; font-size: 15px; margin-top: 12px; page-break-after: avoid; }
     /* 标签（数据里若带 statusTags/tags 才显示） */
-    .tags { margin: 4px 0 8px; }
+    .tags { margin: 2px 0 5px; }
     .tag { display: inline-block; font-size: 12px; color: #5FA8C7; background: rgba(142,202,230,.12); border: 1px solid #8ECAE6; border-radius: 10px; padding: 1px 8px; margin-right: 6px; }
 
     /* 附件相册网格 */
-    .attachment-gallery { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+    .attachment-gallery { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
     .attachment-item { flex: 0 0 auto; max-width: 100%; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; background: #fff; }
     .attachment-title { font-size: 12px; color: #555; text-align: center; padding: 4px; background: #f0f0f0; border-bottom: 1px solid #ddd; }
     .attachment-item img { max-width: 100%; max-height: 300px; object-fit: contain; display: block; }
@@ -2513,13 +2514,14 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar input[type=color] { width: 22px; height: 26px; padding: 0; border: 1px solid #bcdcec; border-radius: 6px; background: #fff; cursor: pointer; }
     #wb-doc { outline: none; }
     /* 一键紧凑排版：缩短卡片间距、标题间距 */
-    #wb-doc.wb-compact .point { margin-bottom: 8px !important; padding: 7px 10px !important; }
-    #wb-doc.wb-compact .explanation { margin-bottom: 6px !important; padding: 5px 8px !important; }
-    #wb-doc.wb-compact h1 { padding-bottom: 6px !important; }
-    #wb-doc.wb-compact h2 { margin-top: 10px !important; padding-bottom: 2px !important; }
-    #wb-doc.wb-compact h3, #wb-doc.wb-compact .outline-title { margin-top: 6px !important; }
-    #wb-doc.wb-compact .tags { margin: 2px 0 4px !important; }
-    #wb-doc.wb-compact .attachment-gallery { gap: 6px !important; margin-top: 4px !important; }
+    #wb-doc.wb-compact .point { margin-bottom: 5px !important; padding: 4px 6px !important; }
+    #wb-doc.wb-compact .point-title { margin-bottom: 3px !important; }
+    #wb-doc.wb-compact .explanation { margin-bottom: 4px !important; padding: 3px 5px !important; }
+    #wb-doc.wb-compact h1 { padding-bottom: 4px !important; }
+    #wb-doc.wb-compact h2 { margin-top: 7px !important; padding-bottom: 1px !important; }
+    #wb-doc.wb-compact h3, #wb-doc.wb-compact .outline-title { margin-top: 4px !important; }
+    #wb-doc.wb-compact .tags { margin: 1px 0 3px !important; }
+    #wb-doc.wb-compact .attachment-gallery { gap: 4px !important; margin-top: 3px !important; }
     #wb-compact-btn.wb-on { background: #dff0f9 !important; border-color: #69b7a5 !important; font-weight: 600; }
     @media print {
       @page { margin: 12mm; }
