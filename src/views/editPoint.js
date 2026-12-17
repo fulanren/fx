@@ -20,6 +20,16 @@ import { openFileSourceChooser } from './favFolderPicker.js';
 // 粘贴净化五档（与 textToolbar.js、批量解析共用同一份实现）
 import { cleanPastedText, cleanPastedHtml } from '../utils/pasteClean.js';
 
+/** 动态加载 OCR-only 模块：失败时延迟重试一次（避免单次网络抖动 / 缓存缺条目直接报错） */
+async function loadOcrOnlyModule() {
+  try {
+    return await import('./ocrOnly.js');
+  } catch (e) {
+    await new Promise(r => setTimeout(r, 400));
+    return import('./ocrOnly.js?retry=' + Date.now());
+  }
+}
+
 // 读取工具栏 📥 记住的净化偏好（与 textToolbar.js 的 PASTE_PREF_KEY 一致）
 function readPasteCleanMode() {
   try {
@@ -384,7 +394,7 @@ export function renderEditPoint({ params, query }) {
   async function handleImageOcrOnly(file, targetInput, isExplanation) {
     if (!file) return;
     try {
-      const mod = await import('./ocrOnly.js');
+      const mod = await loadOcrOnlyModule();
       const res = await mod.runOCRBlob(file);
       if (!res) return;
       if (res.lowQuality) { toastError('识别结果疑似乱码，已跳过'); return; }
@@ -393,7 +403,10 @@ export function renderEditPoint({ params, query }) {
       toastSuccess('文字已提取并插入');
     } catch (e) {
       console.error('图片识别文字失败:', e);
-      toastError('识别失败：' + (e && e.message ? e.message : e));
+      const msg = e && e.message ? e.message : String(e);
+      toastError(/dynamically imported module|Importing a module script failed/i.test(msg)
+        ? '识别模块加载失败，请检查网络后重试'
+        : '识别失败：' + msg);
     }
   }
 
@@ -401,7 +414,7 @@ export function renderEditPoint({ params, query }) {
   async function handlePdfOcrOnly(file, targetInput, isExplanation) {
     if (!file) return;
     try {
-      const mod = await import('./ocrOnly.js');
+      const mod = await loadOcrOnlyModule();
       // 先预热 OCR worker：用户挑页的这段时间正好用来初始化引擎
       mod.prewarmOCR();
       const sel = await mod.pickPdfPagesForOCR(file);
@@ -538,7 +551,7 @@ export function renderEditPoint({ params, query }) {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
             // 选文件的同时后台预热 OCR 引擎
-            import('./ocrOnly.js').then(m => m.prewarmOCR()).catch(() => { });
+            loadOcrOnlyModule().then(m => m.prewarmOCR()).catch(() => { });
             openFileSourceChooser({
               title: '图片/PDF选页识别文字',
               hint: '选一张图片或 PDF，只提取文字、不保存文件',

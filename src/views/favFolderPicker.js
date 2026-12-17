@@ -51,6 +51,22 @@ function fmtSize(n) {
   return (v / 1024 / 1024).toFixed(1) + ' MB';
 }
 
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const date = d.getFullYear() === now.getFullYear()
+    ? `${d.getMonth() + 1}/${d.getDate()}`
+    : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function isImageName(name) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i.test(String(name || ''));
+}
+
 /** 系统文件选择框（原逻辑，作为「从设备选择文件」与不支持环境时的回落） */
 function nativePickFiles({ accept, multiple, onFiles }) {
   const input = document.createElement('input');
@@ -83,6 +99,14 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
     const selected = new Map(); // handle -> entry
     let displayedFiles = [];
     let busy = false;
+    let metaToken = 0;              // 每次切目录/关闭递增，取消过期的元数据/缩略图回填
+    const rowRefs = new Map();      // entry -> { row, cb, metaEl, thumbEl }
+    const thumbUrls = new Set();    // 已创建的预览图 objectURL，切目录/关闭时统一释放
+
+    const cleanupThumbs = () => {
+      for (const u of thumbUrls) { try { URL.revokeObjectURL(u); } catch (e) { } }
+      thumbUrls.clear();
+    };
 
     const mask = el('div', {
       style: {
@@ -97,6 +121,12 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
         boxShadow: '0 10px 40px rgba(0,0,0,.25)'
       },
     });
+    const closeBrowser = (files) => {
+      metaToken++;
+      cleanupThumbs();
+      try { mask.remove(); } catch (e) { }
+      resolve(files);
+    };
     const header = el('div', {
       style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 8px 4px', flexShrink: '0' }
     });
@@ -105,9 +135,9 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
     const infoLine = el('div', { style: { fontSize: '11px', color: 'var(--text-3)', marginTop: '2px' } });
     titleWrap.append(el('div', { style: { fontSize: '14px', fontWeight: '700', color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, [el('span', { text: '📁 ' }), el('span', { text: folder.name || '文件夹' })]), pathLine, infoLine);
     const closeBtn = el('button', {
-      class: 'btn btn-sm btn-ghost', text: '✕', title: '关闭',
+      class: 'btn btn-sm btn-ghost', text: '✕', title: '关闭并返回新建卡片',
       style: { width: '26px', height: '26px', minHeight: '0', padding: '0', fontSize: '14px', flexShrink: '0' },
-      onClick: () => { mask.remove(); resolve(null); }
+      onClick: () => closeBrowser(null)
     });
     header.append(titleWrap, closeBtn);
 
@@ -120,7 +150,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
     });
 
     const backBtn = el('button', {
-      class: 'btn btn-sm btn-ghost', text: '← 返回',
+      class: 'btn btn-sm btn-ghost', text: '↑ 上级',
       style: { height: '28px', minHeight: '0', padding: '0 8px', fontSize: '12px', display: 'none', flexShrink: '0' },
       onClick: () => { if (pathStack.length > 1) { pathStack.pop(); loadDir(); } }
     });
@@ -149,7 +179,7 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
             if (!displayedFiles.length) return;
             if (selected.size >= displayedFiles.length) selected.clear();
             else displayedFiles.forEach(entry => selected.set(entry.handle, entry));
-            renderRows();
+            refreshSelectionUI();
           }
         });
         footerOkBtn = el('button', {
@@ -158,16 +188,24 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           style: { flex: '1', height: '24px', minHeight: '0', padding: '0 10px', fontSize: '11.5px' },
           onClick: () => { if (!selected.size) return; finishSelection(); }
         });
-        footer.append(footerAllBtn, footerOkBtn);
+        footer.append(
+          el('button', {
+            class: 'btn btn-sm btn-ghost', text: '返回', title: '返回新建卡片',
+            style: { height: '24px', minHeight: '0', padding: '0 8px', fontSize: '11.5px' },
+            onClick: () => closeBrowser(null)
+          }),
+          footerAllBtn,
+          footerOkBtn
+        );
         syncFooter();
       } else {
         footer.append(el('div', {
           text: '点一个文件即可选中',
           style: { flex: '1', fontSize: '11.5px', color: 'var(--text-2)' }
         }), el('button', {
-          class: 'btn btn-sm btn-ghost', text: '取消',
+          class: 'btn btn-sm btn-ghost', text: '返回', title: '返回新建卡片',
           style: { height: '24px', minHeight: '0', padding: '0 10px', fontSize: '11.5px' },
-          onClick: () => { mask.remove(); resolve(null); }
+          onClick: () => closeBrowser(null)
         }));
       }
     };
@@ -177,31 +215,98 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       loadDir();
     };
 
-    async function finishSelection(handlesOverride) {
+    async function finishSelection(entriesOverride) {
       if (busy) return;
-      const handles = handlesOverride || displayedFiles.filter(e => selected.has(e.handle)).map(e => e.handle);
-      if (!handles.length) return;
+      const entries = entriesOverride || displayedFiles.filter(e => selected.has(e.handle));
+      if (!entries.length) return;
       busy = true;
       try {
         const files = [];
-        for (const h of handles) {
-          try { files.push(await h.getFile()); } catch (e) { console.warn('[favFolder] 读取文件失败', e); }
+        for (const entry of entries) {
+          try {
+            // 元数据阶段已取过 File 的直接复用，避免再次读盘
+            files.push(entry._file || await entry.handle.getFile());
+          } catch (e) { console.warn('[favFolder] 读取文件失败', e); }
         }
         if (!files.length) {
           toastError('读取文件失败（文件可能已被移动或删除）');
           return;
         }
-        mask.remove();
-        resolve(files);
+        closeBrowser(files);
       } finally {
         busy = false;
       }
     }
 
+    /** 只刷新所有行的勾选/高亮状态（不重建 DOM，保留已加载的预览图） */
+    function refreshSelectionUI() {
+      for (const [entry, refs] of rowRefs) {
+        const sel = selected.has(entry.handle);
+        if (refs.cb) refs.cb.checked = sel;
+        if (refs.row) refs.row.style.background = sel ? 'rgba(142,202,230,.18)' : 'transparent';
+      }
+      syncFooter();
+    }
+
+    /** 渐进加载每个文件的修改时间 / 大小 / 图片缩略图（最多 4 个并发，切目录自动作废） */
+    function startMetaLoad(token) {
+      const queue = lastFiles.slice();
+      let active = 0;
+      const pump = () => {
+        if (token !== metaToken) return;
+        while (active < 4 && queue.length) {
+          const entry = queue.shift();
+          active++;
+          (async () => {
+            try {
+              const file = await entry.handle.getFile();
+              entry._file = file;
+              if (token !== metaToken) return;
+              const refs = rowRefs.get(entry);
+              if (!refs) return;
+              const meta = [fmtTime(file.lastModified), fmtSize(file.size)].filter(Boolean).join(' · ');
+              if (refs.metaEl) refs.metaEl.textContent = meta;
+              if (isImageName(entry.name) || (file.type || '').startsWith('image/')) {
+                let url = null;
+                try { url = URL.createObjectURL(file); } catch (e) { url = null; }
+                if (url) {
+                  thumbUrls.add(url);
+                  const img = document.createElement('img');
+                  img.alt = '';
+                  img.loading = 'lazy';
+                  img.decoding = 'async';
+                  img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+                  img.onerror = () => {
+                    try { img.remove(); } catch (e) { }
+                    thumbUrls.delete(url);
+                    try { URL.revokeObjectURL(url); } catch (e) { }
+                    if (refs.thumbEl) refs.thumbEl.textContent = fileIcon(entry.name);
+                  };
+                  img.src = url;
+                  if (token === metaToken && refs.thumbEl) {
+                    refs.thumbEl.textContent = '';
+                    refs.thumbEl.appendChild(img);
+                  }
+                }
+              }
+            } catch (e) {
+              // 单个文件读取失败：保留图标占位，不影响其它行
+            } finally {
+              active--;
+              pump();
+            }
+          })();
+        }
+      };
+      pump();
+    }
+
     function renderRows() {
       listBox.innerHTML = '';
+      rowRefs.clear();
       const dirs = lastDirs;
       const files = lastFiles;
+      const token = metaToken;
       if (!dirs.length && !files.length) {
         listBox.appendChild(el('div', {
           text: lastRawFileCount > 0 ? '没有符合条件的文件' : '这个文件夹是空的',
@@ -212,14 +317,14 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       dirs.forEach(d => {
         listBox.appendChild(el('div', {
           style: {
-            display: 'flex', alignItems: 'center', gap: '8px', padding: '7px 8px', borderRadius: '6px',
-            cursor: 'pointer', fontSize: '14px', borderBottom: '1px solid rgba(0,0,0,.04)'
+            display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 8px', borderRadius: '6px',
+            cursor: 'pointer', fontSize: '13px', borderBottom: '1px solid rgba(0,0,0,.04)'
           },
           onClick: () => enterDir(d),
         }, [
           el('span', { text: '📁', style: { fontSize: '15px' } }),
           el('span', { text: d.name, style: { flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
-          el('span', { text: '›', style: { color: 'var(--text-3)', fontSize: '14px' } }),
+          el('span', { text: '›', style: { color: 'var(--text-3)', fontSize: '13px' } }),
         ]));
       });
       files.forEach(entry => {
@@ -229,37 +334,67 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
           style: { width: '15px', height: '15px', flexShrink: '0', accentColor: 'var(--primary)', pointerEvents: 'none' }
         }) : null;
         if (cb) cb.checked = isSel;
+        const thumbEl = el('span', {
+          text: fileIcon(entry.name),
+          style: {
+            width: '34px', height: '34px', flexShrink: '0', borderRadius: '5px',
+            background: 'var(--bg)', border: '1px solid rgba(0,0,0,.04)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            overflow: 'hidden', fontSize: '16px', color: 'var(--text-3)'
+          }
+        });
+        const metaEl = el('span', {
+          text: '',
+          style: {
+            fontSize: '10px', color: 'var(--text-3)', lineHeight: '13px', height: '13px',
+            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+          }
+        });
         const row = el('div', {
           style: {
-            display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 7px', borderRadius: '6px',
+            display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 6px', borderRadius: '6px',
             cursor: 'pointer', fontSize: '13px', borderBottom: '1px solid rgba(0,0,0,.04)',
             background: isSel ? 'rgba(142,202,230,.18)' : 'transparent'
           },
           onClick: () => {
             if (busy) return;
-            if (!multiple) { finishSelection([entry.handle]); return; }
+            if (!multiple) { finishSelection([entry]); return; }
             if (selected.has(entry.handle)) selected.delete(entry.handle);
             else selected.set(entry.handle, entry);
-            // 只更新当前行，避免重绘整表丢失滚动位置
+            // 只更新当前行，避免重绘整表丢失滚动位置与缩略图
             if (cb) cb.checked = selected.has(entry.handle);
             row.style.background = selected.has(entry.handle) ? 'rgba(142,202,230,.18)' : 'transparent';
             syncFooter();
           }
         }, [
           cb,
-          el('span', { text: fileIcon(entry.name), style: { fontSize: '15px', flexShrink: '0' } }),
-          el('span', { text: entry.name, style: { flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
+          thumbEl,
+          el('span', {
+            style: { flex: '1', minWidth: '0', display: 'flex', flexDirection: 'column' }
+          }, [
+            el('span', {
+              text: entry.name,
+              style: { fontSize: '12.5px', lineHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+            }),
+            metaEl,
+          ]),
           multiple ? null : el('span', { text: '选择 ›', style: { fontSize: '11px', color: 'var(--primary)', flexShrink: '0' } }),
         ]);
+        rowRefs.set(entry, { row, cb, metaEl, thumbEl });
         listBox.appendChild(row);
       });
       syncFooter();
+      startMetaLoad(token);
     }
 
     let lastDirs = [], lastFiles = [], lastRawFileCount = 0;
 
     async function loadDir(retryAfterPerm = true) {
       const cur = pathStack[pathStack.length - 1];
+      // 切目录/重试：作废上一批尚未完成的元数据与缩略图
+      metaToken++;
+      cleanupThumbs();
+      rowRefs.clear();
       backBtn.style.display = pathStack.length > 1 ? '' : 'none';
       pathLine.textContent = pathStack.map(p => p.name).join(' / ');
       listBox.innerHTML = '';
@@ -295,7 +430,8 @@ function openFolderBrowser(folder, { accept = '', multiple = true } = {}) {
       }
     }
 
-    mask.addEventListener('click', (e) => { if (e.target === mask) { mask.remove(); resolve(null); } });
+    // 点遮罩、✕、返回都直接关闭本层（并通知上层把来源面板一并关掉，一步回到新建卡片）
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeBrowser(null); });
     box.append(header, listBox, footer);
     mask.appendChild(box);
     document.body.appendChild(mask);
@@ -373,8 +509,9 @@ export async function openFileSourceChooser(opts = {}) {
       }
       await touchFavFolder(folder);
       const files = await openFolderBrowser(folder, { accept, multiple });
+      // 不管选中还是取消，都关掉来源面板：取消/返回时一步回到新建卡片面板
+      removeSheet();
       if (files && files.length) {
-        removeSheet();
         try { await onFiles(files); } catch (e) { console.error('[favFolder] 处理文件失败', e); toastError('处理文件失败：' + ((e && e.message) || e)); }
       }
     } finally {
