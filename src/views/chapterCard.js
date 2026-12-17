@@ -1318,8 +1318,28 @@ export function taskCard(task, currentFolderId, depth = 0) {
   if (!window.__expandedTaskActions) window.__expandedTaskActions = new Set();
   const isActionsExpanded = window.__expandedTaskActions.has(task.id);
 
-  const subFolders = store.getTasks().filter(t => t.parentId === task.id);
+  const allTasksNow = store.getTasks();
+  const subFolders = allTasksNow.filter(t => t.parentId === task.id);
   const hasSub = subFolders.length > 0;
+
+  // 层级联动勾选：勾选/取消父文件夹时，连同所有子孙文件夹一起切换
+  const collectDescendantIds = (id, acc, guard) => {
+    if (guard > 50) return acc;
+    allTasksNow.forEach(t => {
+      if (t.parentId === id && !acc.has(t.id)) {
+        acc.add(t.id);
+        collectDescendantIds(t.id, acc, guard + 1);
+      }
+    });
+    return acc;
+  };
+  const toggleTaskSelection = (id, checked) => {
+    const sel = window.selectedIds;
+    if (!sel) return;
+    const ids = collectDescendantIds(id, new Set([id]), 0);
+    ids.forEach(fid => { if (checked) sel.add(fid); else sel.delete(fid); });
+    if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal();
+  };
 
   let collapsedList = [];
   try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (e) { }
@@ -1364,8 +1384,7 @@ export function taskCard(task, currentFolderId, depth = 0) {
       if (e.target.closest('.toggle-btn') || e.target.closest('.card-actions') || e.target.closest('input')) return;
 
       if (isBatchMode) {
-        if (isSelected) window.selectedIds.delete(task.id); else window.selectedIds.add(task.id);
-        if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal();
+        toggleTaskSelection(task.id, !isSelected);
         return;
       }
 
@@ -1382,8 +1401,7 @@ export function taskCard(task, currentFolderId, depth = 0) {
         isBatchMode ? el('input', {
           type: 'checkbox', checked: isSelected, style: { marginRight: '6px', flexShrink: '0' },
           onChange: (e) => {
-            if (e.target.checked) window.selectedIds.add(task.id); else window.selectedIds.delete(task.id);
-            if (typeof window.renderHomeGlobal === 'function') window.renderHomeGlobal();
+            toggleTaskSelection(task.id, e.target.checked);
           }
         }) : null,
 

@@ -2434,6 +2434,12 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     .point-title { font-size: 16px; font-weight: bold; margin-bottom: 8px; color: #333; }
     .explanation { color: #333; font-size: 14px; margin-bottom: 12px; background: #f9f9f9; padding: 8px; border-radius: 4px; }
 
+    /* 文件夹层级标题：越深字号越小、左边框越浅 */
+    .folder-lv0 { border-left: 5px solid #5FA8C7; padding-left: 8px; }
+    .folder-lv1 { border-left: 4px solid #8ECAE6; }
+    .folder-lv2 { border-left: 3px solid #B7D7E8; }
+    .folder-lv3, .folder-lv4 { border-left: 2px solid #D6E8F2; }
+
     /* 大纲分组标题 */
     .outline-title { color: #B8860B; font-size: 15px; margin-top: 18px; page-break-after: avoid; }
     /* 标签（数据里若带 statusTags/tags 才显示） */
@@ -2572,7 +2578,10 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   // 递归渲染某文件夹：先大纲树（按大纲顺序排卡片），再未归入大纲的游离卡片，最后子文件夹
   const printedPointIds = new Set();
   const renderFolder = async (folder, depth) => {
-    htmlContent += `<h2>${folder.name}</h2>\n`;
+    // 层级字号区分：顶级最大，每深一级递减（h2 基准 20px，每级 -2px，最小 14px）+ 缩进
+    const h2Size = Math.max(14, 20 - depth * 2);
+    const h2Indent = depth * 18;
+    htmlContent += `<h2 class="folder-lv${Math.min(depth, 4)}" style="font-size:${h2Size}px;padding-left:${h2Indent + 8}px">${folder.name}</h2>\n`;
     const folderPts = pointsByFolder.get(folder.id) || [];
     const myOutlines = outlinesByFolder.get(folder.id) || [];
     const childOutlineMap = new Map();
