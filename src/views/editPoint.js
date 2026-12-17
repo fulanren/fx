@@ -420,9 +420,9 @@ export function renderEditPoint({ params, query }) {
       mod.prewarmOCR();
       const sel = await mod.pickPdfPagesForOCR(file);
       if (!sel) return;
-      toastSuccess(`正在识别 ${sel.pageNums.length} 页文字...`);
       let allText = '';
-      for (const n of sel.pageNums) {
+      for (let pi = 0; pi < sel.pageNums.length; pi++) {
+        const n = sel.pageNums[pi];
         try {
           const page = await sel.pdf.getPage(n);
           // OCR 用不到 3x 超采样：把页面长边限制在 2000px 以内，渲染和识别都更快
@@ -432,8 +432,8 @@ export function renderEditPoint({ params, query }) {
           const canvas = document.createElement('canvas');
           canvas.width = vp.width; canvas.height = vp.height;
           await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-          // 直接把 canvas 交给 OCR 预处理（省掉一次 PNG 编码 + 解码）
-          const res = await mod.runOCRBlob(canvas, { silent: true });
+          // 直接把 canvas 交给 OCR 预处理（省掉一次 PNG 编码 + 解码）；silent 下用 statusPrefix 保留进度提示
+          const res = await mod.runOCRBlob(canvas, { silent: true, statusPrefix: `第 ${pi + 1}/${sel.pageNums.length} 页` });
           if (res && res.text && res.text.trim()) allText += res.text.trim() + '\n\n';
         } catch (e) {
           console.warn(`第 ${n} 页识别失败`, e);

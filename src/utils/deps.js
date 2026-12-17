@@ -108,7 +108,15 @@ export function missingLibMsg(winName) {
 //   core   → npmmirror（tesseract.js-core 5.1.1，约 3.9MB）
 //   lang   → jsdelivr 的 gcore 节点（4.0.0_best_int，中文 1.7MB / 英文 2.9MB）
 // 第二个源是 jsdelivr 的 testingcf 节点，仅当 worker 级失败时换源重试一次。
+// 首选「同源自托管」：整站既然能从当前域名打开，说明这个源一定可达；
+// 手机/平板不再受 jsdelivr、cdnjs 等在移动网络下被墙/超时的影响。
+// 只有自托管资源缺失或个别老设备不支持 SIMD 时，才依次回落到下面的公共镜像。
 const OCR_SOURCES = [
+  {
+    workerPath: vendorUrl('ocr-assets/tesseract/worker.min.js'),
+    corePath: vendorUrl('ocr-assets/tesseract/core'),
+    langPath: vendorUrl('ocr-assets/tesseract/lang'),
+  },
   {
     workerPath: 'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/worker.min.js',
     corePath: 'https://registry.npmmirror.com/tesseract.js-core/5.1.1/files',
@@ -120,6 +128,20 @@ const OCR_SOURCES = [
     langPath: 'https://testingcf.jsdelivr.net/gh/naptha/tessdata@gh-pages/4.0.0_best_int',
   },
 ];
+
+// 平板/手机弱网下 worker 初始化或识别可能无限等待（fetch 挂起不会报错），必须加兜底超时，
+// 否则「识别中」提示一直挂着，整条 OCR 队列也会被卡死，后续再点也没反应。
+const OCR_WORKER_INIT_TIMEOUT = 60000;
+const OCR_RECOGNIZE_TIMEOUT = 90000;
+const OCR_ONESHOT_TIMEOUT = 120000;
+
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
 
 /** tesseract 的 worker 报错 reject 的是一个字符串（event.message），必须兼容成可读文本 */
 export function ocrErrText(e) {
@@ -148,12 +170,16 @@ async function createOcrWorker(langs) {
   let last = null;
   for (let i = 0; i < OCR_SOURCES.length; i++) {
     const src = OCR_SOURCES[i];
+    let rawPromise = null;
+    let gotWorker = null;
     try {
-      const worker = await window.Tesseract.createWorker(langs, 1, {
+      rawPromise = window.Tesseract.createWorker(langs, 1, {
         ...src,
         // 用代理 logger，让排队中的每个任务都能拿到自己的进度回调
         logger: (m) => { try { if (__ocrActiveLogger) __ocrActiveLogger(m); } catch (_) { } },
       });
+      const worker = await withTimeout(rawPromise, OCR_WORKER_INIT_TIMEOUT, `创建 OCR 引擎超时（${Math.round(OCR_WORKER_INIT_TIMEOUT / 1000)} 秒）`);
+      gotWorker = worker;
       try {
         // 图片是我们自己 canvas 转出来的，没有 DPI 信息；显式给 300 DPI 避免 Tesseract 乱估分辨率影响准确率
         await worker.setParameters({
@@ -164,10 +190,14 @@ async function createOcrWorker(langs) {
       return worker;
     } catch (e) {
       last = e;
+      // 超时后原始创建流程可能稍后才完成：拿到 worker 立即销毁，避免泄漏一个后台 worker
+      if (rawPromise && !gotWorker) {
+        rawPromise.then(w => { if (w && w !== gotWorker) { try { w.terminate(); } catch (_) { } } }).catch(() => { });
+      }
       const text = ocrErrText(e);
       console.warn(`[OCR] 建 worker 源 ${i + 1} 失败：${text}`);
       // 只有 worker / 脚本 / 网络级失败值得换源；参数级失败换源没用
-      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata/i.test(text);
+      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata|timeout|超时/i.test(text);
       if (!retryable) break;
     }
   }
@@ -232,14 +262,22 @@ async function recognizeOnSharedWorker(input, langs, logger) {
     try {
       const worker = await getOcrWorker(langs);
       try {
-        return cleanOcrResult(await worker.recognize(input, {}, OCR_OUTPUT));
+        const r = await withTimeout(worker.recognize(input, {}, OCR_OUTPUT), OCR_RECOGNIZE_TIMEOUT, `识别文字超时（${Math.round(OCR_RECOGNIZE_TIMEOUT / 1000)} 秒）`);
+        return cleanOcrResult(r);
       } catch (e) {
-        // 常驻 worker 可能已异常崩溃：销毁重建后重试一次
+        // 常驻 worker 可能已异常崩溃或卡死：销毁重建后重试一次
         console.warn('[OCR] worker 识别失败，重建 worker 重试：', ocrErrText(e));
+        if (__ocrWorkers.get(langs) === worker) __ocrWorkers.delete(langs);
         try { await worker.terminate(); } catch (_) { }
-        __ocrWorkers.delete(langs);
         const fresh = await getOcrWorker(langs);
-        return cleanOcrResult(await fresh.recognize(input, {}, OCR_OUTPUT));
+        try {
+          const r2 = await withTimeout(fresh.recognize(input, {}, OCR_OUTPUT), OCR_RECOGNIZE_TIMEOUT, `识别文字超时（${Math.round(OCR_RECOGNIZE_TIMEOUT / 1000)} 秒）`);
+          return cleanOcrResult(r2);
+        } catch (e2) {
+          if (__ocrWorkers.get(langs) === fresh) __ocrWorkers.delete(langs);
+          try { await fresh.terminate(); } catch (_) { }
+          throw e2;
+        }
       }
     } finally {
       __ocrActiveLogger = null;
@@ -270,15 +308,16 @@ export async function ocrRecognize(input, langs = 'chi_sim+eng', extraOptions = 
   for (let i = 0; i < OCR_SOURCES.length; i++) {
     const src = OCR_SOURCES[i];
     try {
-      return cleanOcrResult(await window.Tesseract.recognize(input, langs, {
+      const r = await withTimeout(window.Tesseract.recognize(input, langs, {
         ...src,
         ...extraOptions,             // logger 等原参数照旧透传（同名 key 以调用方为准）
-      }));
+      }), OCR_ONESHOT_TIMEOUT, `识别文字超时（${Math.round(OCR_ONESHOT_TIMEOUT / 1000)} 秒）`);
+      return cleanOcrResult(r);
     } catch (e) {
       last = e;
       const text = ocrErrText(e);
       // 只有 worker / 脚本 / 网络级失败值得换源；图片解码失败换源也没用
-      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata/i.test(text);
+      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata|timeout|超时/i.test(text);
       console.warn(`[OCR] 源 ${i + 1} 失败：${text}`);
       if (!retryable) break;
     }

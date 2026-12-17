@@ -2,10 +2,11 @@ import { el } from '../utils/dom.js';
 import * as store from '../store.js';
 import { getImageCached, dbGet, dbPut } from '../db.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { ocrRecognize, ocrErrText } from '../utils/deps.js';
+import { ocrRecognize, ocrErrText, vendorUrl } from '../utils/deps.js';
 import { filterOcrResult } from '../utils/ocrFilter.js';
 
 export async function runOCR(imageId) {
+  let statusToast = null;
   try {
     const img = await getImageCached(imageId);
     if (!img) { toastError('图片不存在'); return null; }
@@ -21,7 +22,18 @@ export async function runOCR(imageId) {
     const blob = img.originalBlob || img.annotatedBlob;
     if (!blob) { toastError('原图不存在'); return null; }
 
-    toastSuccess('识别中，请稍候…（首次需下载语言包）');
+    // 常驻进度提示：平板首次识别要下载内核/语言包 + 算几十秒，2.5 秒就消失的 toast 会让人以为卡死
+    statusToast = toastSuccess('正在准备识别文字…（首次需加载引擎，请稍候）', { duration: 0 });
+    const ocrLogger = (m) => {
+      if (!statusToast || !m) return;
+      const st = String(m.status || '');
+      const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : null;
+      let label = '';
+      if (/recognizing/i.test(st)) label = pct !== null ? `正在识别文字… ${pct}%` : '正在识别文字…';
+      else if (/traineddata|language/i.test(st)) label = pct !== null ? `正在加载语言包… ${pct}%（首次较慢）` : '正在加载语言包…（首次较慢）';
+      else if (/core|initializ|loading/i.test(st)) label = pct !== null ? `正在准备识别引擎… ${pct}%` : '正在准备识别引擎…';
+      if (label) statusToast.update(label);
+    };
 
     //通过 Canvas 强制转换成最纯净的 Base64
     const base64Image = await new Promise((resolve) => {
@@ -61,7 +73,7 @@ export async function runOCR(imageId) {
     try {
       // 走统一入口：内部固定了 worker / core / 语言包的国内可达镜像，
       // 直接 createWorker() 会用 jsdelivr 默认地址，国内多半 load 不起来。
-      const result = await ocrRecognize(base64Image, 'chi_sim+eng');
+      const result = await ocrRecognize(base64Image, 'chi_sim+eng', { logger: ocrLogger });
       data = (result && result.data) || {};
       text = (data.text || '').trim();
     } catch (err) {
@@ -99,11 +111,14 @@ export async function runOCR(imageId) {
     console.warn('OCR 运行异常:', e);
     toastError('OCR 失败：' + ocrErrText(e));
     return null;
+  } finally {
+    if (statusToast) statusToast.remove();
   }
 }
 
 // 多源加载 tesseract 主脚本：等脚本真正加载出 window.Tesseract 才 resolve（避免冷启动误报未加载）
 const OCR_MAIN_URLS = [
+  vendorUrl('ocr-assets/tesseract/tesseract.min.js'),   // 同源自托管，移动网络下最稳
   'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
   'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js',
   'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',

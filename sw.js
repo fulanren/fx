@@ -49,6 +49,8 @@ const SHELL = [
   './src/migrate.js',
   './src/utils/deps.js',
   './src/utils/ocrFilter.js',
+  './ocr-assets/tesseract/tesseract.min.js',
+  './ocr-assets/tesseract/worker.min.js',
   './src/utils/dom.js',
   './src/utils/id.js',
   './src/utils/date.js',

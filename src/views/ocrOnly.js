@@ -3,12 +3,13 @@
 //  - pickPdfPagesForOCR(file)：打开 PDF 选页框，返回 { pdf, pageNums, scale }，不落库任何文件
 import { el } from '../utils/dom.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { ensurePdfJsAsync, ocrRecognize, ocrErrText, prewarmOcrWorker } from '../utils/deps.js';
+import { ensurePdfJsAsync, ocrRecognize, ocrErrText, prewarmOcrWorker, vendorUrl } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 import { filterOcrResult } from '../utils/ocrFilter.js';
 
 // tesseract 主脚本多源兜底：CDN 单个源不通/慢时不至于一直卡在「识别中」
 const OCR_MAIN_URLS = [
+  vendorUrl('ocr-assets/tesseract/tesseract.min.js'),   // 同源自托管，移动网络下最稳
   'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
   'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js',
   'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
@@ -112,15 +113,31 @@ export async function prewarmOCR() {
 
 /** 纯识别：直接对传入的 File/Blob/Canvas 做 OCR 并返回文字，不入库图片、不写 OCR 缓存、不依赖卡片已保存 */
 export async function runOCRBlob(blob, options = {}) {
+  let statusToast = null;
   try {
     if (!blob) { toastError('图片文件为空'); return null; }
 
     if (!window.Tesseract) {
-      await loadScript();
+      try { await loadScript(); } catch (e) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
     }
     if (!window.Tesseract) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
 
-    if (!options.silent) toastSuccess('识别中，请稍候…（首次需下载语言包）');
+    // 常驻进度提示：平板首次识别要下载内核/语言包 + 算几十秒，2.5 秒就消失的 toast 会让人以为卡死
+    const prefix = options.statusPrefix ? options.statusPrefix + ' · ' : '';
+    if (!options.silent || options.statusPrefix) {
+      statusToast = toastSuccess(prefix + '正在准备识别文字…（首次需加载引擎，请稍候）', { duration: 0 });
+    }
+    const ocrLogger = (m) => {
+      if (!statusToast || !m) return;
+      const st = String(m.status || '');
+      const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : null;
+      let label = '';
+      if (/recognizing/i.test(st)) label = pct !== null ? `正在识别文字… ${pct}%` : '正在识别文字…';
+      else if (/traineddata|language/i.test(st)) label = pct !== null ? `正在加载语言包… ${pct}%（首次较慢）` : '正在加载语言包…（首次较慢）';
+      else if (/core|initializ|loading/i.test(st)) label = pct !== null ? `正在准备识别引擎… ${pct}%` : '正在准备识别引擎…';
+      if (label) statusToast.update(prefix + label);
+    };
+
     const base64Image = await blobToDataUrl(blob);
     if (!base64Image) { toastError('图片解码失败'); return null; }
 
@@ -134,7 +151,7 @@ export async function runOCRBlob(blob, options = {}) {
     let text = '';
     let data = {};
     try {
-      const result = await ocrRecognize(base64Image, 'chi_sim+eng');
+      const result = await ocrRecognize(base64Image, 'chi_sim+eng', { logger: ocrLogger });
       data = (result && result.data) || {};
       text = (data.text || '').trim();
     } catch (err) {
@@ -159,6 +176,8 @@ export async function runOCRBlob(blob, options = {}) {
     console.warn('OCR 运行异常:', e);
     toastError('OCR 失败：' + ocrErrText(e));
     return null;
+  } finally {
+    if (statusToast) statusToast.remove();
   }
 }
 
