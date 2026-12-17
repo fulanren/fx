@@ -128,9 +128,126 @@ export function ocrErrText(e) {
   try { return JSON.stringify(e); } catch (_) { return String(e); }
 }
 
+// ============ OCR 复用 worker（提速关键） ============
+// 旧做法每次识别都走 Tesseract.recognize()：它内部每次 createWorker + terminate，
+// 于是每张图/每一页 PDF 都要重新初始化一次 worker（加载 core wasm + 语言包，最慢的环节），
+// 多页 PDF 尤其明显。这里改成一个常驻 worker 按语言缓存复用，所有识别任务排队串行执行
+// （tesseract 单个 worker 不支持并发识别）；空闲 2 分钟自动 terminate 释放内存。
+const __ocrWorkers = new Map();     // langs -> worker
+const __ocrWorkerPending = new Map(); // langs -> 正在创建的 worker promise（避免预热与识别并发各建一个）
+let __ocrQueue = Promise.resolve();
+let __ocrActiveLogger = null;
+let __ocrBusy = 0;
+let __ocrIdleTimer = null;
+
+async function createOcrWorker(langs) {
+  if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') {
+    throw new Error('OCR 识别引擎未加载（请检查网络，库需从 CDN 加载）');
+  }
+  let last = null;
+  for (let i = 0; i < OCR_SOURCES.length; i++) {
+    const src = OCR_SOURCES[i];
+    try {
+      const worker = await window.Tesseract.createWorker(langs, 1, {
+        ...src,
+        // 用代理 logger，让排队中的每个任务都能拿到自己的进度回调
+        logger: (m) => { try { if (__ocrActiveLogger) __ocrActiveLogger(m); } catch (_) { } },
+      });
+      try {
+        // 图片是我们自己 canvas 转出来的，没有 DPI 信息；显式给 300 DPI 避免 Tesseract 乱估分辨率影响准确率
+        await worker.setParameters({
+          user_defined_dpi: '300',
+          preserve_interword_spaces: '1',   // 保留词间空格，排版/表格文字更像原文
+        });
+      } catch (_) { }
+      return worker;
+    } catch (e) {
+      last = e;
+      const text = ocrErrText(e);
+      console.warn(`[OCR] 建 worker 源 ${i + 1} 失败：${text}`);
+      // 只有 worker / 脚本 / 网络级失败值得换源；参数级失败换源没用
+      const retryable = typeof e === 'string' || /worker|import|script|network|fetch|load|traineddata/i.test(text);
+      if (!retryable) break;
+    }
+  }
+  throw new Error(ocrErrText(last));
+}
+
+async function getOcrWorker(langs) {
+  if (__ocrWorkers.has(langs)) return __ocrWorkers.get(langs);
+  if (__ocrWorkerPending.has(langs)) return __ocrWorkerPending.get(langs);
+  const p = createOcrWorker(langs)
+    .then((w) => { __ocrWorkers.set(langs, w); return w; })
+    .finally(() => { __ocrWorkerPending.delete(langs); });
+  __ocrWorkerPending.set(langs, p);
+  return p;
+}
+
+function scheduleOcrIdleCleanup() {
+  if (__ocrIdleTimer) clearTimeout(__ocrIdleTimer);
+  __ocrIdleTimer = setTimeout(async () => {
+    if (__ocrBusy > 0) { scheduleOcrIdleCleanup(); return; }
+    const workers = [...__ocrWorkers.values()];
+    __ocrWorkers.clear();
+    for (const w of workers) { try { await w.terminate(); } catch (_) { } }
+  }, 120000);
+}
+
+/** 预热 OCR worker：在打开选图/选页对话框时调用，把「建 worker」和用户挑文件的时间重叠 */
+export async function prewarmOcrWorker(langs = 'chi_sim+eng') {
+  const c = checkLib('Tesseract');
+  if (!c.ok) throw new Error(c.hint);
+  try {
+    await getOcrWorker(langs);
+    scheduleOcrIdleCleanup();
+    return true;
+  } catch (e) {
+    console.warn('[OCR] 预热失败：', ocrErrText(e));
+    return false;
+  }
+}
+
+async function recognizeOnSharedWorker(input, langs, logger) {
+  const run = async () => {
+    __ocrBusy++;
+    if (__ocrIdleTimer) { clearTimeout(__ocrIdleTimer); __ocrIdleTimer = null; }
+    __ocrActiveLogger = logger || null;
+    try {
+      const worker = await getOcrWorker(langs);
+      try {
+        return await worker.recognize(input);
+      } catch (e) {
+        // 常驻 worker 可能已异常崩溃：销毁重建后重试一次
+        console.warn('[OCR] worker 识别失败，重建 worker 重试：', ocrErrText(e));
+        try { await worker.terminate(); } catch (_) { }
+        __ocrWorkers.delete(langs);
+        const fresh = await getOcrWorker(langs);
+        return await fresh.recognize(input);
+      }
+    } finally {
+      __ocrActiveLogger = null;
+      __ocrBusy--;
+      if (__ocrBusy === 0) scheduleOcrIdleCleanup();
+    }
+  };
+  const p = __ocrQueue.then(run, run);
+  __ocrQueue = p.then(() => { }, () => { });
+  return p;
+}
+
 export async function ocrRecognize(input, langs = 'chi_sim+eng', extraOptions = {}) {
   const c = checkLib('Tesseract');
   if (!c.ok) throw new Error(c.hint);
+  const logger = extraOptions && typeof extraOptions.logger === 'function' ? extraOptions.logger : null;
+
+  if (typeof window.Tesseract.createWorker === 'function') {
+    try {
+      return await recognizeOnSharedWorker(input, langs, logger);
+    } catch (e) {
+      // 共享 worker 彻底失败时，兜底走一次性 recognize（内部会按源重试）
+      console.warn('[OCR] 共享 worker 失败，改用一次性识别兜底：', ocrErrText(e));
+    }
+  }
 
   let last = null;
   for (let i = 0; i < OCR_SOURCES.length; i++) {

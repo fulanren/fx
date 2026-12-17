@@ -401,6 +401,8 @@ export function renderEditPoint({ params, query }) {
     if (!file) return;
     try {
       const mod = await import('./ocrOnly.js');
+      // 先预热 OCR worker：用户挑页的这段时间正好用来初始化引擎
+      mod.prewarmOCR();
       const sel = await mod.pickPdfPagesForOCR(file);
       if (!sel) return;
       toastSuccess(`正在识别 ${sel.pageNums.length} 页文字...`);
@@ -408,13 +410,15 @@ export function renderEditPoint({ params, query }) {
       for (const n of sel.pageNums) {
         try {
           const page = await sel.pdf.getPage(n);
-          const vp = page.getViewport({ scale: sel.scale });
+          // OCR 用不到 3x 超采样：把页面长边限制在 2000px 以内，渲染和识别都更快
+          const base = page.getViewport({ scale: 1 });
+          const scale = Math.min(sel.scale, 2000 / Math.max(base.width, base.height));
+          const vp = page.getViewport({ scale });
           const canvas = document.createElement('canvas');
           canvas.width = vp.width; canvas.height = vp.height;
           await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-          const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-          if (!blob) continue;
-          const res = await mod.runOCRBlob(blob, { silent: true });
+          // 直接把 canvas 交给 OCR 预处理（省掉一次 PNG 编码 + 解码）
+          const res = await mod.runOCRBlob(canvas, { silent: true });
           if (res && res.text && res.text.trim()) allText += res.text.trim() + '\n\n';
         } catch (e) {
           console.warn(`第 ${n} 页识别失败`, e);
@@ -465,6 +469,8 @@ export function renderEditPoint({ params, query }) {
         el('button', {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
+            // 选文件的同时后台预热 OCR 引擎
+            import('./ocrOnly.js').then(m => m.prewarmOCR()).catch(() => { });
             const fileInput = document.createElement('input');
             fileInput.type = 'file'; fileInput.accept = 'image/*,.pdf,application/pdf';
             fileInput.onchange = (e) => {

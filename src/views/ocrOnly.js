@@ -3,43 +3,92 @@
 //  - pickPdfPagesForOCR(file)：打开 PDF 选页框，返回 { pdf, pageNums, scale }，不落库任何文件
 import { el } from '../utils/dom.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { ensurePdfJs, ocrRecognize, ocrErrText } from '../utils/deps.js';
+import { ensurePdfJs, ocrRecognize, ocrErrText, prewarmOcrWorker } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 
+let __ocrScriptPromise = null;
 function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
-    const s = document.createElement('script');
+  if (window.Tesseract) return Promise.resolve();
+  if (__ocrScriptPromise) return __ocrScriptPromise;
+  __ocrScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    const s = existing || document.createElement('script');
+    s.addEventListener('load', () => resolve());
+    s.addEventListener('error', () => { __ocrScriptPromise = null; reject(new Error('OCR 引擎脚本加载失败')); });
+    if (existing) {
+      if (window.Tesseract) resolve();
+      return;
+    }
     s.src = src;
-    s.onload = resolve;
-    s.onerror = reject;
     document.head.appendChild(s);
   });
+  return __ocrScriptPromise;
 }
 
-/** 把图片 Blob 转成白底 JPEG Base64（Tesseract 对透明/色彩空间不规范的原图容易识别失败） */
-export function blobToDataUrl(blob) {
+// OCR 分辨率窗口：
+//  - 超大原图缩到长边 2000：图片再大 Tesseract 不会更准，只会成倍变慢
+//  - 小图放大到长边约 1500（最多 2.5 倍）：字太小是识别不准的主要原因之一
+const OCR_MAX_EDGE = 2000;
+const OCR_UP_EDGE = 1100;
+const OCR_UP_TARGET = 1500;
+
+function loadImageFromBlob(blob) {
   return new Promise((resolve) => {
     const imgObj = new Image();
     const url = URL.createObjectURL(blob);
-    imgObj.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = imgObj.width;
-      canvas.height = imgObj.height;
-      const ctx = canvas.getContext('2d');
-      // 填白底，防止透明 PNG 被识别成全黑
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(imgObj, 0, 0);
-      URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', 0.95));
-    };
-    imgObj.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(null);
-    };
+    imgObj.onload = () => resolve({ img: imgObj, revoke: () => URL.revokeObjectURL(url) });
+    imgObj.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
     imgObj.src = url;
   });
+}
+
+/** 统一 OCR 预处理：缩放到合适分辨率 + 白底 + JPEG Base64；支持 Blob/File 或已画好的 Canvas（省一次编解码） */
+export async function blobToDataUrl(source, opts = {}) {
+  if (!source) return null;
+  const maxEdge = opts.maxEdge || OCR_MAX_EDGE;
+  let srcEl, sw, sh, revoke = null;
+  if (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) {
+    srcEl = source; sw = source.width; sh = source.height;
+  } else {
+    const loaded = await loadImageFromBlob(source);
+    if (!loaded) return null;
+    srcEl = loaded.img; sw = srcEl.width; sh = srcEl.height; revoke = loaded.revoke;
+  }
+  if (!sw || !sh) { if (revoke) revoke(); return null; }
+
+  const longEdge = Math.max(sw, sh);
+  let scale = 1;
+  if (longEdge > maxEdge) scale = maxEdge / longEdge;
+  else if (longEdge < OCR_UP_EDGE) scale = Math.min(2.5, OCR_UP_TARGET / longEdge);
+
+  const cw = Math.max(1, Math.round(sw * scale));
+  const ch = Math.max(1, Math.round(sh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  // 填白底，防止透明 PNG 被识别成全黑
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, cw, ch);
+  if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(srcEl, 0, 0, cw, ch);
+  if (revoke) revoke();
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+/** 预热 OCR：先加载脚本并初始化常驻 worker，把等待时间藏到用户选图/选页的过程里 */
+export async function prewarmOCR() {
+  try {
+    if (!window.Tesseract) {
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
+    }
+    if (!window.Tesseract) return false;
+    return await prewarmOcrWorker('chi_sim+eng');
+  } catch (e) {
+    console.warn('OCR 预热失败：', e);
+    return false;
+  }
 }
 
 /** 判断 OCR 结果是否可信，过滤纯图形/噪点被硬识别出的乱码（与 ocr.js 同一套规则） */
@@ -73,7 +122,7 @@ function evaluateOcrQuality(data, text) {
   return { ok: true, conf, ratio };
 }
 
-/** 纯识别：直接对传入的 File/Blob 做 OCR 并返回文字，不入库图片、不写 OCR 缓存、不依赖卡片已保存 */
+/** 纯识别：直接对传入的 File/Blob/Canvas 做 OCR 并返回文字，不入库图片、不写 OCR 缓存、不依赖卡片已保存 */
 export async function runOCRBlob(blob, options = {}) {
   try {
     if (!blob) { toastError('图片文件为空'); return null; }
