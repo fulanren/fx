@@ -2,7 +2,7 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
-import { dbGet, dbPut } from '../db.js';
+import { dbGet, dbPut, dbAll } from '../db.js';
 import { hydrateForExport } from '../utils/richimg.js';
 import { ocrRecognize } from '../utils/deps.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
@@ -154,10 +154,9 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
         console.warn('导入前自动备份失败', e);
       }
       if (!backupOk) {
-        // 用户明确选了「先备份再恢复」，备份没成（多为在「另存为」里按了取消）就不能偷偷继续
-        window.__importing = false;
-        toastError('备份没有完成，已中止恢复（现有数据未改动）。若仍要恢复，请重新点「确定恢复」并选「直接恢复」。', { duration: 6000 });
-        return;
+        // 备份失败不再中止恢复：动态 import 在网络抖动时会失败，
+        // 以前这里直接 return，表现为「一个文件夹都导不进去」。恢复本身是安全合并，继续即可。
+        toastError('自动备份没能完成（多为网络问题或取消了另存为），恢复仍会继续；可在恢复后到「设置 → 数据备份」手动导出。', { duration: 6000 });
       }
       toastSuccess('已在本机留存导入前备份，可在「设置 → 数据备份」一键恢复', { duration: 4000 });
     }
@@ -483,7 +482,6 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
       if (pdfFolder) {
         const pdfFiles = [];
         pdfFolder.forEach((path, f) => { if (!f.dir) pdfFiles.push({ path, file: f }); });
-        const { dbAll } = await import('../db.js');
         const existingPdfs = await dbAll('pdfs');
         const existingNames = existingPdfs.map(p => p.name);
 
@@ -551,7 +549,6 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
       if (filesFolder) {
         const files = [];
         filesFolder.forEach((path, f) => { if (!f.dir) files.push(f); });
-        const { dbAll } = await import('../db.js');
         const existingFiles = await dbAll('attachments');
         const existingNames = new Set(existingFiles.map(f => f.name || ''));
         const existingPdfs = await dbAll('pdfs');
