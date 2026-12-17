@@ -2388,7 +2388,8 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     // 内嵌 HTML 打印版
     if (keysToExport.includes('kg_points')) {
       // 如果传入了模板文件，我们把文件名传给 buildPrintHTML，以便在 HTML 顶部做展示
-      const htmlContent = await buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName);
+      const exportOutlines = JSON.parse(localStorage.getItem('kg_custom_outlines') || '[]').filter(o => !o.deletedAt);
+      const htmlContent = await buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNamePrefix, templateFileName, exportOutlines);
       zip.file(`${fileNamePrefix}_复习打印版.html`, htmlContent);
     }
 
@@ -2432,7 +2433,13 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     .point { margin-bottom: 24px; padding: 12px; border: 1px solid #eee; border-left: 4px solid #FFD166; border-radius: 6px; page-break-inside: avoid; background: #fff; }
     .point-title { font-size: 16px; font-weight: bold; margin-bottom: 8px; color: #333; }
     .explanation { color: #333; font-size: 14px; margin-bottom: 12px; background: #f9f9f9; padding: 8px; border-radius: 4px; }
-    
+
+    /* 大纲分组标题 */
+    .outline-title { color: #B8860B; font-size: 15px; margin-top: 18px; page-break-after: avoid; }
+    /* 标签（数据里若带 statusTags/tags 才显示） */
+    .tags { margin: 4px 0 8px; }
+    .tag { display: inline-block; font-size: 12px; color: #5FA8C7; background: rgba(142,202,230,.12); border: 1px solid #8ECAE6; border-radius: 10px; padding: 1px 8px; margin-right: 6px; }
+
     /* 附件相册网格 */
     .attachment-gallery { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
     .attachment-item { flex: 0 0 auto; max-width: 100%; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; background: #fff; }
@@ -2452,77 +2459,160 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     </div>`;
   }
 
-  for (const t of exportTasks) {
-    const chs = exportChapters.filter(c => c.taskId === t.id);
-    if (chs.length === 0) continue;
-    htmlContent += `<h2>📚 ${t.name}</h2>\n`;
+  // ---- 卡片按 order 排序（用户存的 order 才是真实顺序，不能依赖 localStorage 物理顺序）----
+  const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0);
 
-    for (const c of chs) {
-      const pts = exportPoints.filter(p => p.chapterId === c.id);
-      if (pts.length === 0) continue;
-      htmlContent += `<h3>📖 ${c.name}</h3>\n`;
+  // ---- 渲染单张卡片（解释 + 标签 + 图片/PDF）----
+  const renderPointCard = async (p) => {
+    htmlContent += `<div class="point">`;
+    htmlContent += `<div class="point-title">${window.parseLinks ? window.parseLinks(p.content) : p.content}</div>`;
 
-      for (const p of pts) {
-        // 1. 先渲染知识点卡片外壳和标题
-        htmlContent += `<div class="point">`;
-        htmlContent += `<div class="point-title">${window.parseLinks ? window.parseLinks(p.content) : p.content}</div>`;
+    const safeExplain = await hydrateForExport(p.explanation || '');
+    if (safeExplain) {
+      htmlContent += `<div class="explanation">${safeExplain.replace(/\n/g, '<br>')}</div>`;
+    }
 
-        // 2. 渲染解释
-        const safeExplain = await hydrateForExport(p.explanation || '');
-        if (safeExplain) {
-          htmlContent += `<div class="explanation">${safeExplain.replace(/\n/g, '<br>')}</div>`;
-        }
+    // 标签：数据里若带 statusTags/tags 才显示（当前数据无标签字段则不显示）
+    const tags = p.statusTags || p.tags || [];
+    if (Array.isArray(tags) && tags.length > 0) {
+      htmlContent += `<div class="tags">` + tags.map(g => {
+        const label = typeof g === 'string' ? g : (g && (g.text || g.name || g.label)) || '';
+        return label ? `<span class="tag">${label}</span>` : '';
+      }).join('') + `</div>`;
+    }
 
-        // 3. 收集并渲染所有图片/PDF
-        const allImageIds = [...(p.imageIds || []), ...(p.compositeImageIds || [])];
-        if (allImageIds.length > 0) {
-          htmlContent += `<div class="attachment-gallery">`;
-
-          for (const imgId of allImageIds) {
-            const rec = await dbGet('images', imgId);
-            if (!rec) continue;
-
-            if (rec.type === 'pdf_placeholder' && rec.pdfId) {
-              const pdfRec = await dbGet('pdfs', rec.pdfId);
-              if (pdfRec && pdfRec.blob) {
-                try {
-                  const buf = await pdfRec.blob.arrayBuffer();
-                  const pdfjs = await window.pdfjsLib.getDocument({ data: buf }).promise;
-                  const page = await pdfjs.getPage(1);
-                  const vp = page.getViewport({ scale: 1.0 });
-                  const canvas = document.createElement('canvas');
-                  canvas.width = vp.width; canvas.height = vp.height;
-                  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-                  const base64 = canvas.toDataURL('image/jpeg', 0.85);
-
-                  htmlContent += `<div class="attachment-item">
-                    <div class="attachment-title">📄 ${rec.pdfName || 'PDF'}</div>
-                    <img src="${base64}">
-                  </div>`;
-                } catch (e) { console.warn('PDF转图失败', e); }
-              }
-            } else if (rec.annotatedBlob || rec.originalBlob) {
-              const blob = rec.annotatedBlob || rec.originalBlob;
-              const base64 = await new Promise((resolve) => {
-                const reader = new FileReader();
-                reader.onloadend = () => resolve(reader.result);
-                reader.readAsDataURL(blob);
-              });
-
+    const allImageIds = [...(p.imageIds || []), ...(p.compositeImageIds || [])];
+    if (allImageIds.length > 0) {
+      htmlContent += `<div class="attachment-gallery">`;
+      for (const imgId of allImageIds) {
+        const rec = await dbGet('images', imgId);
+        if (!rec) continue;
+        if (rec.type === 'pdf_placeholder' && rec.pdfId) {
+          const pdfRec = await dbGet('pdfs', rec.pdfId);
+          if (pdfRec && pdfRec.blob) {
+            try {
+              const buf = await pdfRec.blob.arrayBuffer();
+              const pdfjs = await window.pdfjsLib.getDocument({ data: buf }).promise;
+              const page = await pdfjs.getPage(1);
+              const vp = page.getViewport({ scale: 1.0 });
+              const canvas = document.createElement('canvas');
+              canvas.width = vp.width; canvas.height = vp.height;
+              await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+              const base64 = canvas.toDataURL('image/jpeg', 0.85);
               htmlContent += `<div class="attachment-item">
-                <div class="attachment-title">🖼 图片</div>
+                <div class="attachment-title">📄 ${rec.pdfName || 'PDF'}</div>
                 <img src="${base64}">
               </div>`;
-            }
+            } catch (e) { console.warn('PDF转图失败', e); }
           }
-
-          htmlContent += `</div>`; // 闭合相册容器
+        } else if (rec.annotatedBlob || rec.originalBlob) {
+          const blob = rec.annotatedBlob || rec.originalBlob;
+          const base64 = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.readAsDataURL(blob);
+          });
+          htmlContent += `<div class="attachment-item">
+            <div class="attachment-title">🖼 图片</div>
+            <img src="${base64}">
+          </div>`;
         }
+      }
+      htmlContent += `</div>`;
+    }
+    htmlContent += `</div>\n`;
+  };
 
-        htmlContent += `</div>\n`; // 闭合知识点卡片
+  // ---- 建文件夹树（按 parentId 分层，避免同一名字打两次；章节层已废弃，不再用 exportChapters 当标题）----
+  const taskById = new Map(exportTasks.map(t => [t.id, t]));
+  const childrenOf = new Map();
+  exportTasks.forEach(t => {
+    const pid = t.parentId || '__root__';
+    if (!childrenOf.has(pid)) childrenOf.set(pid, []);
+    childrenOf.get(pid).push(t);
+  });
+  childrenOf.forEach(arr => arr.sort(byOrder));
+
+  // ---- 卡片按所属文件夹分组并按 order 排序 ----
+  const pointsByFolder = new Map();
+  exportPoints.forEach(p => {
+    const fid = p.taskId || p.chapterId;
+    if (!pointsByFolder.has(fid)) pointsByFolder.set(fid, []);
+    pointsByFolder.get(fid).push(p);
+  });
+  pointsByFolder.forEach(arr => arr.sort(byOrder));
+
+  // ---- 大纲：按 taskId 归属，按 parentId 分层 ----
+  const outlines = (exportOutlines || []).filter(o => o && o.showOnList !== false);
+  const outlinesByFolder = new Map();
+  outlines.forEach(o => {
+    const fid = o.taskId || '__none__';
+    if (!outlinesByFolder.has(fid)) outlinesByFolder.set(fid, []);
+    outlinesByFolder.get(fid).push(o);
+  });
+
+  // 取一个大纲实际链接到的卡片（start/end 之间按 order 取，或直接 cardIds）
+  const outlineCardIds = (o, folderPts) => {
+    const ids = new Set();
+    (o.links || []).forEach(l => {
+      if (l.cardIds && Array.isArray(l.cardIds)) {
+        l.cardIds.forEach(id => ids.add(id));
+      } else {
+        const sIdx = folderPts.findIndex(p => p.id === l.startId);
+        const eIdx = folderPts.findIndex(p => p.id === l.endId);
+        if (sIdx >= 0 && eIdx >= sIdx) {
+          for (let i = sIdx; i <= eIdx; i++) ids.add(folderPts[i].id);
+        } else if (l.startId) ids.add(l.startId);
+        if (l.endId) ids.add(l.endId);
+      }
+    });
+    return ids;
+  };
+
+  // 递归渲染某文件夹：先大纲树（按大纲顺序排卡片），再未归入大纲的游离卡片，最后子文件夹
+  const printedPointIds = new Set();
+  const renderFolder = async (folder, depth) => {
+    htmlContent += `<h2>${folder.name}</h2>\n`;
+    const folderPts = pointsByFolder.get(folder.id) || [];
+    const myOutlines = outlinesByFolder.get(folder.id) || [];
+    const childOutlineMap = new Map();
+    myOutlines.forEach(o => {
+      const pid = o.parentId || o.parentOutlineId || '__root__';
+      if (!childOutlineMap.has(pid)) childOutlineMap.set(pid, []);
+      childOutlineMap.get(pid).push(o);
+    });
+
+    const renderOutline = async (o, oDepth) => {
+      const indent = oDepth * 16;
+      htmlContent += `<h3 class="outline-title" style="padding-left:${indent}px">${o.text || '未命名大纲'}</h3>\n`;
+      const ids = outlineCardIds(o, folderPts);
+      const ordered = folderPts.filter(p => ids.has(p.id));
+      for (const p of ordered) {
+        if (printedPointIds.has(p.id)) continue;
+        printedPointIds.add(p.id);
+        await renderPointCard(p);
+      }
+      for (const kid of (childOutlineMap.get(o.id) || [])) await renderOutline(kid, oDepth + 1);
+    };
+
+    for (const rootO of (childOutlineMap.get('__root__') || [])) await renderOutline(rootO, 0);
+
+    // 游离卡片（不属于任何大纲），按 order
+    const loose = folderPts.filter(p => !printedPointIds.has(p.id));
+    if (loose.length > 0) {
+      htmlContent += `<h3 class="outline-title">（未归入大纲）</h3>\n`;
+      for (const p of loose) {
+        if (printedPointIds.has(p.id)) continue;
+        printedPointIds.add(p.id);
+        await renderPointCard(p);
       }
     }
-  }
+
+    for (const sub of (childrenOf.get(folder.id) || [])) await renderFolder(sub, depth + 1);
+  };
+
+  for (const rootFolder of (childrenOf.get('__root__') || [])) await renderFolder(rootFolder, 0);
+
   htmlContent += `</body></html>`;
   return htmlContent;
 }
