@@ -233,6 +233,40 @@ async function boot() {
   register('/upload-pdf/:id', lazyView(() => import('./views/uploadPdf.js'), 'renderUploadPdf'));
   register('/resources', lazyView(() => import('./views/resourceOverview.js'), 'renderResourceOverview'));
 
+  // 空闲预热「编辑/新建卡片」页模块（含它静态依赖的工具栏等）：刷新后第一次点新建卡片不再等动态 import
+  let __editPointPreloadPromise = null;
+  const preloadEditPoint = () => {
+    if (!__editPointPreloadPromise) {
+      __editPointPreloadPromise = import('./views/editPoint.js').catch((e) => {
+        console.warn('[preload] editPoint 预热失败', e);
+        __editPointPreloadPromise = null;
+        return null;
+      });
+    }
+    return __editPointPreloadPromise;
+  };
+  window.__preloadEditPoint = preloadEditPoint;
+  const scheduleEditPointWarmup = () => {
+    const run = () => {
+      // 已在编辑页就不用预热；其它页面空闲时提前把模块拉好
+      if (!location.hash.startsWith('#/edit-point/')) {
+        try { idleIdle(() => preloadEditPoint()); } catch (e) { preloadEditPoint(); }
+      } else {
+        // 之后从编辑页离开时，在下次进入前可以再触发（首次已加载则立即 resolve）
+        try { idleIdle(() => preloadEditPoint()); } catch (e) { }
+      }
+    };
+    const idleIdle = (fn) => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => fn(), { timeout: 2500 });
+      } else {
+        setTimeout(fn, 1200);
+      }
+    };
+    run();
+  };
+  scheduleEditPointWarmup();
+
   startRouter();
 
   // ============ 全局返回按钮统一逻辑 ============

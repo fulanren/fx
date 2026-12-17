@@ -16,6 +16,7 @@ import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
 import { enableImageWidgets } from '../utils/imgWidget.js';
 import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
+import { openFileSourceChooser } from './favFolderPicker.js';
 // 粘贴净化五档（与 textToolbar.js、批量解析共用同一份实现）
 import { cleanPastedText, cleanPastedHtml } from '../utils/pasteClean.js';
 
@@ -433,6 +434,73 @@ export function renderEditPoint({ params, query }) {
     }
   }
 
+  // 2b. PDF 选页导入（文件由「常用文件夹/设备选择」来源面板传入）
+  async function importPdfFiles(files, targetInput, isExplanation) {
+    if (isNew || !params || !params.id || params.id === 'new') {
+      toastError('请先点击保存按钮，保存卡片后再添加 PDF');
+      return;
+    }
+    if (!files || !files.length) return;
+    try {
+      const module = await import('./pdfImport.js');
+      const pdfImportModal = module.pdfImportModal;
+
+      const oldPoint = store.getPoint(params.id);
+      const oldImageIds = oldPoint && oldPoint.imageIds ? [...oldPoint.imageIds] : [];
+
+      await pdfImportModal(params.id, { files });
+
+      // 刷新界面
+      if (typeof renderImgSection === 'function') {
+        isImgCollapsed = false;
+        renderImgSection();
+      }
+
+      // 自动 OCR 提取
+      const newPoint = store.getPoint(params.id);
+      if (newPoint && newPoint.imageIds) {
+        const newImageIds = newPoint.imageIds.filter(id => !oldImageIds.includes(id));
+        if (newImageIds.length > 0) {
+          toastSuccess(`成功导入 ${newImageIds.length} 页，正在识别文字...`);
+          const ocrModule = await import('./ocr.js');
+
+          let allText = '';
+          for (const imgId of newImageIds) {
+            try {
+              const res = await ocrModule.runOCR(imgId);
+              if (res && res.text && res.text.trim()) {
+                allText += res.text.trim() + '\n\n';
+              }
+            } catch (e) {
+              console.warn('单页识别失败:', e);
+            }
+          }
+
+          if (allText.trim()) {
+            targetInput.focus();
+            if (isExplanation) restoreExplainRange();
+            const text = allText.trim();
+            if (targetInput.isContentEditable) {
+              document.execCommand('insertText', false, '\n' + text);
+              if (isExplanation) { form.explanation = explainInput.innerHTML; saveExplainRange(); }
+              else { form.content = targetInput.innerHTML; }
+            } else {
+              targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+              form.content = targetInput.value;
+            }
+            queueSave();
+            toastSuccess('文字已提取并插入');
+          } else {
+            toastError('未从导入的页面中识别到文字');
+          }
+        }
+      }
+    } catch (err) {
+      console.error('PDF 导入失败:', err);
+      toastError('加载失败：' + (err && err.message ? err.message : err));
+    }
+  }
+
   // 2. 底部动作面板 (统一调用 handleImageImport)
   function showImageSourceSheet(targetInput, isExplanation = false) {
     const oldSheet = document.getElementById('import-source-sheet');
@@ -465,24 +533,27 @@ export function renderEditPoint({ params, query }) {
           }
         }, '📷 拍照识别文字'),
 
-        // 选图片或 PDF 页面，只识别文字不导入
+        // 选图片或 PDF 页面，只识别文字不导入（先选文件来源：常用文件夹 / 设备）
         el('button', {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
             // 选文件的同时后台预热 OCR 引擎
             import('./ocrOnly.js').then(m => m.prewarmOCR()).catch(() => { });
-            const fileInput = document.createElement('input');
-            fileInput.type = 'file'; fileInput.accept = 'image/*,.pdf,application/pdf';
-            fileInput.onchange = (e) => {
-              const f = e.target.files && e.target.files[0];
-              if (!f) return;
-              if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
-                handlePdfOcrOnly(f, targetInput, isExplanation);
-              } else {
-                handleImageOcrOnly(f, targetInput, isExplanation);
+            openFileSourceChooser({
+              title: '图片/PDF选页识别文字',
+              hint: '选一张图片或 PDF，只提取文字、不保存文件',
+              accept: 'image/*,.pdf,application/pdf',
+              multiple: false,
+              onFiles: (files) => {
+                const f = files && files[0];
+                if (!f) return;
+                if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
+                  handlePdfOcrOnly(f, targetInput, isExplanation);
+                } else {
+                  handleImageOcrOnly(f, targetInput, isExplanation);
+                }
               }
-            };
-            fileInput.click();
+            });
           }
         }, '🔍 图片/PDF选页识别文字'),
 
@@ -490,84 +561,35 @@ export function renderEditPoint({ params, query }) {
         el('button', {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
-            const fileInput = document.createElement('input');
-            fileInput.type = 'file'; fileInput.accept = 'image/*'; fileInput.multiple = true;
-            fileInput.onchange = async (e) => {
-              const files = Array.from(e.target.files);
-              for (const f of files) {
-                await handleImageImport(f, targetInput, isExplanation);
+            openFileSourceChooser({
+              title: '导入本地图片',
+              hint: '图片，可多选',
+              accept: 'image/*',
+              multiple: true,
+              onFiles: async (files) => {
+                for (const f of files) {
+                  await handleImageImport(f, targetInput, isExplanation);
+                }
               }
-            };
-            fileInput.click();
+            });
           }
         }, '🖼️ 导入本地图片'),
 
         // PDF 选页
         el('button', {
-          class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: async () => {
+          class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
             if (isNew || !params || !params.id || params.id === 'new') {
               toastError('请先点击保存按钮，保存卡片后再添加 PDF');
               return;
             }
-
-            try {
-              const module = await import('./pdfImport.js');
-              const pdfImportModal = module.pdfImportModal;
-
-              const oldPoint = store.getPoint(params.id);
-              const oldImageIds = oldPoint && oldPoint.imageIds ? [...oldPoint.imageIds] : [];
-
-              await pdfImportModal(params.id);
-
-              // 刷新界面
-              if (typeof renderImgSection === 'function') {
-                isImgCollapsed = false;
-                renderImgSection();
-              }
-
-              // 自动 OCR 提取
-              const newPoint = store.getPoint(params.id);
-              if (newPoint && newPoint.imageIds) {
-                const newImageIds = newPoint.imageIds.filter(id => !oldImageIds.includes(id));
-                if (newImageIds.length > 0) {
-                  toastSuccess(`成功导入 ${newImageIds.length} 页，正在识别文字...`);
-                  const ocrModule = await import('./ocr.js');
-
-                  let allText = '';
-                  for (const imgId of newImageIds) {
-                    try {
-                      const res = await ocrModule.runOCR(imgId);
-                      if (res && res.text && res.text.trim()) {
-                        allText += res.text.trim() + '\n\n';
-                      }
-                    } catch (e) {
-                      console.warn('单页识别失败:', e);
-                    }
-                  }
-
-                  if (allText.trim()) {
-                    targetInput.focus();
-                    if (isExplanation) restoreExplainRange();
-                    if (targetInput.isContentEditable) {
-                      document.execCommand('insertText', false, '\n' + allText.trim());
-                      if (isExplanation) { form.explanation = explainInput.innerHTML; saveExplainRange(); }
-                      else { form.content = targetInput.innerHTML; }
-                    } else {
-                      targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-                      form.content = targetInput.value;
-                    }
-                    queueSave();
-                    toastSuccess('文字已提取并插入');
-                  } else {
-                    toastError('未从导入的页面中识别到文字');
-                  }
-                }
-              }
-            } catch (err) {
-              console.error('PDF 导入失败:', err);
-              toastError('加载失败：' + err.message);
-            }
+            openFileSourceChooser({
+              title: '从 PDF 选页',
+              hint: 'PDF 文件，可多选',
+              accept: '.pdf,application/pdf',
+              multiple: true,
+              onFiles: (files) => importPdfFiles(files, targetInput, isExplanation)
+            });
           }
         }, '📄 从 PDF 选页'),
 
