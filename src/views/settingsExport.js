@@ -2902,26 +2902,41 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
   // 复制时把"计算后的样式"全部内联到选区 HTML，粘到 Word 能完整保留排版/颜色/间距。
   // Word 不认 <style> 里的类选择器，只认元素上的 style，所以必须内联。
   function inlineStylesForCopy(root) {
+    // 关键：cloneContents  cloned 节点是游离的，getComputedStyle 不会套用页面 <style>/CSS 变量，
+    // 会拿到浏览器默认值（边框/背景/层级色全丢）。必须临时挂到文档里再取计算样式。
+    var holder = document.createElement('div');
+    holder.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;';
+    holder.appendChild(root);
+    doc.appendChild(holder);
     var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll('*')));
     els.forEach(function (el) {
       if (el.nodeType !== 1) return;
       var cs = window.getComputedStyle(el);
       var css = '';
-      var props = ['font-family','font-size','font-weight','font-style','color','background-color','background',
+      var props = ['font-family','font-size','font-weight','font-style','color','background-color',
         'line-height','text-align','text-decoration','text-indent','letter-spacing','vertical-align',
         'margin-top','margin-right','margin-bottom','margin-left',
-        'padding-top','padding-right','padding-bottom','padding-left',
-        'border-top','border-right','border-bottom','border-left',
-        'border-radius','width','height','display','page-break-inside','page-break-after'];
+        'padding-top','padding-right','padding-bottom','padding-left'];
       props.forEach(function (p) {
         var v = cs.getPropertyValue(p);
         if (v) css += p + ':' + v + ';';
       });
+      // 边框：getPropertyValue('border-left') 这类简写多数浏览器返回空，要用四个方向的长属性拼出简写，
+      // Word 才认。只在有实际边框（style 非 none 且宽度>0）时写入。
+      ['top', 'right', 'bottom', 'left'].forEach(function (side) {
+        var w = cs.getPropertyValue('border-' + side + '-width');
+        var st = cs.getPropertyValue('border-' + side + '-style');
+        var c = cs.getPropertyValue('border-' + side + '-color');
+        if (st && st !== 'none' && parseFloat(w) > 0) css += 'border-' + side + ':' + w + ' ' + st + ' ' + c + ';';
+      });
       el.setAttribute('style', (el.getAttribute('style') || '') + css);
-      // 清掉编辑工具栏残留的 id/class 干扰，但保留结构性 class 无所谓（样式已内联）
+      // 高亮/用户内联样式保留在前面，页面计算样式补在后面即可覆盖类选择器
       if (el.id === 'wb-doc') el.removeAttribute('id');
     });
-    return root;
+    var html = root.innerHTML;
+    var text = root.textContent;
+    doc.removeChild(holder);
+    return { html: html, text: text };
   }
   doc.addEventListener('copy', function (e) {
     if (!e.clipboardData) return;
@@ -2930,12 +2945,10 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     var frag = sel.getRangeAt(0).cloneContents();
     var wrap = document.createElement('div');
     wrap.appendChild(frag);
-    inlineStylesForCopy(wrap);
-    var html = wrap.innerHTML;
-    var text = wrap.textContent;
+    var out = inlineStylesForCopy(wrap);
     try {
-      e.clipboardData.setData('text/html', html);
-      e.clipboardData.setData('text/plain', text);
+      e.clipboardData.setData('text/html', out.html);
+      e.clipboardData.setData('text/plain', out.text);
       e.preventDefault();
     } catch (err) {}
   });
