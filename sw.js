@@ -107,6 +107,7 @@ const SHELL = [
   './src/views/importDoc.js',
   './src/views/inbox.js',
   './src/views/ocr.js',
+  './src/views/ocrOnly.js',
   './src/views/patternCrop.js',
   './src/views/pdfImportMode.js',
   './src/views/resourceOverview.js',

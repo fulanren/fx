@@ -1,0 +1,280 @@
+// 仅识别文字（不保存图片 / 不保存 PDF）：
+//  - runOCRBlob(blob, { silent })：对任意图片 Blob 直接 OCR，返回 { text, lowQuality? }
+//  - pickPdfPagesForOCR(file)：打开 PDF 选页框，返回 { pdf, pageNums, scale }，不落库任何文件
+import { el } from '../utils/dom.js';
+import { toastSuccess, toastError } from '../ui/toast.js';
+import { ensurePdfJs, ocrRecognize, ocrErrText } from '../utils/deps.js';
+import { buildQualityPicker } from '../utils/pdfQuality.js';
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+/** 把图片 Blob 转成白底 JPEG Base64（Tesseract 对透明/色彩空间不规范的原图容易识别失败） */
+export function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const imgObj = new Image();
+    const url = URL.createObjectURL(blob);
+    imgObj.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = imgObj.width;
+      canvas.height = imgObj.height;
+      const ctx = canvas.getContext('2d');
+      // 填白底，防止透明 PNG 被识别成全黑
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(imgObj, 0, 0);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.95));
+    };
+    imgObj.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    imgObj.src = url;
+  });
+}
+
+/** 判断 OCR 结果是否可信，过滤纯图形/噪点被硬识别出的乱码（与 ocr.js 同一套规则） */
+function evaluateOcrQuality(data, text) {
+  const t = (text || '').trim();
+  if (t.length < 2) return { ok: false, reason: 'too-short' };
+
+  const confs = [];
+  const seen = new Set();
+  const walk = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > 6 || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) { node.forEach(n => walk(n, depth + 1)); return; }
+    if (typeof node.confidence === 'number' && typeof node.text === 'string' && node.text.trim()) {
+      confs.push(node.confidence);
+    }
+    ['blocks', 'paragraphs', 'lines', 'words', 'symbols'].forEach(k => { if (node[k]) walk(node[k], depth + 1); });
+  };
+  let conf = (typeof data.confidence === 'number' && isFinite(data.confidence)) ? data.confidence : null;
+  if (conf === null) {
+    walk(data.words, 0); walk(data.lines, 0); walk(data.blocks, 0);
+    if (confs.length) conf = confs.reduce((a, b) => a + b, 0) / confs.length;
+  }
+
+  const compact = t.replace(/\s+/g, '');
+  const good = (compact.match(/[\u4e00-\u9fffA-Za-z0-9\u3000-\u303f\uff00-\uffef.,!?;:'"()\[\]{}\-—…·、。，！？；：“”‘’（）《》]/g) || []).length;
+  const ratio = compact.length ? good / compact.length : 0;
+
+  if (ratio < 0.6) return { ok: false, reason: 'symbols', conf, ratio };
+  if (conf !== null && conf < 40) return { ok: false, reason: 'low-confidence', conf, ratio };
+  return { ok: true, conf, ratio };
+}
+
+/** 纯识别：直接对传入的 File/Blob 做 OCR 并返回文字，不入库图片、不写 OCR 缓存、不依赖卡片已保存 */
+export async function runOCRBlob(blob, options = {}) {
+  try {
+    if (!blob) { toastError('图片文件为空'); return null; }
+
+    if (!window.Tesseract) {
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js');
+    }
+    if (!window.Tesseract) { toastError('OCR 引擎加载失败，请检查网络'); return null; }
+
+    if (!options.silent) toastSuccess('识别中，请稍候…（首次需下载语言包）');
+    const base64Image = await blobToDataUrl(blob);
+    if (!base64Image) { toastError('图片解码失败'); return null; }
+
+    // 屏蔽底层噪音
+    const originalWarn = console.warn;
+    console.warn = function (...args) {
+      if (args[0] && typeof args[0] === 'string' && (args[0].includes('Parameter not found') || args[0].includes('Warning'))) return;
+      originalWarn.apply(console, args);
+    };
+
+    let text = '';
+    let data = {};
+    try {
+      const result = await ocrRecognize(base64Image, 'chi_sim+eng');
+      data = (result && result.data) || {};
+      text = (data.text || '').trim();
+    } catch (err) {
+      console.error('OCR 运行错误:', err);
+      toastError('OCR 失败：' + ocrErrText(err));
+      return null;
+    } finally {
+      console.warn = originalWarn;
+    }
+
+    if (!text) {
+      if (!options.silent) toastError('未识别到文字，图片可能是纯图形');
+      return { text: '' };
+    }
+
+    const qual = evaluateOcrQuality(data, text);
+    if (!qual.ok) {
+      console.warn('[OCR] 识别结果疑似乱码，已丢弃：', qual, text.slice(0, 80));
+      return { text: '', lowQuality: true };
+    }
+
+    return { text };
+  } catch (e) {
+    console.warn('OCR 运行异常:', e);
+    toastError('OCR 失败：' + ocrErrText(e));
+    return null;
+  }
+}
+
+/** 打开 PDF 选页框（只选页、不保存）；确认后 resolve({ pdf, pageNums, scale }) */
+export async function pickPdfPagesForOCR(file) {
+  if (!file) return null;
+  if (!window.pdfjsLib) { toastError('PDF.js 未加载'); return null; }
+  try {
+    if (!ensurePdfJs()) { toastError('PDF.js 未加载'); return null; }
+    const buf = await file.arrayBuffer();
+    const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+    return await new Promise((resolve) => showOcrPagePicker(pdf, resolve));
+  } catch (e) {
+    console.error('PDF 解析失败:', e);
+    toastError('PDF 解析失败');
+    return null;
+  }
+}
+
+function showOcrPagePicker(pdf, resolve) {
+  const selected = new Set();
+  const picker = buildQualityPicker({ collapsed: true, title: '页面清晰度' });
+  const qualityBox = picker.box;
+
+  const countLabel = el('span', { style: { fontSize: '13px', color: 'var(--text-2)' }, text: '已选 0 页' });
+  const listBox = el('div', {
+    style: { maxHeight: '46vh', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }
+  });
+  const syncCount = () => { countLabel.textContent = `已选 ${selected.size} 页`; };
+
+  const buildRow = (n, thumbUrl) => {
+    const checkbox = el('input', { type: 'checkbox', style: { width: '18px', height: '18px', cursor: 'pointer' } });
+    const row = el('div', {
+      style: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderBottom: '1px solid var(--border)', cursor: 'pointer' }
+    });
+    const thumb = el('div', {
+      style: { width: '44px', height: '58px', border: '1px solid var(--border)', borderRadius: '4px', flexShrink: '0', backgroundSize: 'cover', backgroundPosition: 'center' }
+    });
+    if (thumbUrl) thumb.style.backgroundImage = `url(${thumbUrl})`;
+
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selected.add(n); else selected.delete(n);
+      row.style.background = checkbox.checked ? 'var(--primary-light, #e8f0fe)' : '';
+      syncCount();
+    });
+    row.addEventListener('click', (e) => {
+      if (e.target === checkbox) return;
+      checkbox.checked = !checkbox.checked;
+      checkbox.dispatchEvent(new Event('change'));
+    });
+    row.append(checkbox, thumb, el('div', { style: { flex: '1', fontSize: '14px' }, text: `第 ${n} 页` }));
+    return row;
+  };
+
+  const mask = el('div', { class: 'confirm-mask' }, [
+    el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '560px', maxHeight: '90vh', overflow: 'auto' } }, [
+      el('h3', { text: `选择要识别文字的页面（共 ${pdf.numPages} 页）` }),
+      qualityBox,
+      el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', margin: '8px 0' } }, [
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '全选',
+          onClick: () => {
+            for (let i = 1; i <= pdf.numPages; i++) selected.add(i);
+            listBox.querySelectorAll('input[type=checkbox]').forEach(c => {
+              c.checked = true;
+              const r = c.closest('div');
+              if (r) r.style.background = 'var(--primary-light, #e8f0fe)';
+            });
+            syncCount();
+          },
+        }),
+        el('button', {
+          class: 'btn btn-sm btn-ghost', text: '全不选',
+          onClick: () => {
+            selected.clear();
+            listBox.querySelectorAll('input[type=checkbox]').forEach(c => {
+              c.checked = false;
+              const r = c.closest('div');
+              if (r) r.style.background = '';
+            });
+            syncCount();
+          },
+        }),
+        countLabel,
+      ]),
+      listBox,
+      el('div', { class: 'confirm-actions', style: { marginTop: '12px' } }, [
+        el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => { mask.remove(); resolve(null); } }),
+        el('button', {
+          class: 'btn btn-primary', text: '识别选中页',
+          onClick: () => {
+            if (selected.size === 0) { alert('请至少选择一页'); return; }
+            const pageNums = [...selected].sort((a, b) => a - b);
+            const level = picker.getLevel();
+            const picked = picker.getScale();
+            const dpr = window.devicePixelRatio || 1;
+            const scale = level === 'auto'
+              ? Math.min(3, Math.max(2, dpr * 1.5))
+              : picked;
+            mask.remove();
+            resolve({ pdf, pageNums, scale });
+          },
+        }),
+      ]),
+    ]),
+  ]);
+  document.body.appendChild(mask);
+
+  // 先铺好全部行，缩略图懒加载，最多同时画 4 张
+  const max = Math.min(pdf.numPages, 200);
+  const pending = [];
+  for (let i = 1; i <= max; i++) {
+    const row = buildRow(i, null);
+    listBox.appendChild(row);
+    pending.push({ n: i, row, started: false });
+  }
+  if (pdf.numPages > max) {
+    listBox.appendChild(el('div', {
+      style: { padding: '10px', fontSize: '12px', color: 'var(--text-2)', textAlign: 'center' },
+      text: `仅显示前 ${max} 页预览，可用「全选」识别全部 ${pdf.numPages} 页`
+    }));
+  }
+
+  let running = 0;
+  const MAX_RUNNING = 4;
+  const paintThumb = async (item) => {
+    if (item.started || running >= MAX_RUNNING || !item.row.isConnected) return;
+    item.started = true; running++;
+    try {
+      const page = await pdf.getPage(item.n);
+      const vp = page.getViewport({ scale: 0.3 });
+      const cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height;
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      if (!item.row.isConnected) return;
+      const thumb = item.row.children[1];
+      if (thumb) thumb.style.backgroundImage = `url(${cv.toDataURL('image/jpeg', 0.6)})`;
+    } catch (e) { /* 单页缩略图失败不影响选页 */ }
+    finally {
+      running--;
+      const next = pending.find(p => !p.started && p.row.isConnected);
+      if (next) paintThumb(next);
+    }
+  };
+
+  const thumbObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const item = pending.find(p => p.row === entry.target);
+      if (item) { paintThumb(item); thumbObserver.unobserve(entry.target); }
+    }
+  }, { root: listBox, rootMargin: '200px' });
+  pending.forEach(p => thumbObserver.observe(p.row));
+}

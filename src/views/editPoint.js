@@ -361,6 +361,74 @@ export function renderEditPoint({ params, query }) {
     })();
   }
 
+  // 1b. 识别文字通用插入：只把 OCR 文字插到目标框，不入库图片/PDF
+  function insertOcrText(text, targetInput, isExplanation) {
+    targetInput.focus();
+    if (isExplanation) restoreExplainRange();
+    if (targetInput.isContentEditable) {
+      document.execCommand('insertText', false, '\n' + text);
+    } else {
+      targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    }
+    if (isExplanation) {
+      form.explanation = explainInput.innerHTML;
+      saveExplainRange();
+    } else {
+      form.content = contentInput.innerHTML;
+    }
+    queueSave();
+  }
+
+  // 选一张图片：只识别文字，不导入图片、不依赖卡片已保存
+  async function handleImageOcrOnly(file, targetInput, isExplanation) {
+    if (!file) return;
+    try {
+      const mod = await import('./ocrOnly.js');
+      const res = await mod.runOCRBlob(file);
+      if (!res) return;
+      if (res.lowQuality) { toastError('识别结果疑似乱码，已跳过'); return; }
+      if (!res.text || !res.text.trim()) return;
+      insertOcrText(res.text.trim(), targetInput, isExplanation);
+      toastSuccess('文字已提取并插入');
+    } catch (e) {
+      console.error('图片识别文字失败:', e);
+      toastError('识别失败：' + (e && e.message ? e.message : e));
+    }
+  }
+
+  // 选一个 PDF 的若干页：只识别文字，不保存 PDF/页面图片
+  async function handlePdfOcrOnly(file, targetInput, isExplanation) {
+    if (!file) return;
+    try {
+      const mod = await import('./ocrOnly.js');
+      const sel = await mod.pickPdfPagesForOCR(file);
+      if (!sel) return;
+      toastSuccess(`正在识别 ${sel.pageNums.length} 页文字...`);
+      let allText = '';
+      for (const n of sel.pageNums) {
+        try {
+          const page = await sel.pdf.getPage(n);
+          const vp = page.getViewport({ scale: sel.scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = vp.width; canvas.height = vp.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+          const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+          if (!blob) continue;
+          const res = await mod.runOCRBlob(blob, { silent: true });
+          if (res && res.text && res.text.trim()) allText += res.text.trim() + '\n\n';
+        } catch (e) {
+          console.warn(`第 ${n} 页识别失败`, e);
+        }
+      }
+      if (!allText.trim()) { toastError('未识别到文字'); return; }
+      insertOcrText(allText.trim(), targetInput, isExplanation);
+      toastSuccess('文字已提取并插入');
+    } catch (e) {
+      console.error('PDF 识别文字失败:', e);
+      toastError('识别失败：' + (e && e.message ? e.message : e));
+    }
+  }
+
   // 2. 底部动作面板 (统一调用 handleImageImport)
   function showImageSourceSheet(targetInput, isExplanation = false) {
     const oldSheet = document.getElementById('import-source-sheet');
@@ -393,16 +461,24 @@ export function renderEditPoint({ params, query }) {
           }
         }, '📷 拍照识别文字'),
 
-        // 相册/本地选一张图片识别文字
+        // 选图片或 PDF 页面，只识别文字不导入
         el('button', {
           class: 'btn btn-ghost', style: { padding: '12px', fontSize: '15px', background: 'var(--bg)' }, onClick: () => {
             sheet.remove();
             const fileInput = document.createElement('input');
-            fileInput.type = 'file'; fileInput.accept = 'image/*';
-            fileInput.onchange = (e) => { const f = e.target.files[0]; if (f) handleImageImport(f, targetInput, isExplanation); };
+            fileInput.type = 'file'; fileInput.accept = 'image/*,.pdf,application/pdf';
+            fileInput.onchange = (e) => {
+              const f = e.target.files && e.target.files[0];
+              if (!f) return;
+              if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
+                handlePdfOcrOnly(f, targetInput, isExplanation);
+              } else {
+                handleImageOcrOnly(f, targetInput, isExplanation);
+              }
+            };
             fileInput.click();
           }
-        }, '🔍 图片识别文字'),
+        }, '🔍 图片/PDF选页识别文字'),
 
         // 本地图片
         el('button', {
