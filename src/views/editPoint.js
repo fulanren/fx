@@ -240,9 +240,10 @@ export function renderEditPoint({ params, query }) {
   }
 
   // ============ 多源图片/OCR 导入逻辑 ============
-  // 1. 通用处理函数：将图片入库、自动 OCR、插入目标框
-  async function handleImageImport(file, targetInput, isExplanation) {
+  // 1. 通用处理函数：将图片入库并插入目标框；autoOcr 默认 true，传 false 则只导入图片不做识别
+  async function handleImageImport(file, targetInput, isExplanation, opts = {}) {
     if (!file) return;
+    const autoOcr = opts.autoOcr !== false;
     const existingPoint = (!isNew && params && params.id && params.id !== 'new') ? store.getPoint(params.id) : null;
 
     toastSuccess('正在保存图片...');
@@ -306,14 +307,16 @@ export function renderEditPoint({ params, query }) {
     if (pt) store.updatePoint(pt.id, { imageIds: pt.imageIds });
     URL.revokeObjectURL(url);
 
-    // 在“图文附件”区域插入图片，并把 OCR 留到后台：先后台跑识别，完成后再把文字填回占位处
+    // 在“图文附件”区域插入图片；autoOcr 时把 OCR 留到后台：先后台跑识别，完成后再把文字填回占位处
     targetInput.focus();
     if (isExplanation) restoreExplainRange();
     const previewUrl = imgObjectUrl(id, storedBlob);
     const imgHtml = `<img src="${previewUrl}" data-img-id="${id}" style="max-width:100%; border-radius:8px; margin:8px 0; display:block;" />`;
-    if (targetInput.isContentEditable) {
+    if (targetInput.isContentEditable && autoOcr) {
       // 先插占位节点再插图片：占位节点固定在原光标位置，OCR 回来时即使光标移走也能填对地方
       document.execCommand('insertHTML', false, `<span data-ocr-slot="${id}"></span>` + imgHtml);
+    } else if (targetInput.isContentEditable) {
+      document.execCommand('insertHTML', false, imgHtml);
     } else {
       targetInput.innerHTML += imgHtml;
     }
@@ -324,13 +327,15 @@ export function renderEditPoint({ params, query }) {
       form.content = contentInput.innerHTML;
     }
     queueSave();
-    toastSuccess('图片已添加，正在后台识别文字...');
+    toastSuccess(autoOcr ? '图片已添加，正在后台识别文字...' : '图片已添加');
 
     //强制刷新下方的“图文附件”区域
     if (typeof renderImgSection === 'function') {
       isImgCollapsed = false; // 自动展开附件区
       renderImgSection();
     }
+
+    if (!autoOcr) return;
 
     // 后台 OCR：不阻塞图片显示；完成后填回原占位节点（用户已删掉占位节点就不插文字）
     (async () => {
@@ -448,7 +453,7 @@ export function renderEditPoint({ params, query }) {
     }
   }
 
-  // 2b. PDF 选页导入（文件由「常用文件夹/设备选择」来源面板传入）
+  // 2b. PDF 选页导入（纯导入页面图片，不自动识别文字；识别文字走「图片/PDF选页识别文字」）
   async function importPdfFiles(files, targetInput, isExplanation) {
     if (!files || !files.length) return;
     try {
@@ -456,15 +461,13 @@ export function renderEditPoint({ params, query }) {
       const pdfImportModal = module.pdfImportModal;
 
       const hasPoint = !isNew && params && params.id && params.id !== 'new' && !!store.getPoint(params.id);
-      const oldPoint = hasPoint ? store.getPoint(params.id) : null;
-      const oldImageIds = oldPoint && oldPoint.imageIds ? [...oldPoint.imageIds] : [];
-      const createdIds = [];
+      const addedIds = [];
 
       await pdfImportModal(hasPoint ? params.id : null, {
         files,
         // 新建卡片先暂存到待关联列表；已有卡片直接写入知识点
         onImages: (id) => {
-          createdIds.push(id);
+          addedIds.push(id);
           if (hasPoint) store.addImageToPoint(params.id, id);
           else pendingNewImageIds.push(id);
         }
@@ -476,50 +479,32 @@ export function renderEditPoint({ params, query }) {
         renderImgSection();
       }
 
-      // 自动 OCR 提取（过滤 PDF 占位记录，避免对空白封面做识别）
-      const newImageIds = hasPoint
-        ? ((store.getPoint(params.id) || {}).imageIds || []).filter(id => !oldImageIds.includes(id))
-        : createdIds.slice();
-      const ocrTargets = [];
-      for (const id of newImageIds) {
+      // 把导入的页面图片插入当前编辑框（和「导入本地图片」一致；跳过 PDF 占位记录）
+      const pageRecs = [];
+      for (const id of addedIds) {
         try {
           const rec = await getImageCached(id);
-          if (rec && rec.type !== 'pdf_placeholder' && rec.originalBlob && rec.originalBlob.size > 0) ocrTargets.push(id);
+          if (rec && rec.type !== 'pdf_placeholder' && rec.originalBlob && rec.originalBlob.size > 0) pageRecs.push(rec);
         } catch (e) { }
       }
-      if (ocrTargets.length > 0) {
-        toastSuccess(`成功导入 ${ocrTargets.length} 页，正在识别文字...`);
-        const ocrModule = await import('./ocr.js');
-
-        let allText = '';
-        for (const imgId of ocrTargets) {
-          try {
-            const res = await ocrModule.runOCR(imgId);
-            if (res && res.text && res.text.trim()) {
-              allText += res.text.trim() + '\n\n';
-            }
-          } catch (e) {
-            console.warn('单页识别失败:', e);
-          }
-        }
-
-        if (allText.trim()) {
-          targetInput.focus();
-          if (isExplanation) restoreExplainRange();
-          const text = allText.trim();
+      if (pageRecs.length) {
+        targetInput.focus();
+        if (isExplanation) restoreExplainRange();
+        for (const rec of pageRecs) {
+          const imgHtml = `<img src="${imgObjectUrl(rec.id, rec.originalBlob)}" data-img-id="${rec.id}" style="max-width:100%; border-radius:8px; margin:8px 0; display:block;" />`;
           if (targetInput.isContentEditable) {
-            document.execCommand('insertText', false, '\n' + text);
-            if (isExplanation) { form.explanation = explainInput.innerHTML; saveExplainRange(); }
-            else { form.content = targetInput.innerHTML; }
+            document.execCommand('insertHTML', false, imgHtml);
           } else {
-            targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-            form.content = targetInput.value;
+            targetInput.innerHTML += imgHtml;
           }
-          queueSave();
-          toastSuccess('文字已提取并插入');
-        } else {
-          toastError('未从导入的页面中识别到文字');
         }
+        if (isExplanation) {
+          form.explanation = explainInput.innerHTML;
+          saveExplainRange();
+        } else {
+          form.content = contentInput.innerHTML;
+        }
+        queueSave();
       }
     } catch (err) {
       console.error('PDF 导入失败:', err);
@@ -594,7 +579,7 @@ export function renderEditPoint({ params, query }) {
               multiple: true,
               onFiles: async (files) => {
                 for (const f of files) {
-                  await handleImageImport(f, targetInput, isExplanation);
+                  await handleImageImport(f, targetInput, isExplanation, { autoOcr: false });
                 }
               }
             });
