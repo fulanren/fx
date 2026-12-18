@@ -485,7 +485,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   const shuffleBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '🔀',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
-    title: '打乱顺序（选中文字则只打乱所选部分，否则打乱全文）',
+    title: '打乱顺序（只打乱选中的文字）',
     onMousedown: (e) => e.preventDefault(),
     onClick: () => {
       import('./textShuffle.js').then(m => m.openShufflePanel(ctx.activeEditor)).catch(() => { });

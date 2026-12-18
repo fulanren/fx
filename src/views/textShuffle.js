@@ -297,9 +297,7 @@ export function openShufflePanel(preferredEditor = null) {
   }
   // 打开面板前先把「选中的文字区间」记下来（之后点面板按钮焦点会移走）
   const selectedRegion = getEditorSelectionRange(editor);
-  const placeholder = editor.getAttribute('placeholder') || '';
-  const scopeLabel = /解释/.test(placeholder) ? '文字解释' : '卡片正文';
-  const scopeText = selectedRegion ? '选中文字' : `${scopeLabel}全文`;
+  const scopeText = '选中文字';
 
   document.querySelectorAll('.kg-shuffle-mask').forEach(x => x.remove());
 
@@ -357,11 +355,18 @@ export function openShufflePanel(preferredEditor = null) {
           class: 'btn btn-sm btn-primary', text: '打乱',
           style: { padding: '0 8px', height: '24px', minHeight: '24px', fontSize: '12px', background: 'var(--danger)', borderColor: 'var(--danger)' },
           onClick: () => {
+            // 只对选中的文字打乱：没有选中内容时提示，不执行
+            const region = selectedRegion || getEditorSelectionRange(editor);
+            if (!region) {
+              msk.remove();
+              toastError('还没选中要打乱的内容，请先选中文字再点「🔀」');
+              return;
+            }
             const picked = persistSelection();
             if (!picked.length) { toastError('请至少选择一个符号作为节点'); return; }
             try { localStorage.setItem(LS_LIST, JSON.stringify(currentList)); } catch (e) { }
             msk.remove();
-            const res = shuffleEditorContent(editor, picked, selectedRegion);
+            const res = shuffleEditorContent(editor, picked, region);
             if (res.ok) {
               toastSuccess(`已按 ${picked.length} 个节点符号打乱 ${res.blocks} 块（${scopeText}）`);
             } else if (res.reason === 'too-few-blocks') {
@@ -380,7 +385,7 @@ export function openShufflePanel(preferredEditor = null) {
 
     mBox.appendChild(el('div', {
       style: { fontSize: '10.5px', color: 'var(--text-3)', textAlign: 'left', lineHeight: '1.4', marginBottom: '8px' },
-      text: `作用范围：${selectedRegion ? '仅选中的文字' : scopeLabel + '全文'} · 点选作为节点的符号（可多选），点「打乱」按符号切块并随机打乱顺序；符号和选择会记住，下次直接沿用。`
+      text: `作用范围：仅选中的文字（需先在正文/文字解释里选中要打乱的内容）· 点选作为节点的符号（可多选），点「打乱」按符号切块并随机打乱顺序；符号和选择会记住，下次直接沿用。`
     }));
 
     // 符号方格：用 grid 自动换行铺满，绝不出现横向滑动条
