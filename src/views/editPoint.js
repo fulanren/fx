@@ -206,6 +206,14 @@ export function renderEditPoint({ params, query }) {
   // 初始化渲染时洗一遍
   contentInput.innerHTML = formatTextLinks(form.content || '');
   form.content = contentInput.innerHTML; // 同步数据
+  // 正文里的引用式图片只在库里存 data-img-id（不存临时 blob 链接），进编辑页时重新水合成可显示的图片
+  if (/data-img-id=/.test(form.content)) {
+    hydrateExplainImgs(form.content).then(h => {
+      if (!contentInput.isConnected) return;
+      contentInput.innerHTML = formatTextLinks(h);
+      form.content = contentInput.innerHTML;
+    }).catch(() => { });
+  }
 
   // 搜索高亮与自动定位功能
   const highlightWord = query.highlight;
@@ -703,6 +711,58 @@ export function renderEditPoint({ params, query }) {
 
   // 正文/解释区图片：点选后可缩放、拖动、删除、复位（只改内联样式，随 innerHTML 持久化）
   enableImageWidgets();
+
+  // ============ 正文/解释区图片与图文附件同步 ============
+  // 内联图片被删掉时，同步从图文附件（imageIds / 待关联列表）移除；撤销恢复内联图片时再补回
+  let inlineImgSnapshot = new Set();
+  let inlineSyncTimer = 0;
+  function collectInlineImgIds() {
+    const ids = new Set();
+    for (const ed of [contentInput, explainInput]) {
+      if (!ed || !ed.querySelectorAll) continue;
+      ed.querySelectorAll('img[data-img-id]').forEach(im => {
+        const id = im.getAttribute('data-img-id');
+        if (id) ids.add(id);
+      });
+    }
+    return ids;
+  }
+  function syncInlineImgRefs() {
+    inlineSyncTimer = 0;
+    const cur = collectInlineImgIds();
+    const prev = inlineImgSnapshot;
+    inlineImgSnapshot = cur;
+    const removed = [...prev].filter(id => !cur.has(id));
+    const added = [...cur].filter(id => !prev.has(id));
+    if (!removed.length && !added.length) return;
+    const pointId = (!isNew && params && params.id && params.id !== 'new') ? params.id : null;
+    let changed = false;
+    for (const id of removed) {
+      if (isNew) {
+        const i = pendingNewImageIds.indexOf(id);
+        if (i >= 0) { pendingNewImageIds.splice(i, 1); changed = true; }
+      } else if (pointId && store.getPoint(pointId)) {
+        const pt = store.getPoint(pointId);
+        if (pt && pt.imageIds && pt.imageIds.includes(id)) { store.removeImageFromPoint(pointId, id); changed = true; }
+      }
+    }
+    for (const id of added) {
+      if (isNew) {
+        if (!pendingNewImageIds.includes(id)) { pendingNewImageIds.push(id); changed = true; }
+      } else if (pointId && store.getPoint(pointId)) {
+        const pt = store.getPoint(pointId);
+        if (pt && !(pt.imageIds || []).includes(id)) { store.addImageToPoint(pointId, id); changed = true; }
+      }
+    }
+    if (changed && typeof renderImgSection === 'function') renderImgSection();
+  }
+  const scheduleInlineSync = () => {
+    if (inlineSyncTimer) return;
+    inlineSyncTimer = setTimeout(syncInlineImgRefs, 120);
+  };
+  inlineImgSnapshot = collectInlineImgIds();
+  contentInput.addEventListener('input', scheduleInlineSync);
+  explainInput.addEventListener('input', scheduleInlineSync);
 
   // ==================== 原生精准定位高亮 (Range方案) ====================
   const clearSelectionAndBlur = () => {
@@ -1735,6 +1795,12 @@ export function renderEditPoint({ params, query }) {
         contentInput.innerHTML = formatTextLinks(rawContent);
         form.content = contentInput.innerHTML; // 同步更新 form，确保保存的是带外壳的
         draftBase = { ...form }; // 内容同步后立刻刷新基准
+        hydrateExplainImgs(rawContent).then(h => {
+          if (!contentInput.isConnected) return;
+          contentInput.innerHTML = formatTextLinks(h);
+          form.content = contentInput.innerHTML;
+          draftBase = { ...form };
+        }).catch(() => { });
 
         // 2. 洗解释区
         hydrateExplainImgs(form.explanation || '').then(h => {
@@ -1759,8 +1825,14 @@ export function renderEditPoint({ params, query }) {
         form.explanation = original ? original.explanation : '';
 
         if (contentInput) {
-          contentInput.innerHTML = formatTextLinks(form.content);
+          const html = form.content || '';
+          contentInput.innerHTML = formatTextLinks(html);
           form.content = contentInput.innerHTML;
+          hydrateExplainImgs(html).then(h => {
+            if (!contentInput.isConnected) return;
+            contentInput.innerHTML = formatTextLinks(h);
+            form.content = contentInput.innerHTML;
+          }).catch(() => { });
         }
         if (explainInput) {
           explainInput.innerHTML = formatTextLinks(form.explanation);
@@ -3235,7 +3307,9 @@ export function renderEditPoint({ params, query }) {
       plainTextContent = form.content.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
     }
 
-    if (!plainTextContent) {
+    // 图片也算内容：正文里只要有图片，即使没有文字也允许保存
+    const hasContentImg = /<img\b/i.test(form.content);
+    if (!plainTextContent && !hasContentImg) {
       setStatus('请填写内容', 'failed');
       contentInput.focus();
       toastError('内容不能为空');
@@ -3271,13 +3345,17 @@ export function renderEditPoint({ params, query }) {
     const currentBg = explainInput.style.backgroundColor;
     const finalBg = (currentBg && currentBg !== 'var(--card)' && currentBg !== 'transparent' && currentBg !== 'rgba(0, 0, 0, 0)') ? currentBg : '';
 
+    // 正文图片落库前去掉临时 blob 预览链接（与解释区一致），重新打开时按 data-img-id 水合恢复显示
+    const cleanStoredContent = (html) => (html || '').replace(/<img[^>]*>/g, tag => /\bdata-img-id=/.test(tag) ? tag.replace(/\s*src="blob:[^"]*"/g, '') : tag);
+
     // 卡片重名检测
     const allLive = store.getPoints();
     const currentFolderPoints = currentTaskId
       ? allLive.filter(p => p.taskId === currentTaskId)
       : allLive.filter(p => !p.taskId);
 
-    let isDuplicate = currentFolderPoints.some(p => {
+    // 纯图片卡片没有文字可比对，跳过重名检测，避免每次保存都弹重名提示
+    let isDuplicate = !!plainTextContent && currentFolderPoints.some(p => {
       if (!isNew && p.id === params.id) return false; // 排除自己
       const pCleanContent = (p.content || '').replace(/<[^>]+>/g, '').trim();
       return pCleanContent === plainTextContent;
@@ -3371,8 +3449,9 @@ export function renderEditPoint({ params, query }) {
     }
 
     // 重名自动重命名保护网（仅新建时触发；前面的重名确认弹窗流程保持不变，这里是弹窗后的双重保险）
+    // 纯图片卡片没有文字，不参与按文字去重，避免不同图片卡片被误加 (1)
     let finalContent = form.content ? form.content.trim() : '';
-    if (isNew && finalContent) {
+    if (isNew && finalContent && plainTextContent) {
       const folderPoints = store.getPoints(finalTaskId) || [];
       const getPureText = (html) => {
         if (!html) return '';
@@ -3448,7 +3527,7 @@ export function renderEditPoint({ params, query }) {
       const newPoint = store.createPoint({
         taskId: activeTaskId,
         chapterId: activeTaskId,
-        content: form.content.trim(),
+        content: cleanStoredContent(form.content).trim(),
         explanation: cleanExplanation,
         themeBg: finalBg,
         difficulty: form.difficulty,
@@ -3489,7 +3568,7 @@ export function renderEditPoint({ params, query }) {
       store.updatePoint(params.id, {
         taskId: editTaskId,
         chapterId: editTaskId, // 同步 chapterId
-        content: finalContent,
+        content: cleanStoredContent(finalContent),
         explanation: cleanExplanation,
         themeBg: finalBg,
         difficulty: form.difficulty,
