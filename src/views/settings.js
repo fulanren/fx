@@ -408,6 +408,7 @@ export function renderSettings() {
 
         // 如果没有任何配置，给默认值
         if (prefs.length === 0) prefs = ['home', 'resources', 'trash', 'help', 'settings'];
+        prefs = prefs.filter(id => id !== 'shuffle');
 
         const checkboxes = [
           { id: 'theme', label: '🌙 切换主题' },

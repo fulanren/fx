@@ -76,6 +76,15 @@ async function boot() {
   //延迟 5 秒后，执行“每日数据自动快照”，保障数据安全
   setTimeout(() => { autoSnapshot(); }, 5000);
 
+  // 记录最近获得焦点的富文本编辑框（顶栏「🔀 打乱顺序」据此决定打乱正文还是文字解释）
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t && t.closest) {
+      const ed = t.closest('.rich-text-editor');
+      if (ed) window.__kgLastRichEditor = ed;
+    }
+  }, true);
+
   // 5. 自定义顶栏快捷按钮
   const btnMore = document.getElementById('btn-more');
   if (btnMore) {
@@ -129,11 +138,17 @@ async function boot() {
       }
     } catch (e) { prefs = []; }
 
+    // 「打乱顺序」按钮已移到卡片编辑的富文本工具栏（格式刷后面），清掉旧配置里残留的顶栏项
+    prefs = prefs.filter(id => id !== 'shuffle');
+
     // 只有当用户从来没设置过（空数组）时，才给默认值。否则一切按用户的勾选来！
     const isFirstTime = localStorage.getItem('kg_topbar_prefs') === null;
     if (isFirstTime || prefs.length === 0) {
       prefs = ['home', 'resources', 'trash', 'help', 'settings'];
     }
+    try {
+      localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
+    } catch (e) { }
 
     function renderTopbarTools() {
       topbarActions.querySelectorAll('.topbar-tool-btn').forEach(el => el.remove());

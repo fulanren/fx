@@ -244,7 +244,23 @@ export function startReviewMode(points, chapterId) {
       }
     });
 
-    card.appendChild(el('div', { style: { fontSize: '22px', fontWeight: '600', textAlign: 'center', lineHeight: '1.6', whiteSpace: 'pre-wrap' }, innerHTML: parseLinks(p.content) }));
+    const reviewContentHtml = parseLinks(p.content || '');
+    const reviewContentEl = el('div', {
+      style: {
+        fontSize: '22px', fontWeight: '600', textAlign: 'center', lineHeight: '1.6',
+        whiteSpace: 'pre-wrap', position: 'relative', isolation: 'isolate', width: '100%'
+      },
+      innerHTML: reviewContentHtml
+    });
+    card.appendChild(reviewContentEl);
+    // 正文图片落库后只留 data-img-id，复习页展示时重新水合，避免空白/破图
+    if (p.content && /\bdata-img-id=/.test(p.content)) {
+      hydrateExplainImgsForDisplay(reviewContentHtml).then(h => {
+        if (!reviewContentEl.isConnected || h === reviewContentHtml) return;
+        reviewContentEl.innerHTML = parseLinks(h);
+        fitExplainDisplay(reviewContentEl);
+      }).catch(() => { });
+    }
 
     const freshP = JSON.parse(localStorage.getItem('kg_points') || '[]').find(x => x.id === p.id) || p;
 

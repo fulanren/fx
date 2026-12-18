@@ -481,6 +481,17 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   });
 
   // ================== 4. 格式刷 ==================
+  // ================== 4.5 打乱顺序（紧跟格式刷） ==================
+  const shuffleBtn = el('button', {
+    class: 'btn btn-sm btn-ghost', text: '🔀',
+    style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' },
+    title: '打乱顺序（选中文字则只打乱所选部分，否则打乱全文）',
+    onMousedown: (e) => e.preventDefault(),
+    onClick: () => {
+      import('./textShuffle.js').then(m => m.openShufflePanel(ctx.activeEditor)).catch(() => { });
+    }
+  });
+
   const formatPainterBtn = el('button', {
     class: 'btn btn-sm btn-ghost', text: '🖌️',
     style: { padding: '0 6px', fontSize: '14px', color: 'var(--text-2)', flexShrink: '0' }, title: '格式刷',
@@ -1067,6 +1078,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarInner.appendChild(cutBtn);
   toolbarInner.appendChild(indentBtn);
   toolbarInner.appendChild(formatPainterBtn);
+  toolbarInner.appendChild(shuffleBtn);
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
   toolbarInner.appendChild(quoteBtn);
   toolbarInner.appendChild(maskBtn);

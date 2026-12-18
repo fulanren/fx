@@ -153,20 +153,34 @@ export function pointCard(p, folderId, allPtsCache = null) {
             renderFolderDetail({ params: { taskId: folderId } });
           }
         }) : null,
-        el('div', {
-          style: {
-            fontSize: '14px',
-            fontWeight: '600',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            display: 'block', // 改为 block，让文字像流水一样自动排版
-            width: '100%',
-            minWidth: '0',
-            minHeight: '20px',
-            lineHeight: '1.5'
-          },
-          innerHTML: typeof parseLinks === 'function' ? parseLinks(p.content) : p.content
-        })
+        (() => {
+          const titleHtml = typeof parseLinks === 'function' ? parseLinks(p.content) : p.content;
+          const titleEl = el('div', {
+            style: {
+              fontSize: '14px',
+              fontWeight: '600',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              display: 'block', // 改为 block，让文字像流水一样自动排版
+              width: '100%',
+              minWidth: '0',
+              minHeight: '20px',
+              lineHeight: '1.5',
+              position: 'relative',
+              isolation: 'isolate'
+            },
+            innerHTML: titleHtml
+          });
+          // 正文里的图片落库后只保留 data-img-id（无临时 blob 地址），列表展示时重新水合成可显示的图片
+          if (p.content && /\bdata-img-id=/.test(p.content)) {
+            hydrateExplainImgsForDisplay(titleHtml).then(h => {
+              if (!titleEl.isConnected || h === titleHtml) return;
+              titleEl.innerHTML = typeof parseLinks === 'function' ? parseLinks(h) : h;
+              fitExplainDisplay(titleEl);
+            }).catch(() => { });
+          }
+          return titleEl;
+        })()
       ]),
       el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'nowrap', flexShrink: '0', alignItems: 'center' } }, [
         (() => {

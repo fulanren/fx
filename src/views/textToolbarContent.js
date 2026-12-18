@@ -1363,33 +1363,22 @@ export function createContentOps(api) {
         style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', columnGap: '4px', rowGap: '3px', flexWrap: 'wrap' }
       }, [sepTitle, sepCtrls]));
 
-      // 全角 / 半角成对的断句符：同一个符号只留一个（符号格里一半是「。vs .」「？vs ?」这种重复）
-      const SEP_TWIN = { ',': '，', ';': '；', ':': '：', '!': '！', '?': '？', '.': '。' };
-      const dedupeSeps = (list) => {
-        const seen = new Set();
-        const out = [];
-        // 先把全角排前面：同一对里留下的永远是全角那个（中文笔记以全角标点为主）
-        [...list].sort((x, y) => (SEP_TWIN[x] ? 1 : 0) - (SEP_TWIN[y] ? 1 : 0)).forEach(sep => {
-          const key = SEP_TWIN[sep] || sep;
-          if (seen.has(key)) return;
-          seen.add(key);
-          out.push(sep);
-        });
-        return out;
-      };
-
-      // 预设：按符号选择（去重后 10 个，216px 宽正好铺一行）
-      // 半角 . ! ? ; , : 与全角成对重复，统一只保留全角；
-      // 需要半角的可以在 ⚙ 里手动添加/改成只用半角。
-      const defaultSeps = dedupeSeps([
-        '。', '！', '？', '；', '，', '、', '：', '…',
-        '.', '!', '?', ';', ',', ':', '\n', '—'
-      ]);
+      // 预设断句符号：中文形式在上、英文形式补在下面（不再把全角/半角成对去重，两种形式都保留）
+      // 末尾补上换行（↵）与空格（␣）两个常用节点
+      const CN_SEPS = ['。', '！', '？', '；', '，', '、', '：', '…', '—'];
+      const EN_SEPS = ['.', '!', '?', ';', ',', ':', '...', '-'];
+      const defaultSeps = [...CN_SEPS, ...EN_SEPS, '\n', ' '];
+      // 旧版默认（只有中文形式 / 上一版中英文但还没有空格）：老用户存过的旧默认一次性升级为含英文形式 + 空格的新默认
+      const LEGACY_SEPS = ['。', '！', '？', '；', '，', '、', '：', '…', '\n', '—'];
+      const PREV_SEPS = [...CN_SEPS, ...EN_SEPS, '\n'];
+      const sameSepList = (a, b) => a.length === b.length && a.every(s => b.includes(s));
 
       let savedSeps = [];
       try { savedSeps = JSON.parse(localStorage.getItem('kg_custom_seps') || '[]'); } catch (e) { savedSeps = []; }
-      if (savedSeps.length === 0) savedSeps = [...defaultSeps];
-      savedSeps = dedupeSeps([...new Set(savedSeps)]);
+      if (!Array.isArray(savedSeps)) savedSeps = [];
+      savedSeps = [...new Set(savedSeps.filter(s => typeof s === 'string' && s.length))];
+      const isLegacySepDefault = savedSeps.length > 0 && (sameSepList(savedSeps, LEGACY_SEPS) || sameSepList(savedSeps, PREV_SEPS));
+      if (savedSeps.length === 0 || isLegacySepDefault) savedSeps = [...defaultSeps];
 
       let selectedSeps = new Set();
       try {
@@ -1450,8 +1439,9 @@ export function createContentOps(api) {
               userSelect: 'none',
               transition: 'all 0.15s'
             },
-            // 换行符不能真的渲染成空单元格（看起来像重复的空格子），统一显示成 ↵
-            text: sep === '\n' ? '↵' : sep,
+            title: sep === '\n' ? '换行' : sep === ' ' ? '空格' : sep,
+            // 换行符不能真的渲染成空单元格（看起来像重复的空格子），统一显示成 ↵；空格显示成 ␣
+            text: sep === '\n' ? '↵' : sep === ' ' ? '␣' : sep,
             onClick: () => {
               if (selectedSeps.has(sep)) selectedSeps.delete(sep);
               else selectedSeps.add(sep);
@@ -1478,10 +1468,16 @@ export function createContentOps(api) {
       let sentenceCount = parseInt(localStorage.getItem('kg_sel_sentence_count')) || 1;
       let charCount = parseInt(localStorage.getItem('kg_sel_char_count')) || 5;
 
-      // 默认按句拦截的符号（包含回车换行）
+      // 默认按句拦截的符号（中文形式 + 英文形式 + 回车换行 + 空格）
       const defaultSentenceSeps = [
-        '。', '！', '？', '；', '，', '、', '：', '…',
-        '.', '!', '?', ';', ',', ':', '\n', '—'
+        '。', '！', '？', '；', '，', '、', '：', '…', '—',
+        '.', '!', '?', ';', ',', ':', '...', '-', '\n', ' '
+      ];
+      // 旧版按句默认（只有中文形式 / 上一版中英文但还没有空格）→ 自动升级为含英文形式 + 空格的新默认
+      const legacySentenceSeps = ['。', '！', '？', '；', '，', '、', '：', '…', '\n', '—'];
+      const prevSentenceSeps = [
+        '。', '！', '？', '；', '，', '、', '：', '…', '—',
+        '.', '!', '?', ';', ',', ':', '...', '-', '\n'
       ];
 
       let sentenceSeps = [];
@@ -1489,7 +1485,11 @@ export function createContentOps(api) {
         // 从存储读取，如果之前存过就直接用
         sentenceSeps = JSON.parse(localStorage.getItem('kg_sentence_seps') || '[]');
       } catch (e) { sentenceSeps = []; }
-      if (sentenceSeps.length === 0) sentenceSeps = [...defaultSentenceSeps];
+      if (!Array.isArray(sentenceSeps)) sentenceSeps = [];
+      sentenceSeps = [...new Set(sentenceSeps.filter(s => typeof s === 'string' && s.length))];
+      if (sentenceSeps.length === 0 || sameSepList(sentenceSeps, legacySentenceSeps) || sameSepList(sentenceSeps, prevSentenceSeps)) {
+        sentenceSeps = [...defaultSentenceSeps];
+      }
 
       const createNumControl = (label, initialVal, setter, actionText, actionMode, saveKey, isSentenceMode) => {
         const inputEl = el('input', {
@@ -1656,11 +1656,11 @@ export function createContentOps(api) {
             ])
           ]));
 
-          // 换行符提示文字
+          // 换行符 / 空格提示文字
           if (isSentenceMode) {
             mBox.appendChild(el('div', {
               style: { fontSize: '10px', color: 'var(--text-3)', marginBottom: '6px', textAlign: 'left', lineHeight: '1.2' },
-              text: '注：符号 ↵ 代表按下回车键（换行）'
+              text: '注：符号 ↵ 代表按下回车键（换行），␣ 代表空格'
             }));
           }
 
@@ -1695,7 +1695,7 @@ export function createContentOps(api) {
                 color: isSel ? 'var(--danger)' : 'var(--text)',
                 position: 'relative' // 为了定位右上角的小勾
               },
-              title: sep === '\n' ? '↵ (换行)' : sep, // 鼠标悬浮提示
+              title: sep === '\n' ? '↵ (换行)' : sep === ' ' ? '␣ (空格)' : sep, // 鼠标悬浮提示
               onClick: () => {
                 if (isSel) currentSelected.delete(sep); else currentSelected.add(sep);
                 renderManager();
@@ -1711,8 +1711,8 @@ export function createContentOps(api) {
                   display: 'flex', alignItems: 'center', justifyContent: 'center'
                 }
               }) : null,
-              // 如果是换行符，就显示一个特殊的小符号
-              el('span', { text: sep === '\n' ? '↵' : sep })
+              // 如果是换行符/空格，就显示对应的可见标记
+              el('span', { text: sep === '\n' ? '↵' : sep === ' ' ? '␣' : sep })
             ]));
           });
           mBox.appendChild(listWrap);
@@ -1728,10 +1728,15 @@ export function createContentOps(api) {
             el('button', {
               class: 'btn btn-sm btn-primary', text: '添加', style: { height: '26px', padding: '0 8px', flexShrink: '0' },
               onClick: () => {
-                const val = document.getElementById('new-tag-input').value.trim();
+                const inputEl = document.getElementById('new-tag-input');
+                const raw = inputEl.value;
+                // 允许添加「空格」：纯空格（或直接输入面板里的 ␣ 标记）统一存成半角空格 ' '
+                const trimmed = raw.trim();
+                let val = trimmed ? trimmed : (raw.length ? ' ' : '');
+                if (val === '␣') val = ' ';
                 if (val && !currentList.includes(val)) {
                   currentList.push(val);
-                  document.getElementById('new-tag-input').value = '';
+                  inputEl.value = '';
                   renderManager();
                 } else if (currentList.includes(val)) {
                   toastError('该符号已存在');
@@ -1742,8 +1747,16 @@ export function createContentOps(api) {
             el('button', { class: 'btn btn-sm btn-ghost', text: '全选', style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => { currentList.forEach(s => currentSelected.add(s)); renderManager(); } }),
             el('button', { class: 'btn btn-sm btn-ghost', text: '全不选', style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => { currentSelected.clear(); renderManager(); } }),
             el('button', {
-              class: 'btn btn-sm btn-danger', text: `删除(${currentSelected.size})`, style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: () => {
+              class: 'btn btn-sm btn-danger', text: `删除(${currentSelected.size})`, style: { fontSize: '11px', padding: '0 4px', height: '24px', flexShrink: '0' }, onClick: async () => {
                 if (currentSelected.size === 0) return;
+                const count = currentSelected.size;
+                const ok = await confirmBox({
+                  title: '删除符号',
+                  message: `确定删除选中的 ${count} 个符号吗？`,
+                  confirmText: '删除',
+                  danger: true
+                });
+                if (!ok) return;
                 currentList = currentList.filter(s => !currentSelected.has(s));
                 currentSelected.clear();
                 renderManager();

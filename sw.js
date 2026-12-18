@@ -137,6 +137,7 @@ const SHELL = [
   './src/utils/favFolders.js',
   './src/utils/backupShared.js',
   './src/views/favFolderPicker.js',
+  './src/views/textShuffle.js',
 
   /* ==== 静态依赖闭包（断网必修）====
    * 下面 5 个是被已预缓存页面「静态 import」的：chapter.js → chapterCard/chapterReview，
