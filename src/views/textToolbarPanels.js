@@ -3,6 +3,7 @@ import { confirmBox } from '../ui/confirm.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
 import { refreshFloatingPanels } from '../utils/floatPanel.js';
+import { enableDragReorder } from '../ui/reorder.js';
 
 // ==================== 通用颜色收藏管理弹窗（顶层独立函数，原样搬运）====================
 function openGlobalFavColorManager() {
@@ -25,19 +26,32 @@ function openGlobalFavColorManager() {
       favColors.forEach((c) => {
         const hex = typeof c === 'string' ? c : c.hex;
         const isSel = selected.has(hex);
-        list.appendChild(el('div', {
+        const swatch = el('div', {
           style: {
             width: '18px', height: '18px', background: hex === 'transparent' ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : hex,
             borderRadius: '3px', cursor: 'pointer',
             border: isSel ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
             position: 'relative', boxSizing: 'border-box'
           },
+          title: `${hex}（长按拖动调整顺序）`,
+          'data-fav-sort': '1',
           onClick: () => { if (isSel) selected.delete(hex); else selected.add(hex); renderManager(); }
         }, [
           isSel ? el('span', {
             text: '✓', style: { position: 'absolute', top: '-4px', right: '-4px', background: 'var(--primary)', color: '#fff', borderRadius: '50%', width: '12px', height: '12px', fontSize: '9px', display: 'flex', alignItems: 'center', justifyContent: 'center' }
           }) : null
-        ]));
+        ]);
+        swatch._favItem = c;
+        list.appendChild(swatch);
+      });
+      enableDragReorder(list, '[data-fav-sort="1"]', (nodes) => {
+        const next = nodes.map(n => n._favItem).filter(v => v !== undefined);
+        if (!next.length) return;
+        favColors = next;
+        try { localStorage.setItem('kg_fav_colors', JSON.stringify(next)); } catch (e) { }
+        document.querySelectorAll('.edit-point-panel').forEach(p => {
+          if (p.style.display === 'flex') p.dispatchEvent(new Event('refresh-req'));
+        });
       });
     }
     box.appendChild(list);
@@ -832,25 +846,41 @@ export function createPanelBuilders(api) {
       if (!allColors.includes(c.hex)) allColors.push(c.hex);
     });
 
+    let savedTextColorOrder = [];
+    try { savedTextColorOrder = JSON.parse(localStorage.getItem('kg_text_color_order') || '[]'); } catch (e) { savedTextColorOrder = []; }
+    if (!Array.isArray(savedTextColorOrder)) savedTextColorOrder = [];
+    const uniqueColors = [...new Set(allColors)];
+    const orderedColors = [
+      ...savedTextColorOrder.filter(c => uniqueColors.includes(c)),
+      ...uniqueColors.filter(c => !savedTextColorOrder.includes(c))
+    ];
+
     // 2. 渲染合并后的色板
     // 把 22px 改成 18px，间距也改成 3px
     const grid = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 18px)', gap: '3px', justifyContent: 'start' } });
-    allColors.forEach(c => {
-      grid.appendChild(el('div', {
+    orderedColors.forEach(c => {
+      const sw = el('div', {
         style: {
           width: '18px', height: '18px',
           background: c === 'transparent' ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : c,
           borderRadius: '3px', border: '1px solid rgba(0,0,0,.1)', cursor: 'pointer',
           boxSizing: 'border-box'
         },
-        title: c === 'transparent' ? '透明 / 清除' : c,
+        title: c === 'transparent' ? '透明 / 清除（长按拖动排序）' : `${c}（长按拖动排序）`,
+        'data-text-color-sort': '1',
         onPointerDown: (e) => e.preventDefault(),
         onClick: () => {
           ctx.currentColor = c;
           execFormat(cmd, c);
           closePanels();
         }
-      }));
+      });
+      sw._colorValue = c;
+      grid.appendChild(sw);
+    });
+    enableDragReorder(grid, '[data-text-color-sort="1"]', (nodes) => {
+      const order = nodes.map(n => n._colorValue).filter(v => v !== undefined);
+      try { localStorage.setItem('kg_text_color_order', JSON.stringify(order)); } catch (e) { }
     });
     panel.appendChild(grid);
 
@@ -1094,18 +1124,34 @@ export function createPanelBuilders(api) {
 
     // 色块行：一排小色块 + 末尾「自定义」取色器。全部统一 14px（含末尾取色器），
     // 选中只换边框，不再用 scale 放大，避免有的块看起来比别的大一圈。
+    let savedMarkOrder = [];
+    try { savedMarkOrder = JSON.parse(localStorage.getItem('kg_mark_color_order') || '[]'); } catch (e) { savedMarkOrder = []; }
+    if (!Array.isArray(savedMarkOrder)) savedMarkOrder = [];
+    const uniqueMarkColors = [...new Set(allColors)];
+    const orderedMarkColors = [
+      ...savedMarkOrder.filter(c => uniqueMarkColors.includes(c)),
+      ...uniqueMarkColors.filter(c => !savedMarkOrder.includes(c))
+    ];
     const colorGrid = el('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', marginTop: '2px' } });
 
-    allColors.forEach(c => {
-      colorGrid.appendChild(el('div', {
+    orderedMarkColors.forEach(c => {
+      const sw = el('div', {
         style: {
           width: '14px', height: '14px', flex: 'none', background: c, borderRadius: '3px',
           cursor: 'pointer', border: currentMarkColor === c ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
           transition: 'border-color 0.1s', boxSizing: 'border-box'
         },
+        title: `${c}（长按拖动排序）`,
+        'data-mark-color-sort': '1',
         onMousedown: (e) => e.preventDefault(),
         onClick: () => { currentMarkColor = c; buildTextDecoPanel(panel); }
-      }));
+      });
+      sw._colorValue = c;
+      colorGrid.appendChild(sw);
+    });
+    enableDragReorder(colorGrid, '[data-mark-color-sort="1"]', (nodes) => {
+      const order = nodes.map(n => n._colorValue).filter(v => v !== undefined);
+      try { localStorage.setItem('kg_mark_color_order', JSON.stringify(order)); } catch (e) { }
     });
     panel.appendChild(colorGrid);
 
@@ -1177,7 +1223,7 @@ export function createPanelBuilders(api) {
         raw.forEach((item) => {
           const hex = toHex(item);
           const isSel = selected.has(hex);
-          list.appendChild(el('div', {
+          const swatch = el('div', {
             style: {
               width: '18px', height: '18px', borderRadius: '3px',
               background: hex === 'transparent' ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : hex,
@@ -1185,13 +1231,28 @@ export function createPanelBuilders(api) {
               border: isSel ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
               position: 'relative', boxSizing: 'border-box'
             },
-            title: hex,
+            title: `${hex}（长按拖动调整顺序）`,
+            'data-fav-sort': '1',
             onClick: () => { if (isSel) selected.delete(hex); else selected.add(hex); renderManager(); }
           }, [
             isSel ? el('span', {
               text: '✓', style: { position: 'absolute', top: '-4px', right: '-4px', background: 'var(--primary)', color: '#fff', borderRadius: '50%', width: '12px', height: '12px', fontSize: '9px', display: 'flex', alignItems: 'center', justifyContent: 'center' }
             }) : null
-          ]));
+          ]);
+          swatch._favItem = item;
+          list.appendChild(swatch);
+        });
+        enableDragReorder(list, '[data-fav-sort="1"]', (nodes) => {
+          const next = nodes.map(n => n._favItem).filter(v => v !== undefined);
+          if (!next.length) return;
+          raw = next;
+          try { localStorage.setItem(favKey, JSON.stringify(next)); } catch (e) { }
+          if (favKey === 'kg_fav_mark_colors') {
+            try { buildTextDecoPanel(mainPanel); } catch (err) { }
+          }
+          document.querySelectorAll('.edit-point-panel').forEach(p => {
+            if (p.style.display !== 'none') p.dispatchEvent(new Event('refresh-req'));
+          });
         });
       }
       box.appendChild(list);
@@ -1250,7 +1311,31 @@ export function createPanelBuilders(api) {
     let currentColor = '#2B2D42';
     try { currentColor = localStorage.getItem('kg_shape_color') || '#2B2D42'; } catch (e) { }
 
+    // 符号 / 色板的拖动顺序（对「默认 + 收藏」整体排序；收藏列表本身仍单独存）
+    const SYMBOL_ORDER_KEY = 'kg_shape_symbol_order';
+    const SHAPE_COLOR_ORDER_KEY = 'kg_shape_color_order';
+    let shapeSymbolOrder = [];
+    try { shapeSymbolOrder = JSON.parse(localStorage.getItem(SYMBOL_ORDER_KEY) || '[]'); } catch (e) { shapeSymbolOrder = []; }
+    if (!Array.isArray(shapeSymbolOrder)) shapeSymbolOrder = [];
+    let shapeColorOrder = [];
+    try { shapeColorOrder = JSON.parse(localStorage.getItem(SHAPE_COLOR_ORDER_KEY) || '[]'); } catch (e) { shapeColorOrder = []; }
+    if (!Array.isArray(shapeColorOrder)) shapeColorOrder = [];
+
     const saveFavSymbols = () => { localStorage.setItem('kg_fav_symbols', JSON.stringify(favSymbols)); };
+    const addFavSymbol = (sym) => {
+      if (!sym || favSymbols.includes(sym)) return false;
+      favSymbols.push(sym);
+      saveFavSymbols();
+      // 已经保存过自定义顺序时，新收藏插到最前面，避免藏到「展开更多」里
+      try {
+        const cur = JSON.parse(localStorage.getItem(SYMBOL_ORDER_KEY) || 'null');
+        if (Array.isArray(cur) && !cur.includes(sym)) {
+          localStorage.setItem(SYMBOL_ORDER_KEY, JSON.stringify([sym, ...cur]));
+          shapeSymbolOrder = [sym, ...cur];
+        }
+      } catch (e) { }
+      return true;
+    };
 
     const insertSymbol = (sym) => {
       ctx.activeEditor.focus();
@@ -1298,7 +1383,7 @@ export function createPanelBuilders(api) {
             const val = inputEl ? inputEl.value.trim() : '';
             if (!val) return toastError('请先输入形状/文字');
             if (!favSymbols.includes(val)) {
-              favSymbols.push(val); saveFavSymbols(); buildSymbolPanel(panel); toastSuccess('已加入收藏');
+              addFavSymbol(val); buildSymbolPanel(panel); toastSuccess('已加入收藏');
             } else { toastError('已在收藏中'); }
           }
         }),
@@ -1312,7 +1397,11 @@ export function createPanelBuilders(api) {
     ]));
 
     // ================== 2. 符号网格 ==================
-    const orderedSymbols = [...new Set([...favSymbols, ...defaultSymbols])];
+    const baseOrdered = [...new Set([...favSymbols, ...defaultSymbols])];
+    const orderedSymbols = [
+      ...shapeSymbolOrder.filter(s => baseOrdered.includes(s)),
+      ...baseOrdered.filter(s => !shapeSymbolOrder.includes(s))
+    ];
     const SYMBOL_COLS = 5;
     const SYMBOL_VISIBLE = SYMBOL_COLS * 2; // 只展开前两行
     const grid = el('div', {
@@ -1347,14 +1436,17 @@ export function createPanelBuilders(api) {
         },
         innerHTML: sym,
         onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); },
+        title: '点击插入 · 长按拖动调整顺序',
+        'data-symbol-sort': '1',
         onClick: () => insertSymbol(sym),
         onContextMenu: (e) => {
           e.preventDefault();
           if (isFav) { favSymbols = favSymbols.filter(s => s !== sym); toastSuccess('已取消收藏'); }
-          else { favSymbols.push(sym); toastSuccess('已收藏'); }
+          else { addFavSymbol(sym); toastSuccess('已收藏'); }
           saveFavSymbols(); buildSymbolPanel(panel);
         }
       });
+      btn._symbolValue = sym;
       if (idx >= SYMBOL_VISIBLE) {
         btn.style.display = symbolGridExpanded ? '' : 'none';
         extraSymbolBtns.push(btn);
@@ -1381,6 +1473,14 @@ export function createPanelBuilders(api) {
     });
     grid.appendChild(symbolMoreBtn);
 
+    // 长按符号拖动排序：保存完整展示顺序（含默认 + 收藏）
+    enableDragReorder(grid, '[data-symbol-sort="1"]', (nodes) => {
+      const order = nodes.map(n => n._symbolValue).filter(v => typeof v === 'string');
+      if (!order.length) return;
+      shapeSymbolOrder = order;
+      try { localStorage.setItem(SYMBOL_ORDER_KEY, JSON.stringify(order)); } catch (e) { }
+    });
+
     panel.appendChild(grid);
 
     // ================== 3. 颜色选择区 ==================
@@ -1403,13 +1503,17 @@ export function createPanelBuilders(api) {
         let favColors = [];
         try { favColors = JSON.parse(localStorage.getItem('kg_fav_colors') || '[]'); } catch (e) { }
         const extraColors = favColors.map(c => typeof c === 'string' ? c : c.hex).filter(c => c && !basicColors.includes(c));
-        const allColors = [...basicColors, ...extraColors, 'transparent'];
+        const baseColors = [...new Set([...basicColors, ...extraColors, 'transparent'])];
+        const allColors = [
+          ...shapeColorOrder.filter(c => baseColors.includes(c)),
+          ...baseColors.filter(c => !shapeColorOrder.includes(c))
+        ];
 
         allColors.forEach(c => {
           if (!c) return;
           const isTransparent = c === 'transparent';
           const isSelected = currentColor === c;
-          wrap.appendChild(el('div', {
+          const sw = el('div', {
             style: {
               width: '14px', height: '14px', flex: 'none', borderRadius: '3px',
               background: isTransparent ? 'repeating-linear-gradient(45deg, #eee, #eee 2px, #fff 2px, #fff 4px)' : c,
@@ -1417,13 +1521,23 @@ export function createPanelBuilders(api) {
               border: isSelected ? '2px solid var(--primary)' : '1px solid rgba(0,0,0,.1)',
               transition: 'border-color 0.15s', boxSizing: 'border-box'
             },
+            title: isTransparent ? '透明 / 清除（长按拖动排序）' : `${c}（长按拖动排序）`,
+            'data-shape-color-sort': '1',
             onMousedown: (e) => e.preventDefault(),
             onClick: () => {
               currentColor = isTransparent ? '#000000' : c;
               localStorage.setItem('kg_shape_color', currentColor);
               buildSymbolPanel(panel);
             }
-          }));
+          });
+          sw._colorToken = c;
+          wrap.appendChild(sw);
+        });
+        enableDragReorder(wrap, '[data-shape-color-sort="1"]', (nodes) => {
+          const order = nodes.map(n => n._colorToken).filter(v => v !== undefined);
+          if (!order.length) return;
+          shapeColorOrder = order;
+          try { localStorage.setItem(SHAPE_COLOR_ORDER_KEY, JSON.stringify(order)); } catch (e) { }
         });
 
         // 自定义取色器：跟色块同一行、同样 14px
@@ -1460,7 +1574,7 @@ export function createPanelBuilders(api) {
         onClick: () => {
           const val = document.getElementById('custom-symbol-input').value.trim();
           if (!val) return;
-          if (!favSymbols.includes(val) && !defaultSymbols.includes(val)) { favSymbols.push(val); saveFavSymbols(); }
+          if (!favSymbols.includes(val) && !defaultSymbols.includes(val)) { addFavSymbol(val); }
           insertSymbol(val);
         }
       }),
@@ -1523,11 +1637,38 @@ export function createPanelBuilders(api) {
         else {
           favSymbols.forEach((sym, idx) => {
             const isSelected = selectedFavs.has(idx);
-            list.appendChild(el('div', {
+            const favTile = el('div', {
               style: { width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: isSelected ? 'rgba(239,71,111,0.1)' : 'var(--bg)', border: isSelected ? '1px solid var(--danger)' : '1px solid #ddd', borderRadius: '4px', position: 'relative', cursor: 'pointer', fontSize: '16px' },
+              title: '长按拖动调整收藏顺序',
+              'data-fav-symbol-sort': '1',
               innerHTML: sym,
               onClick: () => { if (isSelected) selectedFavs.delete(idx); else selectedFavs.add(idx); renderManager(); }
-            }));
+            });
+            favTile._favSym = sym;
+            list.appendChild(favTile);
+          });
+          enableDragReorder(list, '[data-fav-symbol-sort="1"]', (nodes) => {
+            const next = nodes.map(n => n._favSym).filter(s => typeof s === 'string');
+            if (next.length !== favSymbols.length) return;
+            favSymbols = next;
+            selectedFavs.clear();
+            saveFavSymbols();
+            // 已保存过整体顺序时，把里面的收藏符号按新收藏顺序填回原收藏槽位
+            try {
+              const cur = JSON.parse(localStorage.getItem(SYMBOL_ORDER_KEY) || 'null');
+              if (Array.isArray(cur)) {
+                const favSet = new Set(favSymbols);
+                const slots = [];
+                cur.forEach((s, i) => { if (favSet.has(s)) slots.push(i); });
+                const merged = cur.slice();
+                slots.forEach((pos, k) => { merged[pos] = favSymbols[k]; });
+                favSymbols.forEach(s => { if (!merged.includes(s)) merged.unshift(s); });
+                localStorage.setItem(SYMBOL_ORDER_KEY, JSON.stringify(merged));
+                shapeSymbolOrder = merged;
+              }
+            } catch (e) { }
+            buildSymbolPanel(panel);
+            renderManager();
           });
         }
         box.appendChild(list);

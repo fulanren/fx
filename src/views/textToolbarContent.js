@@ -5,6 +5,7 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { placeFloatingPanel, refreshFloatingPanels } from '../utils/floatPanel.js';
 import { isMobile } from '../utils/platform.js';
+import { enableDragReorder } from '../ui/reorder.js';
 
 // ==================== 内容操作工厂 ====================
 // api 由主文件 textToolbar.js 注入。
@@ -751,7 +752,13 @@ export function createContentOps(api) {
   });
 
   // ==================== 历史记录系统（3天持久化版） ====================
-  const HISTORY_KEY = `kg_history_${ctx.entityId || 'new'}`;
+  // 历史归属 ID：新建卡片时是 'new'，保存后迁移为真实卡片 ID，
+  // 避免多次新建共用 kg_history_new 导致撤销撤回到上一张卡片的内容
+  let historyEntityId = ctx.entityId || 'new';
+  const historyKey = () => `kg_history_${historyEntityId}`;
+  // 每次进入编辑页生成独立会话标记，旧页面残留的延迟写盘不会污染新页面的历史
+  const HISTORY_SESSION = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  window.__activeHistorySession = HISTORY_SESSION;
   const EXPIRE_TIME = 3 * 24 * 60 * 60 * 1000; // 3天过期（按每条记录的时间戳）
   const MAX_HISTORY = 500;                     // 最多保留 500 步（原 50 步太少）
 
@@ -790,11 +797,16 @@ export function createContentOps(api) {
   }
 
   function initHistory() {
-    // 1. 尝试从本地读取
+    if (window.__activeHistorySession !== HISTORY_SESSION) return;
+    // 1. 尝试从本地读取；新建卡片（new）不读取旧历史，直接清掉残留，避免带入上一张卡片的内容
     let savedData = null;
-    try {
-      savedData = JSON.parse(localStorage.getItem(HISTORY_KEY));
-    } catch (e) { }
+    if (historyEntityId !== 'new') {
+      try {
+        savedData = JSON.parse(localStorage.getItem(historyKey()));
+      } catch (e) { }
+    } else {
+      try { localStorage.removeItem(historyKey()); } catch (e) { }
+    }
 
     // 2. 逐条按时间戳过滤：只保留三天内的记录（老数据无 ts 时用整体 timestamp 兜底）
     if (savedData && savedData.stack && savedData.stack.length > 0) {
@@ -821,20 +833,36 @@ export function createContentOps(api) {
 
   // 保存到硬盘（防抖：连续输入时合并为一次写盘，避免每次按键都 JSON.stringify 整个历史栈）
   let _saveDiskTimer = null;
+  function writeHistoryToDisk() {
+    if (window.__activeHistorySession !== HISTORY_SESSION) return;
+    try {
+      localStorage.setItem(historyKey(), JSON.stringify({
+        stack: window.historyStack,
+        index: window.historyIndex,
+        timestamp: Date.now() // 每次保存刷新时间戳
+      }));
+    } catch (e) {
+      console.warn('历史记录保存失败（可能超出存储限制）');
+    }
+  }
   function saveHistoryToDisk() {
     if (_saveDiskTimer) clearTimeout(_saveDiskTimer);
     _saveDiskTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(HISTORY_KEY, JSON.stringify({
-          stack: window.historyStack,
-          index: window.historyIndex,
-          timestamp: Date.now() // 每次保存刷新时间戳
-        }));
-      } catch (e) {
-        console.warn('历史记录保存失败（可能超出存储限制）');
-      }
+      _saveDiskTimer = null;
+      writeHistoryToDisk();
     }, 400);
   }
+
+  // 新建卡片保存后：把当前历史从 kg_history_new 迁到真实卡片 ID 下，
+  // 后续的历史记录与撤销/重做都归到这张卡片，不会再留在 kg_history_new 里串到下一次新建
+  window.migrateHistoryToEntity = function (newId) {
+    if (!newId || newId === historyEntityId) return;
+    if (_saveDiskTimer) { clearTimeout(_saveDiskTimer); _saveDiskTimer = null; }
+    const oldKey = historyKey();
+    historyEntityId = newId;
+    writeHistoryToDisk();
+    try { localStorage.removeItem(oldKey); } catch (e) { }
+  };
 
   setTimeout(initHistory, 50);
 
@@ -1419,7 +1447,7 @@ export function createContentOps(api) {
         tagsContainer.innerHTML = '';
         savedSeps.forEach(sep => {
           const isSelected = selectedSeps.has(sep);
-          tagsContainer.appendChild(el('div', {
+          const tile = el('div', {
             style: {
               // 缩小宽高，去掉多余的 padding，压缩字体
               width: '18px',
@@ -1439,19 +1467,29 @@ export function createContentOps(api) {
               userSelect: 'none',
               transition: 'all 0.15s'
             },
-            title: sep === '\n' ? '换行' : sep === ' ' ? '空格' : sep,
+            title: (sep === '\n' ? '换行' : sep === ' ' ? '空格' : sep) + '（长按拖动排序）',
             // 换行符不能真的渲染成空单元格（看起来像重复的空格子），统一显示成 ↵；空格显示成 ␣
             text: sep === '\n' ? '↵' : sep === ' ' ? '␣' : sep,
+            'data-sep-sort': '1',
             onClick: () => {
               if (selectedSeps.has(sep)) selectedSeps.delete(sep);
               else selectedSeps.add(sep);
               saveSelected();
               renderTags();
             }
-          }));
+          });
+          tile._sepValue = sep;
+          tagsContainer.appendChild(tile);
         });
         syncSepsVisibility();
       };
+      enableDragReorder(tagsContainer, '[data-sep-sort="1"]', (nodes) => {
+        const next = nodes.map(n => n._sepValue).filter(s => typeof s === 'string');
+        if (next.length !== savedSeps.length) return;
+        savedSeps = next;
+        try { localStorage.setItem('kg_custom_seps', JSON.stringify(savedSeps)); } catch (e) { }
+        sepSummary.textContent = `· 已选 ${selectedSeps.size} 个`;
+      });
       renderTags();
       sepWrap.appendChild(tagsContainer);
 
@@ -1678,7 +1716,7 @@ export function createContentOps(api) {
 
           currentList.forEach(sep => {
             const isSel = currentSelected.has(sep);
-            listWrap.appendChild(el('div', {
+            const sepTile = el('div', {
               style: {
                 width: '24px',
                 height: '24px',
@@ -1695,7 +1733,8 @@ export function createContentOps(api) {
                 color: isSel ? 'var(--danger)' : 'var(--text)',
                 position: 'relative' // 为了定位右上角的小勾
               },
-              title: sep === '\n' ? '↵ (换行)' : sep === ' ' ? '␣ (空格)' : sep, // 鼠标悬浮提示
+              title: (sep === '\n' ? '↵ (换行)' : sep === ' ' ? '␣ (空格)' : sep) + ' · 长按拖动排序',
+              'data-sep-sort': '1',
               onClick: () => {
                 if (isSel) currentSelected.delete(sep); else currentSelected.add(sep);
                 renderManager();
@@ -1713,9 +1752,16 @@ export function createContentOps(api) {
               }) : null,
               // 如果是换行符/空格，就显示对应的可见标记
               el('span', { text: sep === '\n' ? '↵' : sep === ' ' ? '␣' : sep })
-            ]));
+            ]);
+            sepTile._sepValue = sep;
+            listWrap.appendChild(sepTile);
           });
           mBox.appendChild(listWrap);
+          enableDragReorder(listWrap, '[data-sep-sort="1"]', (nodes) => {
+            const next = nodes.map(n => n._sepValue).filter(s => typeof s === 'string');
+            if (next.length !== currentList.length) return;
+            currentList = next;
+          });
 
           // ================= 3. 添加 + 管理工具条 =================
           mBox.appendChild(el('div', { style: { display: 'flex', flexWrap: 'nowrap', gap: '4px', alignItems: 'center', marginBottom: '4px', width: '100%' } }, [

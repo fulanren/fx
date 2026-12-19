@@ -92,6 +92,7 @@ const SHELL = [
   './src/ui/colorPicker.js',
   './src/ui/mergeModal.js',
   './src/ui/reminder.js',
+  './src/ui/reorder.js',
   './src/ui/shortcuts.js',
   './src/ui/sortable.js',
   './src/ui/speech.js',

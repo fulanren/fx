@@ -6,6 +6,7 @@
 import { el } from '../utils/dom.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
+import { enableDragReorder } from '../ui/reorder.js';
 
 const LS_LIST = 'kg_shuffle_seps';
 const LS_SELECTED = 'kg_shuffle_selected';
@@ -397,7 +398,7 @@ export function openShufflePanel(preferredEditor = null) {
     });
     currentList.forEach(sep => {
       const isSel = currentSelected.has(sep);
-      listWrap.appendChild(el('div', {
+      const sepTile = el('div', {
         style: {
           height: '26px', padding: '0',
           borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -407,7 +408,8 @@ export function openShufflePanel(preferredEditor = null) {
           color: isSel ? 'var(--danger)' : 'var(--text)',
           position: 'relative', userSelect: 'none'
         },
-        title: sepTitle(sep),
+        title: `${sepTitle(sep)} · 长按拖动排序`,
+        'data-sep-sort': '1',
         onClick: () => {
           if (currentSelected.has(sep)) currentSelected.delete(sep);
           else currentSelected.add(sep);
@@ -424,9 +426,16 @@ export function openShufflePanel(preferredEditor = null) {
           }
         }) : null,
         el('span', { text: sepDisplay(sep) })
-      ]));
+      ]);
+      sepTile._sepValue = sep;
+      listWrap.appendChild(sepTile);
     });
     mBox.appendChild(listWrap);
+    enableDragReorder(listWrap, '[data-sep-sort="1"]', (nodes) => {
+      const next = nodes.map(n => n._sepValue).filter(s => typeof s === 'string');
+      if (next.length !== currentList.length) return;
+      currentList = next;
+    });
 
     // 自定义 + 添加 + 全选 / 全不选 / 删除(n)
     const inputEl = el('input', {

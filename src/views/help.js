@@ -205,11 +205,19 @@ export function renderHelp() {
       </div>
     </details>
 
-    <div style="margin-bottom: 8px;"><b>👉 历史撤销栈：</b><br>在排版的工具栏左侧，点击「撤销历史记录」，会弹出所有操作的时间线，支持一键回滚到特定的状态。</div>
+    <div style="margin-bottom: 8px;"><b>👉 搜索历史与管理：</b><br>搜索/替换弹窗会自动记住最近的查找内容，点「历史记录 (N)」展开后可直接点选复用；点「管理」支持 <b>全选 / 全不选 / 删除(n)</b>。</div>
+    <div style="margin-bottom: 8px;"><b>👉 排版撤销 / 重做：</b><br>卡片编辑页工具栏的 <b>↶ / ↷</b> 用于撤销、重做文字内容和样式（详见第 13 节工具栏说明）。</div>
   `));
 
   container.appendChild(createSection('🖼️ 4. 附件、PDF 与多模态录入', `
-    <div style="margin-bottom: 8px;"><b>👉 多源极速录入：</b><br>点击输入框右侧的 <code>📷</code>，支持<b>拍照识别</b>、<b>选相册图</b>、或<b>从 PDF 选页提取</b>。系统自动 OCR 提取文字并插入输入框。<br><span style="color:var(--danger)">⚠️ 离线注意：OCR 的语言包和识别引擎体积较大，不随页面预缓存。<b>第一次使用 OCR 前必须先联网用一次</b>，让它下载并落盘，之后断网才能识别（详见第 10 节「离线使用说明」）。</span></div>
+    <div style="margin-bottom: 8px;"><b>👉 多源极速录入：</b><br>点击输入框右侧的 <code>📷</code>，在「选择图片来源」面板里按需选择：<br>
+      · <b>📷 拍照识别文字</b>：拍照后自动 OCR 提取文字并插入输入框（不保存图片本体）；<br>
+      · <b>🔍 图片/PDF选页识别文字</b>：选一张图片或 PDF，只提取文字插入输入框，<b>不保存文件本体</b>；<br>
+      · <b>🖼️ 导入本地图片</b>：可多选图片，<b>只单纯导入图片</b>，不自动识别文字；<br>
+      · <b>📄 从 PDF 选页</b>：可多选 PDF，勾选页面后把选中的页作为图片插入当前编辑框，<b>同样只导入图片、不自动识别文字</b>。<br>
+      <span style="color:var(--danger)">⚠️ 离线注意：OCR 的语言包和识别引擎体积较大，不随页面预缓存。<b>第一次使用 OCR 前必须先联网用一次</b>，让它下载并落盘，之后断网才能识别（详见第 10 节「离线使用说明」）。</span></div>
+    <div style="margin-bottom: 8px;"><b>👉 文件来源面板（常用文件夹）：</b><br>选图片/PDF 时会先弹出文件来源面板：可点常用文件夹直接勾选里面的图片或 PDF，也可点「📱 从设备选择」走系统文件选择框。文件列表每行显示 <b>34×34 缩略图 + 文件名 + 第二行「修改时间 · 文件大小」</b>；默认按 <b>时间↓（最新在上）</b> 排序，可切换 时间↑ / 名称，也可点「＋ 添加常用文件夹」并调整常用文件夹顺序。</div>
+    <div style="margin-bottom: 8px;"><b>👉 图片也算正文内容：</b><br>内容区 / 文字解释区里的图片属于卡片内容，<b>只有图片（没有文字）也可以保存卡片</b>；图片会插入编辑框并显示，在内容区或解释区删除图片时，下方图文附件列表里对应的图片记录也会<b>同步删除</b>。</div>
     <div style="margin-bottom: 8px;"><b>👉 画质自由选择：</b><br>导入 PDF 时可以选清晰度，共 14 档：<b>自动（默认，最锐利）/ 0.7x / 0.8x / 0.9x / 1.0x / 1.1x / 1.2x / 1.3x / 1.5x / 2.0x / 2.2x / 2.3x / 2.5x / 3.0x</b>；选完记在这份 PDF 上，阅读器里点 <code>🔎</code> 可随时改（第 11 节有全表）。</div>
     <div style="margin-bottom: 8px;"><b>👉 图文附件管理：</b><br>支持批量上传、重名自动加后缀、图片自动压缩、视图切换、批量移动、导出 ZIP、批量删除。</div>
     <div style="margin-bottom: 8px;"><b>👉 PDF 高级阅读：</b><br>支持双指缩放、单双页、全屏。支持大纲与书签自动顺延页码。支持框选截图、划词提取、插入新页面（横线/方格/答题卡）。</div>
@@ -344,6 +352,9 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 防退防闪退机制：</b><br>点击工具栏修改格式时，系统会自动锁定你的文字选区，绝不丢失；双击输入文字时，底层画布全局锁死，彻底杜绝打字光标闪退。</div>
     <div style="margin-bottom: 8px;"><b>👉 高级双向链接：</b><br>在解释框里输入 <code>[[</code> 即可唤起全局检索，直接插入一张卡片或文件夹的跳转链接。点击链接可直达，长按链接可重置或删除。</div>
     <div style="margin-bottom: 8px;"><b>👉 数学公式与符号：</b><br>点击 <code>∑</code> 调出 KaTeX 公式面板，支持搜索、预览和收藏。插入的公式双击可重新编辑。点击 <code>☆</code> 可调出<b>插入形状/符号面板</b>，支持一键插入常用几何图形、特殊标点、箭头，还能一键上传自定义 SVG/PNG 图形，并支持收藏常用符号。</div>
+    <div style="margin-bottom: 8px;"><b>👉 打乱顺序（🔀）：</b><br>按钮紧跟在「格式刷」后面，在选中一段文字后点击可打开节点符号面板（默认选中中文逗号「，」）；点「打乱」只打乱<b>当前选中的文字</b>，未选中时会提示先选中。节点符号本身留在原位，只有各段文字互换位置。面板支持中英文符号（含换行 ↵、空格 ␣）、自定义添加、恢复默认、删除确认和拖动排序，设置自动记住。</div>
+    <div style="margin-bottom: 8px;"><b>👉 清空（🗑）：</b><br>点击后可选择<b>「清空选中」</b>（只删除当前选中的文字）或<b>「清空全部」</b>（清空当前输入框的全部文字和样式，会再弹出确认框，点「清空」才执行）。</div>
+    <div style="margin-bottom: 8px;"><b>👉 面板排序可拖动：</b><br>符号面板的符号格、色板颜色、收藏颜色/符号、断句/按句符号、智能选择标签、打乱符号格等列表，都可以<b>长按拖动调整顺序</b>，松手自动保存，下次打开保持你的顺序。</div>
   `));
 
   container.appendChild(createSection('🛠️ 13. 卡片的基本信息 - 全功能工具栏详解', `
@@ -352,12 +363,13 @@ export function renderHelp() {
     <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px;">
       <thead><tr style="background: rgba(0,0,0,.05);"><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left; width: 90px;">按钮图标</th><th style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: left;">功能说明与使用技巧</th></tr></thead>
       <tbody>
-              <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☑️ 智能选择</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>快捷选择神器！</b>点击弹出面板，支持一键【全选全部】。下方还集成了<b>按符号选</b>（可自由勾选句号、叹号等断点）、<b>按句数选</b>（如从光标处往后选 2 句）、<b>按字数选</b>（如往后选 15 个字）。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">☑️ 智能选择</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>快捷选择神器！</b>点击弹出面板，支持一键【全选全部】。下方还集成了<b>按符号选</b>（中英文标点如 。！？；，、：…— . ! ? ; , : ... - 等，可自由勾选并拖动排序）、<b>按句数选</b>（如从光标处往后选 2 句，默认拦截符含中英文标点、换行 ↵ 和空格 ␣）、<b>按字数选</b>（如往后选 15 个字）。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">␣ 插入空格</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">一键在光标处插入全角空格。支持加减号和快捷按钮（1格/2格/4格等），非常适合做申论首行缩进或排版对齐。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📋 复制</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>点一下直接带格式复制</b>（保留字体、颜色、高亮等样式）。如果提前选中了部分文字，则只复制选中的内容；未选中则复制全框。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">📥 粘贴</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>每次点击都弹出「选择粘贴格式」面板</b>：可选<b>带格式粘贴</b>或<b>纯文本粘贴</b>，再选五档净化——<b>保留空格、换行 / 仅去多余空格 / 仅去行内空白 / 仅去换行 / 彻底净化</b>（默认最后一档）。前四档<b>只动空格或换行、保留 Tab 分隔</b>；<b>「彻底净化」会把标签、空格、换行、全角空格一起清掉，只剩一段连续文字</b>（等于纯文字单行，格式全丢）。选择会被记住并同步到编辑框原生粘贴。内部复制、外部复制都按这里所选粘贴。遇到浏览器无法读取剪贴板时，可直接按 <code>Ctrl+V</code> 原生粘贴。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">✂️ 剪切</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字剪切到系统剪贴板，并从输入框中移除。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🖌️ 格式刷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>神仙功能。</b>先选中一段带有颜色/字号/加粗的文字，点击格式刷，再去划选另一段文字，瞬间让其保持完全相同的样式。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🔀 打乱顺序</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>紧跟格式刷按钮。</b>先选中要打乱的文字，点击 <b>🔀</b> 打开节点符号面板（默认选中「，」），点 <b>「打乱」</b> 即可把选中文字按所选符号切段后随机换序——<b>只换文字块，节点符号固定原位不跟着动</b>；<b>未选中文字时会提示先选中</b>。面板可添加/删除自定义符号（删除有确认）、恢复默认、拖动排序；默认符号含中英文标点与换行 <code>↵</code>、空格 <code>␣</code>，设置会被记住。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">❝ 引用块</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">把选中的文字变成带左侧竖线的引用样式。点击后弹出面板，支持批量管理（全选/删除等），<b>且严格区分“内容区”和“解释区”</b>的引用。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">⬛ 挖空/遮挡</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">将选中的文字变成带底色的遮挡块（类似刮刮乐）。<b>点击正文遮挡块可来回显隐文字</b>。支持自定义颜色、多选批量管理（分内容/解释两区），<b>背诵神器。</b></td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">∑ 公式库</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">支持 LaTeX 语法的 KaTeX 公式面板。内置各学科常用公式，支持实时预览与收藏。已使用的公式会自动归类到内容/解释两区，双击正文公式可重新编辑。</td></tr>
@@ -369,14 +381,15 @@ export function renderHelp() {
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">B I U</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">基础格式：<b>加粗</b>、<i>斜体</i>、<u>下划线</u>。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">U 文字修饰</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>超强排版利器！</b>提供单实线、双实线、波浪线、点状线、加粗线等多种样式。支持自定义线条颜色并收藏。<b>内置“清除选中”功能：先划选被弄乱格式的文字，点此按钮一键拔除杂乱样式。</b></td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🎨 色板</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">文字颜色与荧光笔高亮。支持收藏常用颜色。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">↶ ↷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">撤销与重做（包含文字内容与样式的撤销）。</td></tr>
-        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🗑 清除格式</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>带红色叉号图标。</b>只清除选中文字的所有格式（变成无格式黑字）。旁边红色的垃圾桶是<b>“清空全部”</b>，会删掉框里所有文字和样式，请谨慎点击。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">↶ ↷</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>撤销与重做。</b>自动保存文字内容、解释内容、背景/边框样式与光标位置的快照历史（最多 500 步、保留 3 天）；输入停顿约 0.8 秒自动合并为一步，粘贴、回车、清空、打乱、格式操作等会立即记录。撤销后再做新操作会截断重做分支。<b>新建卡片有独立历史</b>：粘贴后点撤销只会回到本卡片粘贴前的状态，不会把上一张卡片的内容撤回来。清空选中/全部、打乱等操作都可以用 ↶ 撤销。</td></tr>
+        <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🗑 清除格式</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;"><b>带红色叉号图标。</b>只清除选中文字的所有格式（变成无格式黑字）。旁边红色的垃圾桶是<b>“清空”</b>按钮：点击后会弹出选择框，可选<b>「清空选中」</b>（只删除当前选中的文字，未选中时会提示先选中要清空的文字）或<b>「清空全部」</b>（清空当前输入框的全部文字和样式）；选「清空全部」后还会弹出二次确认框，点<b>「清空」</b>才会执行，点「取消」则放弃。清空后可用工具栏的 <b>↶ 撤销</b> 恢复。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">🔗 链接</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">插入双向链接（长按正文链接可重置/删除/跳转）。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">右侧状态区</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">实时显示光标所在处的<b>字号、行距、对齐方式</b>，并显示你剪贴板当前的状态和字数。</td></tr>
         <tr><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px; text-align: center;">收起</td><td style="border: 1px solid rgba(0,0,0,.12); padding: 6px;">点击可把整排工具栏折叠起来，节省屏幕空间。</td></tr>
       </tbody>
     </table>
     <div style="margin-top: 8px; color: var(--danger); font-size: 12px; font-weight: bold;">💡 小提示：所有的格式操作，系统都会自动记住当前正在操作的是「内容区」还是「解释区」，绝对不会串台。</div>
+    <div style="margin-top: 8px;"><b>👉 面板列表可拖动排序：</b><br>符号面板的符号格、文字/高亮色板、收藏颜色、收藏符号、断句/按句符号管理弹窗、智能选择标签、打乱符号面板等列表，都可以<b>长按拖动调整顺序</b>，松手后自动保存，下次打开保持你的顺序。</div>
     <div style="margin-top: 8px;"><b>👉 手机上键盘挡住按钮怎么办？</b><br>底部「图/PDF、删除该卡片、退出、保存」这一排是<b>固定在屏幕底部</b>的，软键盘弹起来也留在键盘上方，不会跟着正文滚走；而工具栏弹出的各种面板（字号、行距、颜色、符号、公式、智能选择…）会自动避开这一排——下方放不下就往上翻、还放不下就压缩高度在面板内部滚动，<b>绝不会再压住保存按钮</b>。</div>
   `));
 
@@ -425,26 +438,27 @@ export function renderHelp() {
   container.appendChild(createSection('🎯 15. 智能选择面板详解（极大提升复制效率）', `
     <div style="margin-bottom: 8px; color: var(--text-2);">点击工具栏最左侧的 <b>☑️ 智能选择</b> 按钮，可以调出这个极其强大的面板：</div>
     
-    <div style="margin-bottom: 8px;"><b>👉 1. 按符号选择：</b><br>适用于需要精准截取到特定标点的情况。面板上会展示一排圆圈（如 。！？；，）。你可以自由点选需要的高亮符号，然后点击【选中到下一个符号】，系统就会从光标处一直往后选，直到碰到你选中的任何一个符号停止。旁边的 <b>⚙️ 齿轮</b> 可以让你自由增删符号，或恢复默认。</div>
+    <div style="margin-bottom: 8px;"><b>👉 1. 按符号选择：</b><br>适用于需要精准截取到特定标点的情况。面板上会展示一排圆圈标签，默认包含<b>常见中文符号和英文符号</b>（如 <code>。！？；，、：…—</code> 与 <code>. ! ? ; , : ... -</code> 等）。你可以自由点选需要的高亮符号，然后点击【选中到下一个符号】，系统就会从光标处一直往后选，直到碰到你选中的任何一个符号停止。旁边的 <b>⚙️ 齿轮</b> 可以自由增删符号、恢复默认，删除符号会弹出确认；标签和管理弹窗里的符号都支持<b>长按拖动排序</b>。</div>
     
-    <div style="margin-bottom: 8px;"><b>👉 2. 按句选择：</b><br>不受上方圆圈勾选的影响，它使用一套独立、精简的“大句号拦截符”（默认是 。！？； 和换行）。比如输入选 2 句，它就会从光标开始，遇到第 2 个句号才停下。点齿轮可单独管理“按句”的拦截符。</div>
+    <div style="margin-bottom: 8px;"><b>👉 2. 按句选择：</b><br>不受上方圆圈勾选的影响，它使用一套独立、精简的“大句号拦截符”。默认包含<b>中英文句末/分句符号、换行 <code>↵</code> 和空格 <code>␣</code></b>（空格默认显示为 <code>␣</code>；符号格里的 <code>↵</code> 代表回车、<code>␣</code> 代表空格）。比如输入选 2 句，它就会从光标开始，遇到第 2 个拦截符才停下。点齿轮可单独管理“按句”的拦截符，符号格同样可拖动排序、增删并恢复默认。</div>
     
     <div style="margin-bottom: 8px;"><b>👉 3. 按字数选择：</b><br>从光标位置开始，精准向后截取指定的字符数量，不多不少。</div>
     
     <div style="margin-bottom: 8px;"><b>👉 4. 记忆功能：</b><br>无论是你设置的字数、句数，还是自定义的标点符号，系统都会自动保存。下次打开面板依然是你上次的配置。</div>
     <div style="margin-bottom: 8px;"><b>👉 5. 带样式的文字照样精准选：</b><br>即使光标前后或文字中带有<b>背景高亮、加粗、颜色</b>等排版样式，按符号 / 按句数 / 按字数选择依然准确，不会因样式而选不中或选偏。</div>
+    <div style="margin-bottom: 8px;"><b>👉 6. 顺序可自定义：</b><br>智能选择面板里的符号标签、以及点齿轮打开的断句/按句符号管理弹窗，都可以<b>长按拖动调整顺序</b>并自动保存，按你觉得顺手的顺序排列。</div>
   `));
 
 
   container.appendChild(createSection('🗑️ 16. 回收站：删除、恢复与彻底清理', `
     <div style="margin-bottom:12px;padding:10px 14px;background:rgba(46,196,182,.08);border-left:3px solid var(--primary);border-radius:6px;">
       <b style="color:var(--primary-dark);">🛠️ 具体操作步骤（跟着做）</b>
-      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「🗑 回收站」进入。<br>② 找内容：可用顶部搜索框按名称过滤，或点「⇅ 排序」按删除时间 / 名称 / 大小排列。<br>③ 恢复单个：点该条右侧「恢复」，内容回到原位。<br>④ 恢复文件夹里的部分卡片：点该文件夹的「▸ 内容(N)」展开 → 勾选要恢复的子项（点行或勾选框）→ 点「批量恢复」；只恢复一张就直接点它右侧的「恢复」。<br>⑤ 批量处理：点「☑ 批量」→「全选 / 非全选」→「批量恢复」或「批量删除」→ 结束点「完成」。<br>⑥ 彻底删除：点「彻底删除」→ 弹窗里点「删除」确认（不可撤销）。<br>⑦ 全部清空：点底部「清空回收站」→ 确认框点「清空」。</div>
+      <div style="margin-top:6px;line-height:1.95;">① 点侧边栏「🗑 回收站」进入。<br>② 找内容：可用顶部搜索框按名称过滤，或点「⇅ 排序」按删除时间 / 名称 / 大小排列。<br>③ 恢复单个：点该条右侧的「恢复」（前方显示「余 N 天」），内容回到原位。<br>④ 恢复文件夹里的部分卡片：点该文件夹的「▸ 内容(N)」展开 → 勾选要恢复的子项（点行或勾选框）→ 点「批量恢复」；只恢复一张就直接点它右侧的「恢复」。<br>⑤ 批量处理：点「☑ 批量」→「全选 / 非全选」→「批量恢复」或「批量删除」→ 结束点「完成」。<br>⑥ 彻底删除：点该条右侧的「⋮」展开 → 可看到精确到时分秒的删除时间 → 点「彻底删除」→ 弹窗里点「删除」确认（不可撤销）。<br>⑦ 全部清空：点底部「清空回收站」→ 确认框点「清空」。</div>
     </div>
 
     <div style="margin-bottom: 10px; color: var(--text-2);">从侧边栏点击「🗑 回收站」进入。所有被删除的文件夹、卡片都会先进这里，<b>默认保留 30 天</b>，过期后由系统自动清理。刚删错的东西第一时间来这里找回来。</div>
 
-    <div style="margin-bottom: 8px;"><b>👉 逐项恢复 / 彻底删除：</b><br>每条记录右侧都有「恢复」和「彻底删除」两个按钮。<b>恢复</b>会把内容放回原来的位置；<b>彻底删除</b>不可撤销，会弹二次确认框，确认后从本机永久移除。</div>
+    <div style="margin-bottom: 8px;"><b>👉 逐项恢复 / 彻底删除：</b><br>每条记录都有「恢复」按钮，其前方显示剩余的保留天数（<b>余 N 天</b>）。点该条右侧的 <b>⋮</b> 可展开更多操作：里面会显示<b>精确到时分秒的删除时间</b>（格式 <code>YYYY-MM-DD HH:mm:ss</code>），并在其后提供「彻底删除」按钮。<b>恢复</b>会把内容放回原来的位置；<b>彻底删除</b>不可撤销，会弹二次确认框，确认后从本机永久移除。</div>
 
     <div style="margin-bottom: 8px;"><b>👉 删除文件夹时，里面的内容怎么办？</b><br>删除文件夹会连带把它内部的子文件夹、卡片一起收进回收站，但<b>不会在列表里铺满一整屏</b>，而是收在该文件夹那一条里。点条目右侧的「▸ 内容(N)」即可展开，看到里面被删的每一张卡片和子文件夹。</div>
 

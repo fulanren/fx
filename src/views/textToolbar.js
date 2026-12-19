@@ -1163,18 +1163,84 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     el('span', { text: '清格式' })
   ]));
 
-  // 清空全部按钮
-  toolbarInner.appendChild(createToolBtn(icons.eraseAll, '清空全部', () => {
-    if (confirm('⚠️ 确定要清空所有文字吗？')) {
-      ctx.activeEditor.innerHTML = '';
-      if (ctx.activeEditor === contentInput) ctx.form.content = '';
-      else ctx.form.explanation = '';
-
-      ctx.activeEditor.style.removeProperty('font-size');
-      syncActiveForm();
-      queueSave();
-      if (ctx.pushHistory) ctx.pushHistory();
+  // 清空选中：只删除当前选中的文字（range 在弹窗打开前已克隆捕获）
+  const clearSelectedText = (range) => {
+    const ed = ctx.activeEditor;
+    if (!ed) return;
+    if (!range || range.collapsed || !range.toString()) {
+      toastError('请先选中要清空的文字');
+      return;
     }
+    try {
+      range.deleteContents();
+      const sel = window.getSelection();
+      if (sel) {
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch (e) {
+      return toastError('清空选中文字失败');
+    }
+    if (ctx.form) {
+      if (ed === contentInput) ctx.form.content = ed.innerHTML;
+      else if (ed === explainInput) ctx.form.explanation = ed.innerHTML;
+    }
+    if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+    if (typeof ctx.queueSave === 'function') ctx.queueSave();
+    if (ctx.pushHistory) ctx.pushHistory();
+  };
+
+  // 清空全部：清空当前输入框的全部文字和样式
+  const clearAllText = () => {
+    const ed = ctx.activeEditor;
+    if (!ed) return;
+    ed.innerHTML = '';
+    if (ctx.form) {
+      if (ed === contentInput) ctx.form.content = '';
+      else if (ed === explainInput) ctx.form.explanation = '';
+    }
+    ed.style.removeProperty('font-size');
+    if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
+    if (typeof ctx.queueSave === 'function') ctx.queueSave();
+    if (ctx.pushHistory) ctx.pushHistory();
+  };
+
+  // 清空按钮：先选「清空选中」还是「清空全部」，清空全部需二次确认
+  toolbarInner.appendChild(createToolBtn(icons.eraseAll, '清空（选中 / 全部）', async () => {
+    const ed = ctx.activeEditor;
+    // 打开弹窗前先捕获选区，避免点击弹窗后选区丢失
+    let capturedRange = null;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && ed) {
+      const r = sel.getRangeAt(0);
+      if (ed.contains(r.startContainer) && ed.contains(r.endContainer)) capturedRange = r.cloneRange();
+    }
+    if ((!capturedRange || capturedRange.collapsed) && ctx.savedRange && ed) {
+      try {
+        const r = ctx.savedRange;
+        if (ed.contains(r.startContainer) && ed.contains(r.endContainer)) capturedRange = r.cloneRange();
+      } catch (e) { }
+    }
+
+    const choice = await confirmBox({
+      title: '清空文字',
+      message: '「清空选中」只删除当前选中的文字；「清空全部」会清空当前输入框的全部文字和样式（下一步还会再确认）。',
+      confirmText: '清空全部',
+      cancelText: '取消',
+      extra: { label: '清空选中', value: 'selected' }
+    });
+    if (choice === 'selected') { clearSelectedText(capturedRange); return; }
+    if (choice !== true) return;
+
+    const ok = await confirmBox({
+      title: '清空全部',
+      message: '⚠️ 确定要清空当前输入框的所有文字和样式吗？',
+      confirmText: '清空',
+      cancelText: '取消',
+      danger: true
+    });
+    if (ok) clearAllText();
   }));
 
   // 分隔符

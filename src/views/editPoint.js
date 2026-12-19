@@ -3584,22 +3584,27 @@ export function renderEditPoint({ params, query }) {
 
     // 彻底清空草稿，并阻止后续自动保存
     clearDraft('point', entityId);
-    localStorage.removeItem(`kg_history_${entityId}`);
     if (finalPointId && finalPointId !== entityId) {
+      // 新建保存：先把工具栏内存中的历史迁到真实卡片 ID，再清掉 kg_history_new，
+      // 否则历史残留在 kg_history_new，下次新建卡片撤销会撤回上一张卡片的内容
+      try {
+        if (typeof window.migrateHistoryToEntity === 'function') {
+          window.migrateHistoryToEntity(finalPointId);
+        } else {
+          const rawHist = localStorage.getItem('kg_history_new');
+          if (rawHist) localStorage.setItem(`kg_history_${finalPointId}`, rawHist);
+        }
+      } catch (e) { }
+      try { localStorage.removeItem(`kg_history_${entityId}`); } catch (e) { }
       clearDraft('point', finalPointId);
+    } else {
+      localStorage.removeItem(`kg_history_${finalPointId || entityId}`);
     }
 
     draftBase = { ...form };
     draftRejected = true;
     isDraftResolved = true;
     document.querySelectorAll('.confirm-mask').forEach(el => el.remove());
-
-    if (finalPointId && finalPointId !== entityId) {
-      try {
-        const rawHist = localStorage.getItem('kg_history_new');
-        if (rawHist) { localStorage.setItem(`kg_history_${finalPointId}`, rawHist); localStorage.removeItem('kg_history_new'); }
-      } catch (e) { }
-    }
 
     toastSuccess(isNew ? '卡片已创建并保存' : '修改已保存');
 
