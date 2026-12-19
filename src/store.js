@@ -318,6 +318,9 @@ export function getRecycleBin() {
   const pointsData = read(K.points);
   const tasksData = read(K.tasks);
   const taskById = new Map(tasksData.map(t => [t.id, t]));
+  // 用 Map 代替每个回收站条目都 pointsData.find(...)：回收站条目 × 全部卡片 = O(N×M)，
+  // 条目多时（尤其带很多图片/合成图）进回收站会明显卡顿
+  const pointById = new Map(pointsData.map(pt => [pt.id, pt]));
 
   return bin.map(item => {
     // 只处理图片 / 合成图类型
@@ -326,7 +329,7 @@ export function getRecycleBin() {
     if (!p || !p.pointId) return item;
 
     // 找到图片所属的卡片
-    const point = pointsData.find(pt => pt.id === p.pointId);
+    const point = pointById.get(p.pointId);
     if (!point) return item;
 
     // 补全卡片名

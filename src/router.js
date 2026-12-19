@@ -4,6 +4,48 @@
 const routes = [];
 let currentCleanup = null;
 
+// ============ 顶部轻量加载进度条 ============
+// 懒加载页面首次 import 时（预缓存未就绪 / 弱网）旧页面还在原地，
+// 点按钮后像"没反应"。在路由切换开始时先亮一条进度条，点击立刻有反馈。
+let _loadingBar = null;
+let _loadingCount = 0;
+function ensureLoadingBar() {
+  if (_loadingBar && _loadingBar.isConnected) return _loadingBar;
+  if (!document.getElementById('kg-route-loading-style')) {
+    const st = document.createElement('style');
+    st.id = 'kg-route-loading-style';
+    st.textContent = '@keyframes kgRouteLoadSlide{0%{left:-40%}100%{left:100%}}';
+    document.head.appendChild(st);
+  }
+  const bar = document.createElement('div');
+  bar.id = 'kg-route-loading-bar';
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;height:2px;z-index:999999;pointer-events:none;opacity:0;transition:opacity .12s;overflow:hidden;';
+  const inner = document.createElement('div');
+  inner.style.cssText = 'position:absolute;top:0;bottom:0;width:40%;background:linear-gradient(90deg,transparent,var(--primary,#8ECAE6),var(--primary-dark,#5FA8C7),transparent);animation:kgRouteLoadSlide .8s linear infinite;';
+  bar.appendChild(inner);
+  document.body.appendChild(bar);
+  _loadingBar = bar;
+  return bar;
+}
+function showRouteLoading() {
+  const bar = ensureLoadingBar();
+  _loadingCount++;
+  bar.style.opacity = '1';
+}
+function hideRouteLoading() {
+  _loadingCount = Math.max(0, _loadingCount - 1);
+  if (_loadingCount === 0 && _loadingBar) _loadingBar.style.opacity = '0';
+}
+function nextPaint() {
+  return new Promise((res) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(res, 0));
+    } else {
+      setTimeout(res, 0);
+    }
+  });
+}
+
 // ============ 注册路由 ============
 export function register(path, handler) {
   const keys = [];
@@ -39,12 +81,17 @@ export async function render() {
       }
 
       try {
+        showRouteLoading();
+        // 先把进度条画出来（避免懒加载/同步渲染阻塞时点击毫无反馈）
+        await nextPaint();
         const result = await r.handler({ params, query });
         if (typeof result === 'function') currentCleanup = result;
       } catch (e) {
         console.error('页面渲染失败:', path, e);
         document.getElementById('view').innerHTML =
           '<div class="empty"><div class="empty-icon">⚠️</div>页面加载失败：' + (e && e.message ? e.message : '未知错误') + '</div>';
+      } finally {
+        hideRouteLoading();
       }
 
       updateNav(path);

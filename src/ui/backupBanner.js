@@ -1,4 +1,5 @@
 import { el } from '../utils/dom.js';
+import * as store from '../store.js';
 
 /**
  * 备份提醒：给定当前数据状态，决定要不要提醒、提醒什么。
@@ -14,7 +15,9 @@ export function getBackupReminder() {
 
   let pointCount = 0;
   try {
-    pointCount = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => !p.deletedAt).length;
+    // 直接读内存中的卡片数组：原写法 JSON.parse(整个 kg_points 字符串) 在首页每次渲染都执行，
+    // 卡片多时是白白的同步开销
+    pointCount = store.getPoints().length;
   } catch (e) { }
 
   const lastTime = lastBackup ? new Date(lastBackup).getTime() : 0;

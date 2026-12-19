@@ -24,7 +24,7 @@
  * 规则：改了任何 JS/CSS 就把 N 加一号，新 SW 接管时 activate 会自动删掉旧缓存。
  * 注意回退：从高版本改回小号（例如 v3→v1）时，如果老机器上还留着同名的 kg-shell-v1，
  * 可能命中其中过期条目 —— 装完硬刷新一次（Ctrl+Shift+R）即可清掉。 */
-const VERSION = 'v1';                  // 统一回 v1：卡片正文走 IndexedDB 的这一版为基线，之后按 v1→v2→… 递增
+const VERSION = 'v2';                  // 统一回 v1 后按 v1→v2→… 递增：预缓存命中直出 + 补齐懒加载模块
 const PRECACHE = 'kg-shell-' + VERSION;
 const RUNTIME = 'kg-runtime-' + VERSION;
 const RUNTIME_MAX = 200;               // 运行时缓存条目上限，超出按先进先出清
@@ -139,6 +139,10 @@ const SHELL = [
   './src/utils/backupShared.js',
   './src/views/favFolderPicker.js',
   './src/views/textShuffle.js',
+  // 首页/编辑页静态依赖但此前漏掉的（首次点击要回源网络的主因之一）
+  './src/ui/backupBanner.js',
+  './src/utils/imgWidget.js',
+  './src/utils/migrateBase64.js',
 
   /* ==== 静态依赖闭包（断网必修）====
    * 下面 5 个是被已预缓存页面「静态 import」的：chapter.js → chapterCard/chapterReview，
@@ -311,7 +315,12 @@ self.addEventListener('fetch', (e) => {
     if (isAppCode) {
       e.respondWith((async () => {
         const cache = await caches.open(RUNTIME);
-        const cached = await cache.match(req);
+        const shell = await caches.open(PRECACHE);
+        // 之前只查 RUNTIME：预缓存（PRECACHE）里的懒加载页面永远命中不了，
+        // 于是每个页面「第一次点进去」都必须回源等网络（弱网/移动端就是卡 1~2 秒）。
+        // 现在 RUNTIME → PRECACHE 依次查，命中就先出页面，再在后台静默刷新到 RUNTIME。
+        let cached = await cache.match(req);
+        if (!cached) cached = await shell.match(req, { ignoreSearch: true });
         // no-store：见导航分支的说明。没有它，本地服务器的 JS 会被浏览器启发式缓存，
         // 刷新时直接吃本地副本，改了代码也看不到变化。
         const netPromise = fetch(req, { cache: 'no-store' }).then(async (res) => {
@@ -325,8 +334,8 @@ self.addEventListener('fetch', (e) => {
         });
         if (!cached) return netPromise;
         netPromise.catch(() => { });
-        // 网络快就永远用最新代码；超过 CODE_TIMEOUT 还没回来就先拿缓存启动，网络响应后台继续更新缓存
-        const fresh = await raceTimeout(netPromise.then(r => (r && r.ok ? r : null)).catch(() => null), CODE_TIMEOUT);
+        // 有缓存时不再干等 600ms 网络：快网 120ms 内拿到新代码就用新的，否则立即用缓存（后台继续写入）
+        const fresh = await raceTimeout(netPromise.then(r => (r && r.ok ? r : null)).catch(() => null), 120);
         return fresh || cached;
       })());
       return;

@@ -1361,6 +1361,65 @@ export function showCardTagManager(pointId) {
 }
 
 // ================= 全局通用文件夹卡片（支持无限嵌套 + 批量模式） =================
+// 首页/文件夹列表一次渲染几十上百个 taskCard。原先每个 taskCard 都反复全量扫描
+// getTasks()/getPoints()/getFolderPdfs() 并递归统计（O(文件夹数² × 卡片数)），
+// 这里按「一次同步渲染批次」缓存统计结果，批次结束（下一个宏任务）自动失效。
+function getTaskCardStats() {
+  const cached = window.__kgTaskCardStats;
+  if (cached) return cached;
+
+  const tasks = store.getTasks();
+  const childrenByParent = new Map();
+  tasks.forEach(t => {
+    const pid = t.parentId || null;
+    if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+    childrenByParent.get(pid).push(t);
+  });
+
+  // 直接挂在各文件夹上的卡片数（口径同 store.getPoints(folderId)：taskId 或 chapterId 命中）
+  const directPoints = new Map();
+  const addPoint = (id) => { if (id) directPoints.set(id, (directPoints.get(id) || 0) + 1); };
+  (store.getPoints() || []).forEach(p => {
+    if (!p || p.deletedAt) return;
+    const a = p.taskId || null, b = p.chapterId || null;
+    addPoint(a);
+    if (b && b !== a) addPoint(b);
+  });
+
+  // 直接挂在各文件夹上的 PDF 数
+  const directFiles = new Map();
+  if (typeof store.getFolderPdfs === 'function') {
+    (store.getFolderPdfs() || []).forEach(x => {
+      if (!x || x.deletedAt || !x.folderId) return;
+      directFiles.set(x.folderId, (directFiles.get(x.folderId) || 0) + 1);
+    });
+  }
+
+  const pointMemo = new Map(), fileMemo = new Map();
+  const sumTree = (id, memo, direct, visiting) => {
+    if (memo.has(id)) return memo.get(id);
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let n = direct.get(id) || 0;
+    (childrenByParent.get(id) || []).forEach(ch => { n += sumTree(ch.id, memo, direct, visiting); });
+    visiting.delete(id);
+    memo.set(id, n);
+    return n;
+  };
+
+  const stats = {
+    tasks,
+    childrenByParent,
+    countPoints: (id) => sumTree(id, pointMemo, directPoints, new Set()),
+    countFiles: (id) => sumTree(id, fileMemo, directFiles, new Set()),
+  };
+  window.__kgTaskCardStats = stats;
+  setTimeout(() => {
+    if (window.__kgTaskCardStats === stats) window.__kgTaskCardStats = null;
+  }, 0);
+  return stats;
+}
+
 export function taskCard(task, currentFolderId, depth = 0) {
   const isBatchMode = window.multiSelectMode === true;
   const isSelected = isBatchMode && window.selectedIds && window.selectedIds.has(task.id);
@@ -1369,8 +1428,9 @@ export function taskCard(task, currentFolderId, depth = 0) {
   if (!window.__expandedTaskActions) window.__expandedTaskActions = new Set();
   const isActionsExpanded = window.__expandedTaskActions.has(task.id);
 
-  const allTasksNow = store.getTasks();
-  const subFolders = allTasksNow.filter(t => t.parentId === task.id);
+  const stats = getTaskCardStats();
+  const allTasksNow = stats.tasks;
+  const subFolders = stats.childrenByParent.get(task.id) || [];
   const hasSub = subFolders.length > 0;
 
   // 层级联动勾选：勾选/取消父文件夹时，连同所有子孙文件夹一起切换
@@ -1396,23 +1456,8 @@ export function taskCard(task, currentFolderId, depth = 0) {
   try { collapsedList = JSON.parse(localStorage.getItem('kg_collapsed_folders') || '[]'); } catch (e) { }
   const isCollapsed = isBatchMode ? false : collapsedList.includes(task.id);
 
-  function countAllPoints(folderId) {
-    let count = store.getPoints(folderId).length;
-    const children = store.getTasks().filter(t => t.parentId === folderId);
-    children.forEach(child => { count += countAllPoints(child.id); });
-    return count;
-  }
-  const totalPointCount = countAllPoints(task.id);
-
-  // 递归统计整个子树里挂载的 PDF 数量（含子文件夹），用于「n 个文件」显示
-  function countAllFiles(folderId) {
-    let count = (typeof store.getFolderPdfs === 'function') ? store.getFolderPdfs(folderId).length : 0;
-    store.getTasks().filter(t => t.parentId === folderId && !t.deletedAt).forEach(child => {
-      count += countAllFiles(child.id);
-    });
-    return count;
-  }
-  const totalFileCount = countAllFiles(task.id);
+  const totalPointCount = stats.countPoints(task.id);
+  const totalFileCount = stats.countFiles(task.id);
   const indent = depth > 0 ? depth * 10 : 0;
 
   const cardEl = el('div', {

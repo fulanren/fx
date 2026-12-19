@@ -24,16 +24,20 @@ export async function renderResourceOverview() {
     let fileTags = JSON.parse(localStorage.getItem('kg_file_tags') || '{}');
     let currentTagFilter = 'all';
 
+    // 图片懒加载共享 observer（整个页面只建 1 个；每次重绘前断开重建，避免残留旧节点）
+    let _sharedImgObserver = null;
+    const _lazyImgRecords = new WeakMap();
+
     view.appendChild(el('div', { style: { padding: '20px', textAlign: 'center', color: 'var(--text-2)' }, text: '正在扫描资料库...' }));
 
-    const allImages = await dbAll('images');
-    const allPdfs = await dbAll('pdfs');
+    // 并行读两个表；卡片直接走内存门面，避免再把整份 kg_points 大 JSON 反序列化一遍
+    const [allImages, allPdfs] = await Promise.all([dbAll('images'), dbAll('pdfs')]);
     const imgMap = new Map(allImages.map(i => [i.id, i]));
     const pdfMap = new Map(allPdfs.map(p => [p.id, p]));
     // 章节层已废弃：直接读全量卡片，用 taskId 反查所属文件夹（支持无限嵌套路径）
     const tasks = store.getTasks();
     const taskMap = new Map(tasks.map(t => [t.id, t]));
-    const allPoints = JSON.parse(localStorage.getItem('kg_points') || '[]').filter(p => p && !p.deletedAt);
+    const allPoints = (store.getPoints() || []).filter(p => p && !p.deletedAt);
 
     // 任务即文件夹：用 kg_tasks 的 parentId 向上拼出「任务名路径」作为文件夹层级（如 1/2）
     function buildTaskPathMap(taskList) {
@@ -435,6 +439,7 @@ export async function renderResourceOverview() {
 
     // ================= 3. 核心渲染 =================
     function renderContent() {
+        if (_sharedImgObserver) { _sharedImgObserver.disconnect(); _sharedImgObserver = null; }
         contentWrap.innerHTML = '';
 
         let filtered = allFiles;
@@ -484,23 +489,30 @@ export async function renderResourceOverview() {
         updateBatchBar();
     }
 
-    // 懒加载图片核心逻辑
+    // 懒加载图片核心逻辑：全页共用一个 IntersectionObserver
+    // （原来每张卡片 new 一个，附件一多首次进入要创建几百个 observer，明显卡顿）
     function lazyLoadImage(container, imgRec) {
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    const blob = imgRec.annotatedBlob || imgRec.originalBlob;
+        if (!imgRec || (!imgRec.annotatedBlob && !imgRec.originalBlob)) return;
+        if (!_sharedImgObserver) {
+            _sharedImgObserver = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (!entry.isIntersecting) return;
+                    const target = entry.target;
+                    _sharedImgObserver && _sharedImgObserver.unobserve(target);
+                    const rec = _lazyImgRecords.get(target);
+                    if (!rec) return;
+                    const blob = rec.annotatedBlob || rec.originalBlob;
                     if (blob) {
                         const url = URL.createObjectURL(blob);
                         const img = el('img', { src: url, style: { width: '100%', height: '100%', objectFit: 'cover' }, onLoad: () => URL.revokeObjectURL(url) });
-                        container.innerHTML = '';
-                        container.appendChild(img);
+                        target.innerHTML = '';
+                        target.appendChild(img);
                     }
-                    observer.disconnect();
-                }
-            });
-        });
-        observer.observe(container);
+                });
+            }, { rootMargin: '200px' });
+        }
+        _lazyImgRecords.set(container, imgRec);
+        _sharedImgObserver.observe(container);
     }
 
     function renderTreeView(data) {

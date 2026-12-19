@@ -2,7 +2,7 @@ import { el, clear } from '../utils/dom.js';
 import * as store from '../store.js';
 import { navigate } from '../router.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
-import { openExportModal } from './settings.js';
+import { openExportModal } from './settingsExport.js';
 import { dbPut, dbGet, dbDelete } from '../db.js';
 import { confirmBox } from '../ui/confirm.js';
 import { showPasteOptionsModal } from './importDoc.js';

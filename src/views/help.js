@@ -38,7 +38,9 @@ export function renderHelp() {
     const q = (raw || '').trim().toLowerCase();
     let hit = 0;
     container.querySelectorAll('.help-section').forEach(sec => {
-      const matched = !q || (sec.textContent || '').toLowerCase().includes(q);
+      // 正文改为展开时才注入 DOM，搜索用建节时缓存的纯文本（标题 + 正文去标签）
+      const hay = sec.__searchText !== undefined ? sec.__searchText : (sec.textContent || '').toLowerCase();
+      const matched = !q || hay.includes(q);
       sec.style.display = matched ? '' : 'none';
       if (typeof sec.__setOpen === 'function') sec.__setOpen(!!q && matched);
       if (matched && q) hit++;
@@ -77,10 +79,17 @@ export function renderHelp() {
   // ================= 核心折叠面板生成器 =================
   function createSection(title, htmlContent) {
     let isOpen = false;
+    let bodyReady = false;
 
     const contentDiv = document.createElement('div');
     contentDiv.className = 'help-section-body';
-    contentDiv.innerHTML = htmlContent;
+    // 首屏只渲染 22 个标题行；95KB 正文 HTML 等到「点开这一节」或「搜索命中」时才注入。
+    // 之前一进帮助页就把全部正文 innerHTML 解析一遍，平板上首次点入会明显卡顿。
+    const injectBody = () => {
+      if (bodyReady) return;
+      bodyReady = true;
+      contentDiv.innerHTML = htmlContent;
+    };
     contentDiv.style.display = 'none';
     contentDiv.style.padding = '8px 14px';
     contentDiv.style.fontSize = '14px';
@@ -109,9 +118,12 @@ export function renderHelp() {
     // 供帮助内搜索统一展开/收起，保持 isOpen 与视觉同步
     sectionEl.__setOpen = (open) => {
       isOpen = open;
+      if (open) injectBody();
       contentDiv.style.display = open ? 'block' : 'none';
       arrow.style.transform = open ? 'rotate(90deg)' : 'rotate(0deg)';
     };
+    // 搜索用文本快照：标题 + 正文去标签（小写），避免搜索时依赖已注入的 DOM
+    sectionEl.__searchText = ((title || '') + ' ' + String(htmlContent || '').replace(/<[^>]*>/g, ' ')).toLowerCase();
     return sectionEl;
   }
 

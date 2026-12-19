@@ -252,113 +252,63 @@ async function boot() {
   register('/upload-pdf/:id', lazyView(() => import('./views/uploadPdf.js'), 'renderUploadPdf'));
   register('/resources', lazyView(() => import('./views/resourceOverview.js'), 'renderResourceOverview'));
 
-  // 空闲预热「编辑/新建卡片」页模块（含它静态依赖的工具栏等）：刷新后第一次点新建卡片不再等动态 import
-  let __editPointPreloadPromise = null;
-  const preloadEditPoint = () => {
-    if (!__editPointPreloadPromise) {
-      __editPointPreloadPromise = import('./views/editPoint.js').catch((e) => {
-        console.warn('[preload] editPoint 预热失败', e);
-        __editPointPreloadPromise = null;
-        return null;
-      });
-    }
-    return __editPointPreloadPromise;
-  };
-  window.__preloadEditPoint = preloadEditPoint;
-  const scheduleEditPointWarmup = () => {
-    const run = () => {
-      // 已在编辑页就不用预热；其它页面空闲时提前把模块拉好
-      if (!location.hash.startsWith('#/edit-point/')) {
-        try { idleIdle(() => preloadEditPoint()); } catch (e) { preloadEditPoint(); }
-      } else {
-        // 之后从编辑页离开时，在下次进入前可以再触发（首次已加载则立即 resolve）
-        try { idleIdle(() => preloadEditPoint()); } catch (e) { }
-      }
-    };
-    const idleIdle = (fn) => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(() => fn(), { timeout: 2500 });
-      } else {
-        setTimeout(fn, 1200);
-      }
-    };
-    run();
-  };
-  scheduleEditPointWarmup();
-
-  // 设置页同样是懒加载：低优先级空闲时预热（放在编辑页预热之后，避免两块大模块同时解析抢占主线程）
-  let __settingsPreloadPromise = null;
-  const preloadSettings = () => {
-    if (!__settingsPreloadPromise) {
-      __settingsPreloadPromise = import('./views/settings.js').catch((e) => {
-        console.warn('[preload] settings 预热失败', e);
-        __settingsPreloadPromise = null;
-        return null;
-      });
-    }
-    return __settingsPreloadPromise;
-  };
-  window.__preloadSettings = preloadSettings;
-  const scheduleSettingsWarmup = () => {
-    if (location.hash.startsWith('#/settings')) return;
-    const idle = (fn) => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(() => fn(), { timeout: 4000 });
-      } else {
-        setTimeout(fn, 1800);
-      }
-    };
-    idle(() => {
-      const p = typeof window.__preloadEditPoint === 'function' ? window.__preloadEditPoint() : null;
-      Promise.resolve(p).then(() => idle(() => preloadSettings()), () => idle(() => preloadSettings()));
+  // ============ 懒加载页面空闲预热 ============
+  // 「首次点入很卡」的根因：每个页面模块都要等第一次点击才开始 import（网络 + 解析）。
+  // 启动并画完首屏后，按用户最常点的入口排序，空闲时分批预热；每步只加载一个模块，
+  // 不再像以前那样一上来先解析 500KB+ 的编辑页 + 工具栏，把主线程占住导致其它点击更卡。
+  const __preloadCache = new Map();
+  function preload(key, loader) {
+    if (__preloadCache.has(key)) return __preloadCache.get(key);
+    const p = loader().catch((e) => {
+      console.warn('[preload] ' + key + ' 预热失败', e);
+      __preloadCache.delete(key);
+      return null;
     });
-  };
-  scheduleSettingsWarmup();
-
-  // 顶部「导入数据 / 导出数据」弹窗模块：内容较大（导出含完整处理器），空闲时提前拉好，
-  // 避免冷启动第一次点顶部快捷按钮时才去加载解析导致卡顿（注意：不再经过 settings.js 连带全页）。
-  let __importModalPreloadPromise = null;
-  const preloadImportModal = () => {
-    if (!__importModalPreloadPromise) {
-      __importModalPreloadPromise = import('./views/settingsImport.js').catch((e) => {
-        console.warn('[preload] settingsImport 预热失败', e);
-        __importModalPreloadPromise = null;
-        return null;
-      });
-    }
-    return __importModalPreloadPromise;
-  };
-  let __exportModalPreloadPromise = null;
-  const preloadExportModal = () => {
-    if (!__exportModalPreloadPromise) {
-      __exportModalPreloadPromise = import('./views/settingsExport.js').catch((e) => {
-        console.warn('[preload] settingsExport 预热失败', e);
-        __exportModalPreloadPromise = null;
-        return null;
-      });
-    }
-    return __exportModalPreloadPromise;
-  };
+    __preloadCache.set(key, p);
+    return p;
+  }
+  const preloadEditPoint = () => preload('editPoint', () => import('./views/editPoint.js'));
+  const preloadSettings = () => preload('settings', () => import('./views/settings.js'));
+  const preloadImportModal = () => preload('importModal', () => import('./views/settingsImport.js'));
+  const preloadExportModal = () => preload('exportModal', () => import('./views/settingsExport.js'));
+  window.__preloadEditPoint = preloadEditPoint;
+  window.__preloadSettings = preloadSettings;
   window.__preloadImportModal = preloadImportModal;
   window.__preloadExportModal = preloadExportModal;
-  const scheduleBackupModalWarmup = () => {
-    if (location.hash.startsWith('#/settings')) return;
-    const idle = (fn) => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(() => fn(), { timeout: 1500 });
-      } else {
-        setTimeout(fn, 800);
-      }
-    };
-    idle(() => {
-      const p = typeof window.__preloadEditPoint === 'function' ? window.__preloadEditPoint() : null;
-      Promise.resolve(p).then(
-        () => idle(() => { preloadImportModal(); preloadExportModal(); }),
-        () => idle(() => { preloadImportModal(); preloadExportModal(); })
-      );
-    });
+
+  const __warmQueue = [
+    { run: preloadImportModal },        // 「导入数据」弹窗（⋮ 菜单 / 顶栏常用）
+    { hash: '#/trash', run: () => preload('recycle', () => import('./views/recycle.js')) },
+    { hash: '#/resources', run: () => preload('resources', () => import('./views/resourceOverview.js')) },
+    { hash: '#/help', run: () => preload('help', () => import('./views/help.js')) },
+    { hash: '#/settings', run: preloadSettings },
+    { hash: '#/edit-point/', run: preloadEditPoint },   // 编辑页最大，放后面，避免抢前面小页面的主线程
+    { run: preloadExportModal },        // 导出模块体积最大，最低优先级
+  ];
+  const __idle = (fn, timeout) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => fn(), { timeout: timeout || 1500 });
+    } else {
+      setTimeout(fn, 500);
+    }
   };
-  scheduleBackupModalWarmup();
+  (function scheduleWarmup() {
+    let i = 0;
+    const step = () => {
+      if (i >= __warmQueue.length) return;
+      const item = __warmQueue[i++];
+      // 当前已经在该页面（模块显然已加载），跳过
+      if (item.hash && location.hash.startsWith(item.hash)) { __idle(step, 1200); return; }
+      __idle(() => {
+        // 用户若已主动点开，import 直接命中模块缓存，不会重复下载
+        Promise.resolve().then(item.run).catch(() => { }).finally(() => {
+          // 每加载完一个让出主线程，给点击/输入留响应窗口
+          setTimeout(() => __idle(step, 1500), 120);
+        });
+      }, 1600);
+    };
+    step();
+  })();
 
   startRouter();
 
@@ -496,8 +446,21 @@ function openMoreMenu() {
         el('span', { text: it.icon }), el('span', { text: it.label })
       ]));
     } else if (it.action) {
+      // 鼠标移到菜单项就提前取对应模块；触屏点击前的短间隙也能受益
+      const warm = () => {
+        try {
+          if (it.action === 'import' && window.__preloadImportModal) window.__preloadImportModal();
+          else if (it.action === 'export' && window.__preloadExportModal) window.__preloadExportModal();
+          else if (it.action === 'importDoc' || it.action === 'batchImport') {
+            if (!window.__preloadImportDoc) window.__preloadImportDoc = import('./views/importDoc.js').catch(() => null);
+            window.__preloadImportDoc();
+          }
+        } catch (e) { }
+      };
       menu.appendChild(el('div', {
         style: elStyle,
+        onPointerenter: warm,
+        onPointerdown: warm,
         onClick: async () => {
           menu.remove();
           if (it.action === 'importDoc') { import('./views/importDoc.js').then(m => m.globalImportDocModal()); }
@@ -514,6 +477,13 @@ function openMoreMenu() {
     }
   });
   document.body.appendChild(menu);
+  // 打开「更多」菜单就顺手预热导入/导出弹窗：默认顶栏没有这两个按钮，
+  // 之前从 ⋮ 点「导入备份」是第一次才 import（72KB 起等），点了很久才弹窗。
+  try {
+    if (window.__preloadImportModal) window.__preloadImportModal();
+    if (window.__preloadExportModal) window.__preloadExportModal();
+    if (!window.__preloadImportDoc) window.__preloadImportDoc = import('./views/importDoc.js').catch(() => null);
+  } catch (e) { }
   setTimeout(() => {
     const close = (e) => {
       if (!menu.contains(e.target) && e.target.id !== 'btn-more' && !e.target.closest('#btn-more')) {

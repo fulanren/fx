@@ -792,9 +792,11 @@ async function syncWebDAV(action) {
 }
 
 
-// ============ 对外契约：re-export 保持 main.js / backup.js / errorBook.js 引用不变 ============
-export { openExportModal, doExport, quickBackup } from './settingsExport.js';
-export { openImportModal } from './settingsImport.js';
+// ============ 对外契约 ============
+// 注意：不要再从这里静态 `export ... from './settingsExport.js' / './settingsImport.js'`。
+// 静态 re-export 会让「点设置页」时连带下载 168KB 导出模块 + 72KB 导入模块，
+// 设置页首次打开被拖慢；这两个入口在本页已按需动态 import，其它页请直接引各自模块。
+// （错题本导出已改为直接从 settingsExport.js 引入 openExportModal）
 
 // ============ 存储占用明细 ============
 async function openStorageBreakdown() {
