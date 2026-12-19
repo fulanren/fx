@@ -19,6 +19,14 @@ let expandedButtons = new Set();
 let recycleSortType = 'deletedAt_desc'; // 记录当前排序方式，默认最新删除置顶
 const expandedFolders = new Set(); // 回收站里展开查看内容的文件夹条目 id
 
+/** 删除时间格式化到秒：YYYY-MM-DD HH:mm:ss */
+function fmtDeletedTime(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
 const childSelected = new Map(); // 文件夹条目 id -> Set("kind:childId")
 function childKey(ch) { return `${ch.kind}:${ch.id}`; }
 function getChildSet(folderId) {
@@ -304,13 +312,13 @@ export function renderRecycle() {
           ]),
 
           // 右侧操作区
-          !multiMode ? el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '0', marginLeft: '10px' } }, [
-            el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px' } }),
+          !multiMode ? el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '1', minWidth: '0', marginLeft: '10px', justifyContent: 'flex-end' } }, [
+            el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px', flexShrink: '0' } }),
 
             (type === 'task' || type === 'chapter') ? el('button', {
               class: 'btn btn-sm btn-ghost',
               text: `${folderExpanded ? '▾' : '▸'} 内容(${childItems.length})`,
-              style: { padding: '0 6px', height: '20px', minHeight: '20px', fontSize: '11px', color: 'var(--primary-dark)' },
+              style: { padding: '0 6px', height: '20px', minHeight: '20px', fontSize: '11px', color: 'var(--primary-dark)', flexShrink: '0' },
               onClick: (e) => {
                 e.stopPropagation();
                 if (folderExpanded) expandedFolders.delete(item.id);
@@ -321,12 +329,12 @@ export function renderRecycle() {
 
             isExpanded ? el('button', {
               class: 'btn btn-sm', text: '恢复',
-              style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+              style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', flexShrink: '0' },
               onClick: (e) => { e.stopPropagation(); store.restoreRecycle(item.id); toastSuccess('已恢复'); renderRecycle(); }
             }) : null,
             isExpanded ? el('button', {
               class: 'btn btn-sm', text: '彻底删除',
-              style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+              style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', flexShrink: '0' },
               onClick: async (e) => {
                 e.stopPropagation();
                 if (await confirmBox({ title: '彻底删除', message: '无法恢复，确定删除？', danger: true, confirmText: '删除' })) {
@@ -335,9 +343,16 @@ export function renderRecycle() {
               }
             }) : null,
 
+            // 删除时间放在三点展开后的操作区里（彻底删除按钮后面），精确到秒
+            isExpanded ? el('span', {
+              text: `删除于 ${fmtDeletedTime(item.deletedAt) || '未知'}`,
+              title: `删除于 ${fmtDeletedTime(item.deletedAt) || '未知'}`,
+              style: { fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap', flexShrink: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis' }
+            }) : null,
+
             el('button', {
               class: 'btn btn-sm btn-ghost', text: isExpanded ? '×' : '⋮',
-              style: { width: '18px', height: '18px', minHeight: '18px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isExpanded ? '12px' : '14px', color: 'var(--text-2)', borderRadius: '4px' },
+              style: { width: '18px', height: '18px', minHeight: '18px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isExpanded ? '12px' : '14px', color: 'var(--text-2)', borderRadius: '4px', flexShrink: '0' },
               onClick: (e) => {
                 e.stopPropagation();
                 if (isExpanded) expandedButtons.delete(item.id);
@@ -417,7 +432,7 @@ export function renderRecycle() {
                 el('span', { title: `${chKindLabel} · ${ch.name}`, text: ch.name, style: { flex: '1', minWidth: '0', fontSize: '12px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
                 el('button', {
                   class: 'btn btn-sm', text: '恢复',
-                  style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+                  style: { background: 'rgba(142, 202, 230, 0.2)', color: 'var(--primary-dark)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', flexShrink: '0' },
                   onClick: (e) => {
                     e.stopPropagation();
                     if (store.restoreRecycleChild(item.id, ch.kind, ch.id)) { toastSuccess('已恢复'); renderRecycle(); }
@@ -426,7 +441,7 @@ export function renderRecycle() {
                 }),
                 el('button', {
                   class: 'btn btn-sm', text: '彻底删除',
-                  style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none' },
+                  style: { background: 'rgba(239, 71, 111, 0.1)', color: 'var(--danger)', height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', flexShrink: '0' },
                   onClick: async (e) => {
                     e.stopPropagation();
                     if (await confirmBox({ title: '彻底删除', message: `「${ch.name}」将永久删除，无法恢复`, danger: true, confirmText: '删除' })) {
@@ -573,15 +588,7 @@ function recycleCard(item) {
         }
       }, [
         el('span', {
-          text: `删除于 ${(() => {
-            const d = new Date(item.deletedAt);
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            const h = String(d.getHours()).padStart(2, '0');
-            const min = String(d.getMinutes()).padStart(2, '0');
-            return `${y}-${m}-${day} ${h}:${min}`;
-          })()}`
+          text: `删除于 ${fmtDeletedTime(item.deletedAt) || '未知'}`
         }),
         el('span', {
           text: `剩余 ${remain} 天`,
