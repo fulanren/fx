@@ -171,6 +171,9 @@ function folderWeight(task) {
   const pts = (task && task.id && typeof store.getPoints === 'function') ? (store.getPoints(task.id) || []) : [];
   return pts.reduce((sum, p) => sum + ((p && p.content) ? p.content.length : 0), 0);
 }
+function folderCardCount(task) {
+  return (task && task.id && typeof store.getPoints === 'function') ? (store.getPoints(task.id) || []).length : 0;
+}
 
 // ================= 通用：安全刷新当前章节视图 =================
 export function refreshFolderView() {
@@ -1425,6 +1428,10 @@ export async function renderFolderDetail({ params, query }) {
               sortedFolders.sort((x, y) => folderWeight(y) - folderWeight(x));
             } else if (type === 'size_asc') {
               sortedFolders.sort((x, y) => folderWeight(x) - folderWeight(y));
+            } else if (type === 'count_desc') {
+              sortedFolders.sort((x, y) => folderCardCount(y) - folderCardCount(x));
+            } else if (type === 'count_asc') {
+              sortedFolders.sort((x, y) => folderCardCount(x) - folderCardCount(y));
             } else if (type === 'name_asc') {
               sortedFolders.sort((x, y) => (x.name || '').localeCompare(y.name || '', 'zh-CN'));
             } else if (type === 'name_desc') {
@@ -1461,6 +1468,8 @@ export async function renderFolderDetail({ params, query }) {
             { id: 'manual', text: '✋ 手动排序 (保持原状)', desc: '保留原有的手动顺序' },
             { id: 'size_desc', text: '📦 大小 (大 → 小)', desc: '字数最多的文件夹排前面' },
             { id: 'size_asc', text: '📦 大小 (小 → 大)', desc: '字数最少的文件夹排前面' },
+            { id: 'count_desc', text: '🔢 数量 (多 → 少)', desc: '卡片数量最多的文件夹排前面' },
+            { id: 'count_asc', text: '🔢 数量 (少 → 多)', desc: '卡片数量最少的文件夹排前面' },
             { id: 'name_asc', text: '🔤 名称 (拼音 A-Z)', desc: '拼音升序' },
             { id: 'name_desc', text: '🔤 名称 (拼音 Z-A)', desc: '拼音降序' },
             { id: 'createdAt_asc', text: '⏱️ 创建 (最旧优先)', desc: '老文件夹排前面' },

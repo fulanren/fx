@@ -2,7 +2,38 @@
 // 用法：enableDragReorder(container, selector, (orderedEls) => { ... })
 // - 只有按住约 0.32s 后才进入拖拽，普通点击不受影响；拖动结束后本次 click 会被拦截，避免误触发插入/选择。
 // - 同一个容器可重复调用以更新回调（内部只绑定一次事件）；容器 innerHTML 重绘后直接把新元素塞回去即可继续拖。
+// - 平板 / 触屏：给可拖元素注入 touch-action:none 等规则，避免长按被浏览器当成滚动 / 选择 / 右键菜单而中断拖动。
 const BOUND = '__kgReorderCfg';
+const STYLE_ID = 'kg-reorder-touch-style';
+const touchSelectors = new Set();
+let lastPointerTypeGlobal = 'mouse';
+let lastPointerAt = 0;
+// 最近一次指针是否为触屏/手写笔（供「长按收藏」等场景避让长按排序用）
+export function isRecentTouch(ms = 1200) {
+  return (lastPointerTypeGlobal === 'touch' || lastPointerTypeGlobal === 'pen') && (Date.now() - lastPointerAt) < ms;
+}
+if (typeof document !== 'undefined' && !document.__kgPtrTypeBound) {
+  document.__kgPtrTypeBound = true;
+  document.addEventListener('pointerdown', (e) => {
+    lastPointerTypeGlobal = e.pointerType || 'mouse';
+    lastPointerAt = Date.now();
+  }, true);
+}
+
+function ensureReorderStyle(selector) {
+  if (touchSelectors.has(selector)) return;
+  touchSelectors.add(selector);
+  let style = document.getElementById(STYLE_ID);
+  if (!style) {
+    style = document.createElement('style');
+    style.id = STYLE_ID;
+    (document.head || document.documentElement).appendChild(style);
+  }
+  // !important 覆盖元素上已有的内联 touch-action（如 manipulation）
+  style.textContent = [...touchSelectors].map(s =>
+    `${s}{touch-action:none !important;-ms-touch-action:none !important;-webkit-touch-callout:none !important;-webkit-user-select:none !important;user-select:none !important;-webkit-user-drag:none !important}`
+  ).join('\n');
+}
 
 function cleanupGesture(g) {
   clearTimeout(g.timer);
@@ -17,11 +48,13 @@ export function enableDragReorder(container, selector, onReorder, options = {}) 
   cfg.selector = selector;
   cfg.onReorder = onReorder;
   cfg.delay = typeof options.delay === 'number' ? options.delay : 320;
+  ensureReorderStyle(selector);
   if (container.__kgReorderBound) return;
   container.__kgReorderBound = true;
 
   let gesture = null;
   let lastDragEnd = 0;
+  let lastPointerType = 'mouse';
 
   // 拖动结束后拦截随之而来的 click，防止误插入符号 / 误切换选中
   container.addEventListener('click', (e) => {
@@ -32,11 +65,23 @@ export function enableDragReorder(container, selector, onReorder, options = {}) 
     }
   }, true);
 
+  // 长按期间屏蔽系统右键 / 长按菜单（否则会中断拖动，或误触发符号的收藏菜单）
   container.addEventListener('contextmenu', (e) => {
-    if (gesture && gesture.dragging) e.preventDefault();
+    if (gesture) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (lastPointerType === 'touch' || lastPointerType === 'pen') {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   }, true);
 
   container.addEventListener('pointerdown', (e) => {
+    lastPointerType = e.pointerType || 'mouse';
+    lastPointerTypeGlobal = lastPointerType;
+    lastPointerAt = Date.now();
     if (e.button !== undefined && e.button !== 0) return;
     if (gesture) return;
     const target = e.target;
@@ -47,9 +92,10 @@ export function enableDragReorder(container, selector, onReorder, options = {}) 
     const startOrder = [...container.querySelectorAll(cfg.selector)];
     if (startOrder.length < 2) return;
 
+    const isTouch = lastPointerType === 'touch' || lastPointerType === 'pen';
     const g = {
       pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY,
-      dragging: false, timer: 0, oldStyle: null
+      dragging: false, timer: 0, oldStyle: null, isTouch
     };
 
     const restoreItem = () => {
@@ -65,8 +111,9 @@ export function enableDragReorder(container, selector, onReorder, options = {}) 
     g.onMove = (ev) => {
       if (ev.pointerId !== g.pointerId) return;
       if (!g.dragging) {
-        // 还没到长按时间就开始滑动：当成滚动 / 普通手势，取消排序
-        if (Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY) > 8) {
+        // 还没到长按时间就开始滑动：当成滚动 / 普通手势，取消排序（触屏手指抖动留大一点余量）
+        const slop = g.isTouch ? 16 : 8;
+        if (Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY) > slop) {
           cleanupGesture(g);
           if (gesture === g) gesture = null;
         }

@@ -524,7 +524,7 @@ input[type="color"] {
   bottom: calc(90px + var(--safe-b));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 300;
+  z-index: 2147483647; /* 必须高于所有弹窗遮罩，否则弹窗里的提示会被挡住 */
   display: flex;
   flex-direction: column;
   gap: 8px;

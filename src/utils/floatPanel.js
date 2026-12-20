@@ -263,3 +263,59 @@ export function placeFloatingPanel(panel, anchor, opts = {}) {
 
 /** 强制重新摆放所有已注册面板（例如工具栏高度突变后） */
 export function refreshFloatingPanels() { schedule(); }
+
+// ================= 顶栏快捷按钮配置（悬浮球按钮已改为常驻） =================
+// kg_topbar_prefs 现在只保存「顶栏快捷按钮」的 id 数组；
+// 悬浮球的 6 个按钮（FAB_TOOL_IDS）永远显示，不再受这份配置开关控制。
+// 它们同时也可以被勾选为顶栏快捷按钮（设置 → 自定义顶栏快捷按钮）。
+export const FAB_TOOL_IDS = ['fabImport', 'fabQuiz', 'fabOutline', 'fabBatch', 'fabFolder', 'fabCard'];
+
+function readToolPrefsRaw() {
+  try {
+    const raw = localStorage.getItem('kg_topbar_prefs');
+    if (raw === null) return null;
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved)) return saved.slice();
+    if (saved && typeof saved === 'object') return Object.keys(saved).filter(k => saved[k] === true);
+  } catch (e) { }
+  return null;
+}
+
+/**
+// 读取顶栏快捷按钮配置。
+// 首次使用给默认值：顶栏 5 项（home/resources/trash/help/settings）+ 原悬浮球 6 个按钮（默认全部勾选）。
+// 旧版本把悬浮球按钮 id（fab*）混存在同一份配置里（只用于控制悬浮球显隐），
+// v4 曾把这些 id 从顶栏配置中剔除；现在按要求改为默认选中：
+// 用 kg_fab_to_topbar_v2 做一次性迁移，把 6 个 fab* 补回配置（已存在的保持原位），
+// 之后用户在设置里取消勾选保存就不会再被补回来。
+ */
+export function loadToolPrefs() {
+  let prefs = readToolPrefsRaw();
+  if (prefs === null) {
+    prefs = ['home', 'resources', 'trash', 'help', 'settings', ...FAB_TOOL_IDS];
+    try {
+      localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
+      localStorage.setItem('kg_fab_to_topbar_v1', '1');
+      localStorage.setItem('kg_fab_to_topbar_v2', '1');
+    } catch (e) { }
+    return prefs;
+  }
+  try {
+    if (localStorage.getItem('kg_fab_to_topbar_v1') !== '1') {
+      prefs = prefs.filter(id => !FAB_TOOL_IDS.includes(id));
+      localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
+      localStorage.setItem('kg_fab_to_topbar_v1', '1');
+    }
+    if (localStorage.getItem('kg_fab_to_topbar_v2') !== '1') {
+      FAB_TOOL_IDS.forEach(id => { if (!prefs.includes(id)) prefs.push(id); });
+      localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
+      localStorage.setItem('kg_fab_to_topbar_v2', '1');
+    }
+  } catch (e) { }
+  return prefs;
+}
+
+/** 悬浮球按钮常驻显示（保留函数签名兼容旧调用） */
+export function isFabToolEnabled(id) {
+  return FAB_TOOL_IDS.includes(id);
+}

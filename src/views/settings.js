@@ -10,6 +10,8 @@ import { getStorageInfo, requestPersist, formatBytes, quotaHint, estimateRecordB
 import * as localFolder from '../utils/localFolder.js';
 import { navigate } from '../router.js';
 import { MODULES, getCustomColors, showCustomColorManager } from '../utils/backupShared.js';
+import * as quiz from '../utils/quizStore.js';
+import { loadToolPrefs } from '../utils/floatPanel.js';
 
 
 // 设置页保留 re-export 兼容旧引用；导出/导入入口已改为直接加载对应模块（不再连带解析整个设置页）。
@@ -127,6 +129,34 @@ export function renderSettings() {
 
     ])
   ]));
+
+  // ============ 刷题中心设置 ============
+  (() => {
+    const auto = quiz.getSettings().wrongAutoRemove !== false;
+    const optBtn = (val, label, desc) => el('button', {
+      class: `btn btn-sm ${auto === val ? 'btn-primary' : 'btn-ghost'}`,
+      text: (auto === val ? '✓ ' : '') + label,
+      title: desc,
+      onClick: () => {
+        quiz.saveSettings({ wrongAutoRemove: val });
+        toastSuccess(val ? '已设置：答对后自动移出错题本' : '已设置：答对后仍保留，需手动移出');
+        renderSettings();
+      },
+    });
+    view.appendChild(el('div', { class: 'section' }, [
+      el('div', { class: 'section-head' }, [el('span', { text: '🎯 刷题中心' })]),
+      el('div', { class: 'section-body', style: { paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+        el('span', { text: '错题移除方式', style: { fontSize: '14px', fontWeight: '500' } }),
+        el('div', { style: { fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.6' } }, [
+          '决定在刷题中心做错题后，订正答对时是否自动从「❗ 我的错题」中移除。也可以随时在错题本右上角点「⚙️ 移除方式」切换。',
+        ]),
+        el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, [
+          optBtn(true, '答对后自动移出', '订正答对后自动从错题本移除（默认）；再次答错会重新回到错题本'),
+          optBtn(false, '答对后仍保留（手动移出）', '答对后仍留在错题本，需在错题行点「移出」手动移除；再次答错也会保留在错题本'),
+        ]),
+      ]),
+    ]));
+  })();
 
   // ============ 2. 数据备份与恢复 ============
   view.appendChild(el('div', { class: 'section' }, [
@@ -391,23 +421,11 @@ export function renderSettings() {
   view.appendChild(el('div', { class: 'section' }, [
     el('div', { class: 'section-head' }, [el('span', { text: '🧩 自定义顶栏快捷按钮' })]),
     el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' } }, [
-      el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选需要的按钮，保存后生效。' }),
+      el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选需要的按钮，保存后生效（默认全部勾选）。右下角悬浮球（导入 PDF、刷题中心、查看/插入大纲、批量新建、新建文件夹、新建卡片）始终常驻显示。' }),
 
       (() => {
-        //  统一使用数组格式
-        let prefs = [];
-        try {
-          const saved = JSON.parse(localStorage.getItem('kg_topbar_prefs') || '[]');
-          // 如果之前存的是对象，强行转成数组
-          if (Array.isArray(saved)) {
-            prefs = saved;
-          } else if (typeof saved === 'object' && saved !== null) {
-            prefs = Object.keys(saved).filter(k => saved[k] === true);
-          }
-        } catch (e) { prefs = []; }
-
-        // 如果没有任何配置，给默认值
-        if (prefs.length === 0) prefs = ['home', 'resources', 'trash', 'help', 'settings'];
+        // 顶栏快捷按钮配置（悬浮球按钮常驻显示，但也可以勾选放到顶栏）
+        let prefs = loadToolPrefs();
         prefs = prefs.filter(id => id !== 'shuffle');
 
         const checkboxes = [
@@ -426,20 +444,26 @@ export function renderSettings() {
           { id: 'trash', label: '🗑 回收站' },
           { id: 'help', label: '❓ 帮助' },
           { id: 'settings', label: '⚙️ 设置页' },
-          { id: 'backToTop', label: '🚀 回到顶部' }
+          { id: 'backToTop', label: '🚀 回到顶部' },
+          // 原右下角悬浮球按钮：同样可勾选为顶栏快捷按钮
+          { id: 'fabImport', label: '📥 导入 PDF' },
+          { id: 'fabQuiz', label: '🎯 刷题中心' },
+          { id: 'fabOutline', label: '📑 查看/插入大纲' },
+          { id: 'fabBatch', label: '📦 批量新建' },
+          { id: 'fabFolder', label: '📁 新建文件夹' },
+          { id: 'fabCard', label: '➕ 新建卡片' }
         ];
 
-        const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '12px' } });
+        const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '12px', width: '100%' } });
 
-        checkboxes.forEach(tool => {
+        const addToolRow = (tool) => {
           const isChecked = prefs.includes(tool.id);
-
           const label = document.createElement('label');
           label.style.cssText = 'display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; user-select: none; margin: 0; padding: 0;';
           label.innerHTML = `<input type="checkbox" class="topbar-pref-cb" value="${tool.id}" ${isChecked ? 'checked' : ''} style="width: 20px; height: 20px; accent-color: var(--primary); cursor: pointer; margin: 0; padding: 0;"> <span style="pointer-events: none;">${tool.label}</span>`;
-
           list.appendChild(label);
-        });
+        };
+        checkboxes.forEach(addToolRow);
 
         // 全选/全不选
         const selectAllRow = document.createElement('div');

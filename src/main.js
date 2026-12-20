@@ -17,6 +17,7 @@ import { initEmojiReplacer } from './utils/emojiReplacer.js';
 import { ensurePdfJs } from './utils/deps.js';
 import { dbPut } from './db.js';
 import { uuid } from './utils/id.js';
+import { loadToolPrefs } from './utils/floatPanel.js';
 
 let hasShownGlobalError = false;
 window.addEventListener('error', (e) => {
@@ -89,6 +90,11 @@ async function boot() {
   const btnMore = document.getElementById('btn-more');
   if (btnMore) {
     const topbarActions = document.getElementById('topbar-actions');
+    // 当前所在文件夹 id（导入 PDF / 批量新建 / 新建卡片在顶栏里也按当前文件夹生效）
+    const currentFolderIdFromHash = () => {
+      const m = location.hash.match(/^#\/folder\/([a-zA-Z0-9-]+)/) || location.hash.match(/[?&]taskId=([a-zA-Z0-9-]+)/);
+      return m ? m[1] : null;
+    };
 
     const ALL_TOOLS = [
       {
@@ -125,27 +131,45 @@ async function boot() {
           else scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
         }
       },
+      // 原右下角悬浮球按钮：悬浮球里永远都有，也可以勾选成顶栏快捷按钮
+      {
+        id: 'fabImport', icon: '📥', title: '导入 PDF', action: () => {
+          openFolderFileImport(currentFolderIdFromHash());
+        }
+      },
+      {
+        id: 'fabQuiz', icon: '🎯', title: '刷题中心', action: () => {
+          try { navigate('#/quiz'); } catch (e) { location.hash = '#/quiz'; }
+        }
+      },
+      {
+        id: 'fabOutline', icon: '📑', title: '查看/插入大纲', action: () => {
+          if (typeof window.openOutlineManagerGlobal === 'function') window.openOutlineManagerGlobal();
+          else toastError('大纲组件未加载');
+        }
+      },
+      {
+        id: 'fabBatch', icon: '📦', title: '批量新建', action: () => {
+          openBatchCreateModal(currentFolderIdFromHash());
+        }
+      },
+      {
+        id: 'fabFolder', icon: '📁', title: '新建文件夹', action: () => promptCreateFolder()
+      },
+      {
+        id: 'fabCard', icon: '➕', title: '新建卡片', action: () => {
+          const fid = currentFolderIdFromHash();
+          try { navigate(fid ? `#/edit-point/new?taskId=${fid}` : '#/edit-point/new'); }
+          catch (e) { location.hash = fid ? `#/edit-point/new?taskId=${fid}` : '#/edit-point/new'; }
+        }
+      },
     ];
 
-    // 统一读取数组格式，绝不强行塞默认值
-    let prefs = [];
-    try {
-      const saved = JSON.parse(localStorage.getItem('kg_topbar_prefs') || '[]');
-      if (Array.isArray(saved)) {
-        prefs = saved;
-      } else if (typeof saved === 'object' && saved !== null) {
-        prefs = Object.keys(saved).filter(k => saved[k] === true);
-      }
-    } catch (e) { prefs = []; }
+    // 统一读取数组格式（与右下角悬浮球按钮共用同一份配置，含默认值/一次性迁移）
+    let prefs = loadToolPrefs();
 
     // 「打乱顺序」按钮已移到卡片编辑的富文本工具栏（格式刷后面），清掉旧配置里残留的顶栏项
     prefs = prefs.filter(id => id !== 'shuffle');
-
-    // 只有当用户从来没设置过（空数组）时，才给默认值。否则一切按用户的勾选来！
-    const isFirstTime = localStorage.getItem('kg_topbar_prefs') === null;
-    if (isFirstTime || prefs.length === 0) {
-      prefs = ['home', 'resources', 'trash', 'help', 'settings'];
-    }
     try {
       localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
     } catch (e) { }
@@ -251,6 +275,7 @@ async function boot() {
   register('/pdf-viewer/:id', lazyView(() => import('./views/pdfViewer.js'), 'renderPdfViewer'));
   register('/upload-pdf/:id', lazyView(() => import('./views/uploadPdf.js'), 'renderUploadPdf'));
   register('/resources', lazyView(() => import('./views/resourceOverview.js'), 'renderResourceOverview'));
+  register('/quiz', lazyView(() => import('./views/quizCenter.js'), 'renderQuizCenter'));
 
   // ============ 懒加载页面空闲预热 ============
   // 「首次点入很卡」的根因：每个页面模块都要等第一次点击才开始 import（网络 + 解析）。
@@ -281,6 +306,7 @@ async function boot() {
     { hash: '#/trash', run: () => preload('recycle', () => import('./views/recycle.js')) },
     { hash: '#/resources', run: () => preload('resources', () => import('./views/resourceOverview.js')) },
     { hash: '#/help', run: () => preload('help', () => import('./views/help.js')) },
+    { hash: '#/quiz', run: () => preload('quiz', () => import('./views/quizCenter.js')) },  // 刷题中心
     { hash: '#/settings', run: preloadSettings },
     { hash: '#/edit-point/', run: preloadEditPoint },   // 编辑页最大，放后面，避免抢前面小页面的主线程
     { run: preloadExportModal },        // 导出模块体积最大，最低优先级
@@ -1402,7 +1428,45 @@ async function openFolderFileImport(folderId) {
 // 让文件夹里的 PDF 卡片等其它模块也能调起统一导入
 window.__openFolderFileImport = openFolderFileImport;
 
+// 新建文件夹（悬浮球与顶栏快捷按钮共用）
+function promptCreateFolder() {
+  let folderName = prompt('请输入新建文件夹的名称：');
+  if (!folderName || !folderName.trim()) return;
+  let finalName = folderName.trim();
+  const currentTaskId = window.location.hash.includes('#/folder/') ? window.location.hash.split('#/folder/')[1].split('?')[0] : null;
+  const siblings = currentTaskId ? store.getTasks().filter(t => t.parentId === currentTaskId) : store.getTasks().filter(t => !t.parentId);
+  let baseName = finalName;
+  let counter = 1;
+  while (siblings.some(t => t.name === finalName)) {
+    finalName = `${baseName} (${counter})`;
+    counter++;
+  }
+  const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
+  toastSuccess(`文件夹「${finalName}」已创建`);
+
+  // 强制刷新侧边栏
+  if (typeof window.renderSidebarGlobal === 'function') {
+    window.renderSidebarGlobal();
+  } else if (typeof window.renderSidebar === 'function') {
+    window.renderSidebar();
+  }
+
+  if (currentTaskId) navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
+  else navigate(`#/?focusId=${newTask.id}`);
+  setTimeout(() => {
+    const allCards = Array.from(document.querySelectorAll('.card'));
+    const targetCard = allCards.find(card => card.textContent.includes(finalName));
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetCard.style.transition = 'background 0.5s';
+      targetCard.style.background = 'rgba(142,202,230,0.3)';
+      setTimeout(() => { targetCard.style.background = 'transparent'; }, 1500);
+    }
+  }, 200);
+}
+
 // ================= 全局通用悬浮球 (新建卡片 + 新建文件夹) =================
+// 悬浮球按钮永远显示（不再受设置开关控制）；同样的功能也可以勾选成顶栏快捷按钮。
 export function renderFAB(viewContainer, currentFolderId = null) {
   const oldFab = document.getElementById('global-fab-group');
   if (oldFab) oldFab.remove();
@@ -1490,6 +1554,22 @@ export function renderFAB(viewContainer, currentFolderId = null) {
       onClick: () => openFolderFileImport(activeFolderId || finalFolderId)
     }),
 
+    // 🎯 刷题中心 —— 放在「导入 PDF」下面、「查看/插入大纲」上面
+    el('div', {
+      title: '刷题中心',
+      style: {
+        width: btnSize, height: btnSize, minHeight: btnSize, padding: '0',
+        background: '#FFD8A8', color: '#9C4F00',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '50%', cursor: 'pointer', boxSizing: 'border-box',
+        boxShadow: 'none', border: 'none', outline: 'none'
+      },
+      innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor"></circle></svg>`,
+      onClick: () => {
+        try { navigate('#/quiz'); } catch (e) { location.hash = '#/quiz'; }
+      }
+    }),
+
     // 插入大纲按钮
     el('div', {
       title: '查看/插入大纲',
@@ -1543,41 +1623,7 @@ export function renderFAB(viewContainer, currentFolderId = null) {
         boxShadow: 'none', border: 'none', outline: 'none'
       },
       innerHTML: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`,
-      onClick: () => {
-        let folderName = prompt('请输入新建文件夹的名称：');
-        if (!folderName || !folderName.trim()) return;
-        let finalName = folderName.trim();
-        const currentTaskId = window.location.hash.includes('#/folder/') ? window.location.hash.split('#/folder/')[1].split('?')[0] : null;
-        const siblings = currentTaskId ? store.getTasks().filter(t => t.parentId === currentTaskId) : store.getTasks().filter(t => !t.parentId);
-        let baseName = finalName;
-        let counter = 1;
-        while (siblings.some(t => t.name === finalName)) {
-          finalName = `${baseName} (${counter})`;
-          counter++;
-        }
-        const newTask = store.createTask({ name: finalName, parentId: currentTaskId || null });
-        toastSuccess(`文件夹「${finalName}」已创建`);
-
-        // 强制刷新侧边栏
-        if (typeof window.renderSidebarGlobal === 'function') {
-          window.renderSidebarGlobal();
-        } else if (typeof window.renderSidebar === 'function') {
-          window.renderSidebar();
-        }
-
-        if (currentTaskId) navigate(`#/folder/${currentTaskId}?focusId=${newTask.id}`);
-        else navigate(`#/?focusId=${newTask.id}`);
-        setTimeout(() => {
-          const allCards = Array.from(document.querySelectorAll('.card'));
-          const targetCard = allCards.find(card => card.textContent.includes(finalName));
-          if (targetCard) {
-            targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            targetCard.style.transition = 'background 0.5s';
-            targetCard.style.background = 'rgba(142,202,230,0.3)';
-            setTimeout(() => { targetCard.style.background = 'transparent'; }, 1500);
-          }
-        }, 200);
-      }
+      onClick: () => promptCreateFolder()
     })
   ]);
 
@@ -1599,7 +1645,7 @@ export function renderFAB(viewContainer, currentFolderId = null) {
     finalFolderId = location.hash.split('#/folder/')[1].split('?')[0];
   }
 
-  // 只要当前在文件夹页面，绝对要显示加号按钮
+  // 只要当前在文件夹页面，绝对要显示加号按钮（可在设置里关闭「新建卡片」悬浮球）
   if (finalFolderId && location.hash.startsWith('#/folder/')) {
     fabGroup.appendChild(el('div', {
       title: '新建卡片',
@@ -2091,6 +2137,9 @@ window.openOutlineManagerGlobal = function () {
     let step = 'start';
     let tempStart = null;
     let tempEnd = null;
+    // 重绘弹窗时保留列表滚动位置与搜索词：选完起点/终点后停留在刚才点的地方，不弹回顶部
+    let selectorScrollTop = 0;
+    let selectorKeyword = '';
     const allTasks = store.getTasks() || [];
     const parentOutline = outlineData.find(o => o.id === (node.parentId || node.parentOutlineId));
 
@@ -2232,6 +2281,9 @@ window.openOutlineManagerGlobal = function () {
     const selectorBox = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '380px', width: '90%', padding: '16px', display: 'flex', flexDirection: 'column', maxHeight: '80vh' } });
 
     const renderSelector = () => {
+      // 记住重绘前的滚动位置：切换 起点→终点 时列表重建，这里把位置带过去
+      const prevTree = selectorBox.querySelector('.kg-sel-tree');
+      if (prevTree) selectorScrollTop = prevTree.scrollTop;
       selectorBox.innerHTML = '';
       selectorBox.appendChild(el('h3', { text: step === 'start' ? '1️⃣ 选择起点' : '2️⃣ 选择终点', style: { fontSize: '15px', margin: '0 0 10px 0', color: step === 'start' ? 'var(--primary)' : 'var(--danger)' } }));
 
@@ -2247,7 +2299,7 @@ window.openOutlineManagerGlobal = function () {
 
       // 只列文件后条数通常不多：列表按内容自适应高度（flex 不伸、minHeight 归零），
       // 一个文件时框就只有一行高，不再留 56px 空框；文件多时才在 46vh 内滚动。
-      const treeContainer = el('div', { style: { flex: '0 1 auto', overflowY: 'auto', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '6px', padding: '5px', background: 'var(--bg)', minHeight: '0', maxHeight: '46vh' } });
+      const treeContainer = el('div', { class: 'kg-sel-tree', style: { flex: '0 1 auto', overflowY: 'auto', border: '1px solid rgba(0,0,0,0.1)', borderRadius: '6px', padding: '5px', background: 'var(--bg)', minHeight: '0', maxHeight: '46vh' } });
       selectorBox.appendChild(treeContainer);
 
       const footer = el('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' } });
@@ -2578,8 +2630,16 @@ window.openOutlineManagerGlobal = function () {
         }
       };
 
-      searchInput.oninput = (e) => renderAll(e.target.value.trim().toLowerCase());
-      renderAll();
+      searchInput.oninput = (e) => {
+        selectorKeyword = e.target.value;
+        // 搜索是重新过滤列表，滚动位置回到顶部更符合直觉
+        selectorScrollTop = 0;
+        renderAll(selectorKeyword.trim().toLowerCase());
+      };
+      // 恢复上次搜索词与滚动位置（重绘后仍停在刚点过的终点处）
+      searchInput.value = selectorKeyword;
+      renderAll(selectorKeyword.trim().toLowerCase());
+      treeContainer.scrollTop = selectorScrollTop;
     };
 
     renderSelector();
@@ -3212,7 +3272,7 @@ window.openOutlineManagerGlobal = function () {
 // ================= 悬浮球终极守卫（独立挂载） =================
 (function startFABGuard() {
   const guard = setInterval(() => {
-    // 只在文件夹页面生效
+    // 只在文件夹页面生效（悬浮球按钮常驻，不再受设置开关控制）
     if (!window.location.hash.includes('#/folder/')) return;
 
     const fabGroup = document.getElementById('global-fab-group');

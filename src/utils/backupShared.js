@@ -15,6 +15,7 @@ export const MODULES = [
   { key: 'images', label: '🖼️ 图片（含笔迹/卡片内 PDF）' },
   { key: 'files', label: '📎 其它附件（DOC/ZIP）' },
   { key: 'kg_inbox', label: '📬 速记收件箱' },
+  { key: 'kg_quiz', label: '🎯 刷题中心（题目/分类/记录）' },
   { key: 'kg_settings', label: '⚙️ 系统设置' },
 ];
 

@@ -3,7 +3,7 @@ import { confirmBox } from '../ui/confirm.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
 import { refreshFloatingPanels } from '../utils/floatPanel.js';
-import { enableDragReorder } from '../ui/reorder.js';
+import { enableDragReorder, isRecentTouch } from '../ui/reorder.js';
 
 // ==================== 通用颜色收藏管理弹窗（顶层独立函数，原样搬运）====================
 function openGlobalFavColorManager() {
@@ -1436,11 +1436,13 @@ export function createPanelBuilders(api) {
         },
         innerHTML: sym,
         onMousedown: (e) => { e.preventDefault(); e.stopPropagation(); },
-        title: '点击插入 · 长按拖动调整顺序',
+        title: '点击插入 · 长按拖动排序（平板同样）· 收藏请用右上角「⭐ 收藏」或「⚙️ 管理」',
         'data-symbol-sort': '1',
         onClick: () => insertSymbol(sym),
         onContextMenu: (e) => {
           e.preventDefault();
+          // 平板/触屏长按是「拖动排序」，不要误触发收藏；收藏请用标题栏「⭐ 收藏」或「⚙️ 管理」
+          if (isRecentTouch()) return;
           if (isFav) { favSymbols = favSymbols.filter(s => s !== sym); toastSuccess('已取消收藏'); }
           else { addFavSymbol(sym); toastSuccess('已收藏'); }
           saveFavSymbols(); buildSymbolPanel(panel);

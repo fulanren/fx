@@ -25,6 +25,8 @@ import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from '../utils/pa
 
 export function buildTextToolbar(ctx, extraButtons = []) {
   const { explainInput, contentInput, docSignal, entityId, queueSave, saveExplainRange, syncActiveForm, showImageSourceSheet } = ctx;
+  // 精简模式（做题标注/草稿面板）：只保留便于选中后标记的工具，去掉复制/粘贴/剪切/格式刷/清空全文等
+  const lite = !!ctx.markLite;
 
   // 统一图标库
   const icons = {
@@ -59,7 +61,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     const hideTooltip = () => { if (tooltipEl) { tooltipEl.remove(); tooltipEl = null; } };
     const b = el('button', {
       class: 'btn btn-sm btn-ghost',
-      style: { padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '32px', height: '32px', touchAction: 'manipulation' },
+      style: { padding: lite ? '2px' : '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: lite ? '24px' : '32px', height: lite ? '25px' : '32px', touchAction: 'manipulation' },
       title: title,
       onPointerdown: (e) => { e.preventDefault(); isLongPressed = false; pressTimer = setTimeout(() => { isLongPressed = true; showTooltip(); }, 400); },
       onPointerup: (e) => { clearTimeout(pressTimer); if (navigator.vibrate) navigator.vibrate(0); setTimeout(hideTooltip, 1000); },
@@ -78,13 +80,13 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   const toolbarWrapper = el('div', {
     style: {
       display: 'flex', flexDirection: 'column', width: '100%',
-      marginBottom: '0', background: 'var(--bg)', padding: '6px',
+      marginBottom: '0', background: 'var(--bg)', padding: lite ? '3px 4px' : '6px',
       borderRadius: '8px', border: '1px solid rgba(0,0,0,.05)',
       boxSizing: 'border-box', position: 'relative'
     }
   });
   const toolbarHeader = el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '4px' } });
-  const toolbarInner = el('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center', flex: '1' } });
+  const toolbarInner = el('div', { style: { display: 'flex', gap: lite ? '2px' : '4px', flexWrap: 'wrap', alignItems: 'center', flex: '1' } });
 
   let isToolbarExpanded = true;
 
@@ -726,13 +728,16 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   }
 
   // 点击工具栏、面板内部、其它弹窗以外的任意位置，关闭所有浮层面板
+  // 说明：标注/草稿面板本身也是 confirm-mask，点它自己的内容区（编辑区等）应当收起面板；
+  // 只有点在「其它」确认弹窗里才放行。用 DOM 引用区分，不再一概 return。
   document.addEventListener('pointerdown', (e) => {
     if (!ctx.isPanelOpen) return;
     const t = e.target;
-    // 工具栏容器用 DOM 引用判断（它没有 class/id）；面板与其它弹窗用真实 class 判断
     if (t.closest && t.closest('.edit-point-panel')) return;   // 点在字号/行距/对齐等面板内
-    if (t.closest && t.closest('.confirm-mask')) return;       // 点在其他确认弹窗内
     if (typeof toolbarWrapper !== 'undefined' && toolbarWrapper.contains(t)) return; // 点在工具栏按钮上
+    const ownerMask = (typeof toolbarWrapper !== 'undefined' && toolbarWrapper.closest) ? toolbarWrapper.closest('.confirm-mask') : null;
+    const hitMask = t.closest && t.closest('.confirm-mask');
+    if (hitMask && hitMask !== ownerMask) return;              // 点在其他确认弹窗内
     closePanels();
   }, { signal: docSignal });
 
@@ -1072,17 +1077,20 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   // ============ 组装按钮（保持原始 UI 顺序）============
 
-  // 把这组按钮放进左侧滚动区（顺序：复制 → 粘贴 → 剪切 → 缩进 → 格式刷 → 引用 → 挖空 → 公式）
-  toolbarInner.appendChild(copyBtn);
-  toolbarInner.appendChild(pasteBtn);
-  toolbarInner.appendChild(cutBtn);
-  toolbarInner.appendChild(indentBtn);
-  toolbarInner.appendChild(formatPainterBtn);
-  toolbarInner.appendChild(shuffleBtn);
-  toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
-  toolbarInner.appendChild(quoteBtn);
-  toolbarInner.appendChild(maskBtn);
-  toolbarInner.appendChild(formulaBtn);
+  // 精简模式不放「字号前面的工具」（复制/粘贴/剪切/缩进/格式刷/打乱/引用/挖空/公式）
+  if (!lite) {
+    // 把这组按钮放进左侧滚动区（顺序：复制 → 粘贴 → 剪切 → 缩进 → 格式刷 → 引用 → 挖空 → 公式）
+    toolbarInner.appendChild(copyBtn);
+    toolbarInner.appendChild(pasteBtn);
+    toolbarInner.appendChild(cutBtn);
+    toolbarInner.appendChild(indentBtn);
+    toolbarInner.appendChild(formatPainterBtn);
+    toolbarInner.appendChild(shuffleBtn);
+    toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
+    toolbarInner.appendChild(quoteBtn);
+    toolbarInner.appendChild(maskBtn);
+    toolbarInner.appendChild(formulaBtn);
+  }
 
 
   // ================== 组装 Header ==================
@@ -1147,19 +1155,19 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   }
 
   // 分隔线
-  toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
+  if (!lite) toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
   toolbarInner.appendChild(createToolBtn(icons.undo, '撤销', () => { window.doUndoGlobal(); }));
   toolbarInner.appendChild(createToolBtn(icons.redo, '重做', () => { window.doRedoGlobal(); }));
-  // 替换原本的 createToolBtn(icons.clear...)
+  // 清格式：精简模式也要保留（标注/草稿面板需要）
   toolbarInner.appendChild(el('button', {
     class: 'btn btn-sm btn-ghost',
-    style: { padding: '0 6px', fontSize: '12px', color: 'var(--text-2)', height: '32px', display: 'flex', alignItems: 'center' },
+    style: { padding: lite ? '0 3px' : '0 6px', fontSize: lite ? '11px' : '12px', color: 'var(--text-2)', height: lite ? '25px' : '32px', display: 'flex', alignItems: 'center' },
     title: '清格式',
     onMousedown: (e) => e.preventDefault(),
     onClick: () => execFormat('removeFormat')
   }, [
-    el('span', { innerHTML: icons.clear, style: { display: 'flex', marginRight: '4px' } }),
+    el('span', { innerHTML: icons.clear, style: { display: 'flex', marginRight: lite ? '2px' : '4px' } }),
     el('span', { text: '清格式' })
   ]));
 
@@ -1206,8 +1214,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     if (ctx.pushHistory) ctx.pushHistory();
   };
 
-  // 清空按钮：先选「清空选中」还是「清空全部」，清空全部需二次确认
-  toolbarInner.appendChild(createToolBtn(icons.eraseAll, '清空（选中 / 全部）', async () => {
+  // 清空全文按钮：精简模式不放（标记面板只留便于选中标记的工具）
+  if (!lite) toolbarInner.appendChild(createToolBtn(icons.eraseAll, '清空（选中 / 全部）', async () => {
     const ed = ctx.activeEditor;
     // 打开弹窗前先捕获选区，避免点击弹窗后选区丢失
     let capturedRange = null;
@@ -1246,16 +1254,18 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // 分隔符
   toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
 
-  // 先把全选按钮插到最前面
-  toolbarInner.insertBefore(selectAllBtn, toolbarInner.firstChild);
+  // ☑️ 智能选择（全选 / 按句 / 按字数）：所有模式都显示，插到工具栏最前面（标注/草稿面板也要用）
+  if (selectAllBtn) toolbarInner.insertBefore(selectAllBtn, toolbarInner.firstChild);
 
-  // 再把复制按钮插到全选按钮的后面
-  if (typeof copyBtn !== 'undefined' && copyBtn) {
-    toolbarInner.insertBefore(copyBtn, selectAllBtn.nextSibling);
+  // 精简模式不放复制 / 剪贴板状态（字号前面的工具）
+  if (!lite) {
+    // 再把复制按钮插到全选按钮的后面
+    if (typeof copyBtn !== 'undefined' && copyBtn) {
+      toolbarInner.insertBefore(copyBtn, selectAllBtn ? selectAllBtn.nextSibling : toolbarInner.firstChild);
+    }
+    updateClipboardStatus();
+    toolbarInner.appendChild(clipboardStatus);
   }
-
-  updateClipboardStatus();
-  toolbarInner.appendChild(clipboardStatus);
   // 字号/行距/对齐状态显示在剪切板显示之后
   toolbarInner.appendChild(formatStatus);
 
@@ -1318,5 +1328,5 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   });
 
 
-  return { wrapper: toolbarWrapper, explainOcrBtn, execFormat, closePanels };
+  return { wrapper: toolbarWrapper, explainOcrBtn, execFormat, closePanels, panels };
 }

@@ -4,8 +4,116 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut, dbAll } from '../db.js';
 import { MODULES } from '../utils/backupShared.js';
+import { flushCardStore } from '../cardStore.js';
+
+// 卡片/文件夹已改存 IndexedDB（cardStore 内存 + 1.2s 防抖落库）：
+// 导入后若直接 reload，防抖还没触发，内存里的新数据就丢了 —— 必须先刷盘再刷新
+async function flushCardsThenReload(delay = 400) {
+  try { await flushCardStore(); } catch (e) { console.warn('导入后写入 IndexedDB 失败', e); }
+  setTimeout(() => window.location.reload(), delay);
+}
 // 注意：richimg / richtext / deps(OCR) 不再顶层静态引入：
 // 导入弹窗第一次打开就不必连带解析这些大模块，只在真正用到 OCR 时再动态加载。
+
+// ============ 刷题中心数据恢复（ZIP 的 kg_quiz 模块 / JSON 里的 kg_quiz 共用） ============
+// 安全合并：题目/分类/记录/会话按 id 合并，收藏取并集，掌握度保留 lastAt 较新，设置覆盖同名字段
+function applyQuizImportData(qz) {
+  if (!qz || typeof qz !== 'object') return false;
+  try {
+    const readQuiz = (k, fb) => {
+      try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? fb : v; }
+      catch (_) { return fb; }
+    };
+    const mergeById = (cur, inc) => {
+      const map = new Map((Array.isArray(cur) ? cur : []).filter(x => x && x.id).map(x => [x.id, x]));
+      (Array.isArray(inc) ? inc : []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+      return Array.from(map.values());
+    };
+    // 分类：按 id 合并；父级不在合并结果里则回落为顶层
+    const mergedFolders = mergeById(readQuiz('kg_quiz_folders', []), qz.folders);
+    const folderById = new Map(mergedFolders.map(f => [f.id, f]));
+    const folders = mergedFolders.map(f => ({
+      ...f,
+      parentId: f.parentId && folderById.has(f.parentId) && f.parentId !== f.id ? f.parentId : null,
+    }));
+    localStorage.setItem('kg_quiz_folders', JSON.stringify(folders));
+    const folderIds = new Set(folders.map(f => f.id));
+    // 题目：按 id 合并；所属分类不在合并结果里则移到未分类
+    const questions = mergeById(readQuiz('kg_quiz_questions', []), qz.questions).map(q => {
+      if (q && q.folderId && !folderIds.has(q.folderId)) return { ...q, folderId: null, folderName: '' };
+      return q;
+    });
+    localStorage.setItem('kg_quiz_questions', JSON.stringify(questions));
+    // 共享材料：按 id 合并，题目里的 materialId 继续指向同一份材料
+    const curMaterials = readQuiz('kg_quiz_materials', []);
+    const incMaterials = Array.isArray(qz.materials) ? qz.materials : [];
+    const matById = new Map((Array.isArray(curMaterials) ? curMaterials : []).map(m => [m.id, m]));
+    incMaterials.forEach(m => { if (m && m.id && !matById.has(m.id)) matById.set(m.id, m); });
+    localStorage.setItem('kg_quiz_materials', JSON.stringify([...matById.values()]));
+    // 收藏：并集去重
+    const curFav = readQuiz('kg_quiz_favorites', []);
+    const favSet = new Set([...(Array.isArray(curFav) ? curFav : []), ...(Array.isArray(qz.favorites) ? qz.favorites : [])]);
+    localStorage.setItem('kg_quiz_favorites', JSON.stringify([...favSet]));
+    // 掌握度：同一题保留 lastAt 较新的记录
+    const mergedMastery = readQuiz('kg_quiz_mastery', {});
+    const incMastery = qz.mastery && typeof qz.mastery === 'object' ? qz.mastery : {};
+    Object.keys(incMastery).forEach(id => {
+      const inc = incMastery[id], cur = mergedMastery[id];
+      if (!cur || String((inc && inc.lastAt) || '') >= String(cur.lastAt || '')) mergedMastery[id] = inc;
+    });
+    localStorage.setItem('kg_quiz_mastery', JSON.stringify(mergedMastery));
+    // 作答记录 / 练习会话：按 id 去重合并
+    const mergeUnique = (key, incArr) => {
+      const cur = readQuiz(key, []);
+      const map = new Map((Array.isArray(cur) ? cur : []).filter(x => x && x.id).map(x => [x.id, x]));
+      (Array.isArray(incArr) ? incArr : []).forEach(x => { if (x && x.id && !map.has(x.id)) map.set(x.id, x); });
+      localStorage.setItem(key, JSON.stringify(Array.from(map.values())));
+    };
+    mergeUnique('kg_quiz_records', qz.records);
+    mergeUnique('kg_quiz_sessions', qz.sessions);
+    // 出题设置：导入的值覆盖同名字段
+    if (qz.settings && typeof qz.settings === 'object') {
+      const curS = readQuiz('kg_quiz_settings', {});
+      localStorage.setItem('kg_quiz_settings', JSON.stringify({ ...curS, ...qz.settings }));
+    }
+    // 收藏时间：并入同名字段的值
+    if (qz.favoriteAt && typeof qz.favoriteAt === 'object') {
+      localStorage.setItem('kg_quiz_favorite_at', JSON.stringify({ ...readQuiz('kg_quiz_favorite_at', {}), ...qz.favoriteAt }));
+    }
+    // 单个文本文件键：备份里有值才覆盖（避免旧备份把现有数据清空）
+    const restoreQuizText = (key, val) => {
+      if (val !== undefined && val !== null) localStorage.setItem(key, JSON.stringify(val));
+    };
+    restoreQuizText('kg_quiz_progress', qz.progress);
+    restoreQuizText('kg_quiz_wrong_organized_at', qz.wrongOrganizedAt);
+    // 数组键：按 id 合并（题型/题型顺序里的项有 id）；顺序类数组直接以备份为准
+    if (Array.isArray(qz.types) && qz.types.length) {
+      localStorage.setItem('kg_quiz_types', JSON.stringify(mergeById(readQuiz('kg_quiz_types', []), qz.types)));
+    }
+    if (Array.isArray(qz.typeOrder) && qz.typeOrder.length) localStorage.setItem('kg_quiz_type_order', JSON.stringify(qz.typeOrder));
+    if (Array.isArray(qz.batchFieldOrder) && qz.batchFieldOrder.length) localStorage.setItem('kg_quiz_batch_field_order', JSON.stringify(qz.batchFieldOrder));
+    if (Array.isArray(qz.searchHistory)) {
+      const set = new Set([...readQuiz('kg_quiz_search_history', []), ...qz.searchHistory]);
+      localStorage.setItem('kg_quiz_search_history', JSON.stringify([...set]));
+    }
+    // 本机标注 / 草稿：按题目 id 合并，备份里的同题记录覆盖本地（更完整/更新）
+    const mergeMarkMap = (key, inc) => {
+      if (!inc || typeof inc !== 'object') return;
+      const merged = { ...readQuiz(key, {}) };
+      Object.keys(inc).forEach(id => { merged[id] = inc[id]; });
+      localStorage.setItem(key, JSON.stringify(merged));
+    };
+    mergeMarkMap('kg_quiz_marks', qz.marks);
+    mergeMarkMap('kg_quiz_drafts', qz.drafts);
+    // 备份里的难度已是 1–10 尺度，打上迁移标记避免再次换算
+    localStorage.setItem('kg_quiz_diff_scale10', '1');
+    console.log(`✅ 恢复刷题中心：题目 ${questions.length} 道、分类 ${folders.length} 个`);
+    return true;
+  } catch (e) {
+    console.warn('恢复刷题中心数据失败', e);
+    return false;
+  }
+}
 
 // ============ 导入弹窗 ============
 export function openImportModal() {
@@ -762,6 +870,11 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
     restorePrefixed(meta.localData?.kg_paper);
     restorePrefixed(meta.localData?.kg_text);
 
+    // ============ 6b. 刷题中心（kg_quiz：题目/分类/收藏/掌握度/记录/设置） ============
+    if (selectedModules.includes('kg_quiz')) {
+      applyQuizImportData(meta.localData?.kg_quiz);
+    }
+
     // ============ 7. 兜底 ============
     currentPoints.forEach(p => {
       if (p.contentFormat === undefined) p.contentFormat = String(p.content || '').includes('<') ? 'html' : 'text';
@@ -778,8 +891,8 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
     localStorage.setItem('kg_points', JSON.stringify(currentPoints));
 
     window.__importing = false;
-    toastSuccess('合并成功，文件夹层级已按备份对齐，1 秒后刷新…');
-    setTimeout(() => window.location.reload(), 1000);
+    toastSuccess('合并成功，文件夹层级已按备份对齐，正在刷新…');
+    await flushCardsThenReload(400);
 
   } catch (err) {
     console.error(err);
@@ -805,13 +918,20 @@ async function doImportFile(file, mask) {
       const tasks = data.tasks || data.localData?.kg_tasks || [];
       const chapters = data.chapters || data.localData?.kg_chapters || [];
       const points = data.points || data.localData?.kg_points || [];
+      const quizPack = data.kg_quiz || data.localData?.kg_quiz || null;
 
-      if (tasks.length === 0 && chapters.length === 0 && points.length === 0) {
+      if (!quizPack && tasks.length === 0 && chapters.length === 0 && points.length === 0) {
         toastError('JSON 内未找到有效知识点数据'); return;
       }
+      if (quizPack) applyQuizImportData(quizPack);
 
       // 导入逻辑（按 ID 合并）
-      mergeImportedData(tasks, chapters, points);
+      if (tasks.length > 0 || chapters.length > 0 || points.length > 0) {
+        mergeImportedData(tasks, chapters, points);
+      } else {
+        toastSuccess('已合并刷题中心数据，正在刷新…');
+        await flushCardsThenReload(400);
+      }
     } catch (e) { toastError('JSON 解析失败：' + e.message); }
   }
   else if (ext === 'md' || ext === 'txt') {
@@ -966,7 +1086,7 @@ async function parseMarkdownOrText(text, filename, images = []) {
   }
 
   toastSuccess(`成功导入 ${pointsToAdd.length} 个知识点！${images.length > 0 ? `(包含 ${images.length} 张截图)` : ''}`);
-  setTimeout(() => window.location.reload(), 1000);
+  await flushCardsThenReload(400);
 }
 
 //智能解析 HTML
@@ -1032,8 +1152,8 @@ async function mergeImportedData(tasks, chapters, points) {
     pointTextMap.set(`${owner}::${getPureText(p.content)}`, p);
   });
   points.forEach(p => {
-    // 只有当目标文件夹是确定的（说明它没有冲突，或者本来就是全新文件夹），才去比对里面有没有同名卡片
-    const owner = targetTaskId || targetChapterId || '__none__';
+    // 目标归属要等文件夹决策完才确定；这里先按备份里的归属找同名卡片
+    const owner = p.taskId || p.chapterId || '__none__';
     const key = `${owner}::${getPureText(p.content)}`;
     if (pointTextMap.has(key)) {
       conflicts.points.push({ incoming: p, existing: pointTextMap.get(key), type: 'point' });
@@ -1188,7 +1308,7 @@ async function mergeImportedData(tasks, chapters, points) {
     if (!customNames?.has(p.id) && pure) {
       let counter = 1;
       let candidate = `${finalContent} (${counter})`;
-      while (currentPoints.some(x =>
+      while (existingPoints.some(x =>
         !x.deletedAt &&
         ((x.taskId === finalTaskId) || (x.chapterId === finalTaskId)) &&
         getPureText(x.content) === getPureText(candidate)
@@ -1230,7 +1350,7 @@ async function mergeImportedData(tasks, chapters, points) {
   localStorage.setItem('kg_points', JSON.stringify([...existingPoints, ...newPoints]));
 
   toastSuccess(`成功导入 ${newTasks.length} 个文件夹, ${newChapters.length} 个子文件夹, ${newPoints.length} 张卡片！`);
-  setTimeout(() => window.location.reload(), 1000);
+  await flushCardsThenReload(400);
 }
 
 // ============ 导入重名冲突处理弹窗 ============
@@ -1527,7 +1647,7 @@ export async function restoreLastBackup() {
   if (!ok) return;
   // 恢复前先留一份当前数据快照
   try {
-    const items = ['kg_tasks', 'kg_chapters', 'kg_points', 'kg_custom_outlines', 'kg_inbox', 'kg_settings'];
+    const items = ['kg_tasks', 'kg_chapters', 'kg_points', 'kg_custom_outlines', 'kg_inbox', 'kg_settings', 'kg_quiz_questions', 'kg_quiz_materials', 'kg_quiz_folders', 'kg_quiz_favorites', 'kg_quiz_mastery', 'kg_quiz_records', 'kg_quiz_sessions', 'kg_quiz_settings'];
     const data = {};
     items.forEach(k => { try { data[k] = JSON.parse(localStorage.getItem(k) || '[]'); } catch { data[k] = []; } });
     localStorage.setItem('kg_restore_snapshot', JSON.stringify({ at: new Date().toISOString(), data }));

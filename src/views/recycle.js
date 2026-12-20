@@ -5,7 +5,11 @@ import { confirmBox } from '../ui/confirm.js';
 import { toastSuccess } from '../ui/toast.js';
 
 // 章节层已废弃：历史条目统一按「文件夹」展示
-const TYPE_LABEL = { task: '文件夹', chapter: '文件夹', point: '卡片', pdf: 'PDF', image: '图片', composite: '合成图', attachment: '附件' };
+const TYPE_LABEL = { task: '文件夹', chapter: '文件夹', point: '卡片', pdf: 'PDF', image: '图片', composite: '合成图', attachment: '附件', quiz: '刷题中心' };
+function itemIcon(type, p) {
+  if (type === 'quiz') return ({ fav: '⭐', question: '📝', folder: '📁' }[(p && p.kind)] || '🎯');
+  return type === 'point' ? '📄' : (type === 'pdf' ? '📕' : (type === 'task' || type === 'chapter' ? '📁' : '🖼️'));
+}
 
 let multiMode = false;
 const selected = new Set();
@@ -40,6 +44,8 @@ export function renderRecycle() {
   document.getElementById('page-title').textContent = '回收站';
   document.getElementById('btn-back').classList.add('hidden');
 
+  // 把历史逐题平铺的刷题中心删除项按分类合并成文件夹条目
+  try { store.compactQuizRecycleFolders(); } catch (_) { }
   const bin = store.getRecycleBin();
   if (bin.length === 0) {
     view.appendChild(el('div', { class: 'empty' }, [
@@ -167,7 +173,11 @@ export function renderRecycle() {
           { id: 'name_asc', text: '🔤 名称 (拼音 A-Z)', desc: '拼音升序' },
           { id: 'name_desc', text: '🔤 名称 (拼音 Z-A)', desc: '拼音降序' },
           { id: 'size_desc', text: '📦 大小 (大 → 小)', desc: '字数最多的排前面' },
-          { id: 'size_asc', text: '📦 大小 (小 → 大)', desc: '字数最少的排前面' }
+          { id: 'size_asc', text: '📦 大小 (小 → 大)', desc: '字数最少的排前面' },
+          { id: 'count_desc', text: '🔢 数量 (多 → 少)', desc: '内容/子项数量最多的排前面' },
+          { id: 'count_asc', text: '🔢 数量 (少 → 多)', desc: '内容/子项数量最少的排前面' },
+          { id: 'createdAt_desc', text: '⏱️ 创建时间 (新 → 旧)', desc: '创建时间较新的排前面（无创建时间按删除时间）' },
+          { id: 'createdAt_asc', text: '⏱️ 创建时间 (旧 → 新)', desc: '创建时间较旧的排前面（无创建时间按删除时间）' }
         ];
 
         const scrollWrap = el('div', { style: { maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', paddingRight: '2px' } });
@@ -207,7 +217,7 @@ export function renderRecycle() {
   }
 
   // ===== 分组渲染 =====
-  const groups = { task: [], chapter: [], point: [], pdf: [], image: [], composite: [], attachment: [] };
+  const groups = { quiz: [], task: [], chapter: [], point: [], pdf: [], image: [], composite: [], attachment: [] };
   filtered.forEach(i => { (groups[i.type] || (groups[i.type] = [])).push(i); });
 
   for (const [type, items] of Object.entries(groups)) {
@@ -264,15 +274,33 @@ export function renderRecycle() {
           const sb = (b.payload?.content || '').length + (b.payload?.explanation || '').length;
           return sa - sb;
         }
+        if (recycleSortType === 'count_desc' || recycleSortType === 'count_asc') {
+          const cnt = (it) => {
+            try { return (store.getRecycleChildren(it.id) || []).length; } catch (_) { return 0; }
+          };
+          const n = cnt(a) - cnt(b);
+          return recycleSortType === 'count_desc' ? -n : n;
+        }
+        if (recycleSortType === 'createdAt_desc' || recycleSortType === 'createdAt_asc') {
+          const ts = (it) => {
+            const p = it.payload || {};
+            const raw = p.createdAt || p.date || it.createdAt || it.deletedAt || 0;
+            const t = new Date(raw).getTime();
+            return isNaN(t) ? 0 : t;
+          };
+          const n = ts(a) - ts(b);
+          return recycleSortType === 'createdAt_desc' ? -n : n;
+        }
         return 0;
       });
 
       items.forEach((item, index) => {
         const isExpanded = expandedButtons.has(item.id);
-        const isFolderType = !multiMode && (type === 'task' || type === 'chapter');
+        const p = item.payload || {};
+        // 刷题中心整体删除的分类（kind=folder）也像文件夹一样可展开内容，逐项恢复/彻底删除
+        const isFolderType = !multiMode && (type === 'task' || type === 'chapter' || (type === 'quiz' && p.kind === 'folder'));
         const folderExpanded = isFolderType && expandedFolders.has(item.id);
         const childItems = isFolderType ? store.getRecycleChildren(item.id) : [];
-        const p = item.payload || {};
         const isSelected = selected.has(item.id);
 
         const titleText = (p.name || p.content || p.id || '未命名').replace(/<[^>]+>/g, '').substring(0, 30);
@@ -307,7 +335,7 @@ export function renderRecycle() {
               checked: isSelected,
               style: { margin: 0, pointerEvents: 'none' },
               readOnly: true
-            }) : el('span', { text: type === 'point' ? '📄' : (type === 'pdf' ? '📕' : (type === 'task' ? '📁' : '🖼️')), style: { fontSize: '14px', opacity: '0.6' } }),
+            }) : el('span', { text: itemIcon(type, p), title: type === 'quiz' ? ({ fav: '收藏', question: '题目', folder: '分类' }[p.kind] || '刷题中心') : null, style: { fontSize: '14px', opacity: '0.6' } }),
             el('span', { text: titleText, style: { fontSize: '13px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } })
           ]),
 
@@ -315,7 +343,7 @@ export function renderRecycle() {
           !multiMode ? el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexShrink: '1', minWidth: '0', marginLeft: '10px', justifyContent: 'flex-end' } }, [
             el('span', { text: `余 ${diffDays} 天`, style: { fontSize: '11px', color: 'var(--text-2)', marginRight: '4px', flexShrink: '0' } }),
 
-            (type === 'task' || type === 'chapter') ? el('button', {
+            isFolderType ? el('button', {
               class: 'btn btn-sm btn-ghost',
               text: `${folderExpanded ? '▾' : '▸'} 内容(${childItems.length})`,
               style: { padding: '0 6px', height: '20px', minHeight: '20px', fontSize: '11px', color: 'var(--primary-dark)', flexShrink: '0' },
@@ -371,6 +399,8 @@ export function renderRecycle() {
             childBox.appendChild(el('div', { text: '里面没有可恢复的内容', style: { fontSize: '12px', color: 'var(--text-2)', padding: '4px 0' } }));
           } else {
             const picked = getChildSet(item.id);
+            const validKeys = new Set(childItems.map(childKey));
+            for (const k of [...picked]) if (!validKeys.has(k)) picked.delete(k); // 已恢复/删除的子项不带残留勾选
             const miniBtn = (text, cls, color, bg, onClick) => el('button', {
               class: 'btn btn-sm ' + cls, text,
               style: { height: '20px', minHeight: '20px', padding: '0 6px', fontSize: '11px', borderRadius: '4px', border: 'none', background: bg, color },
@@ -413,8 +443,8 @@ export function renderRecycle() {
             childItems.forEach(ch => {
               const key = childKey(ch);
               const isPicked = picked.has(key);
-              const chIcon = ch.kind === 'point' ? '📄' : (ch.kind === 'pdf' ? '📕' : '📁');
-              const chKindLabel = ch.kind === 'point' ? '卡片' : (ch.kind === 'pdf' ? 'PDF' : '文件夹');
+              const chIcon = ch.kind === 'point' ? '📄' : (ch.kind === 'pdf' ? '📕' : (ch.kind === 'quizQuestion' ? '📝' : '📁'));
+              const chKindLabel = ch.kind === 'point' ? '卡片' : (ch.kind === 'pdf' ? 'PDF' : (ch.kind === 'quizQuestion' ? '题目' : (ch.kind === 'quizFolder' ? '分类' : '文件夹')));
               childBox.appendChild(el('div', {
                 style: {
                   display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 0',

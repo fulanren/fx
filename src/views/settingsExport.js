@@ -458,7 +458,7 @@ export function openExportModal(defaultTaskId = null, defaultChapterId = null) {
     MODULES.forEach(m => {
       const cb = moduleCheckboxes[m.key];
       if (!cb) return;
-      if (!isZip && (m.key === 'images' || m.key === 'pdfs' || m.key === 'kg_settings' || m.key === 'kg_inbox' || m.key === 'kg_folder_pdfs' || m.key === 'kg_custom_outlines')) {
+      if (!isZip && ((m.key === 'kg_quiz' && currentFormat !== 'json') || m.key === 'images' || m.key === 'pdfs' || m.key === 'kg_settings' || m.key === 'kg_inbox' || m.key === 'kg_folder_pdfs' || m.key === 'kg_custom_outlines')) {
         cb.disabled = true;
         cb.checked = false;
         selectedModules.delete(m.key);
@@ -1802,9 +1802,39 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     else if (exportChapters.length === 1) fileNamePrefix = exportChapters[0].name;
     else if (exportTasks.length === 1) fileNamePrefix = exportTasks[0].name;
 
+    // 刷题中心数据（题目/分类/收藏/掌握度/记录/设置 + 本机标注/草稿/搜索历史/题型等）打包为一个模块
+    const collectQuizData = () => {
+      const readQuiz = (k, fb) => {
+        try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? fb : v; }
+        catch (_) { return fb; }
+      };
+      return {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        questions: readQuiz('kg_quiz_questions', []),
+        materials: readQuiz('kg_quiz_materials', []), // 共享材料：一份材料可被多道题引用
+        folders: readQuiz('kg_quiz_folders', []),
+        favorites: readQuiz('kg_quiz_favorites', []),
+        favoriteAt: readQuiz('kg_quiz_favorite_at', {}), // 收藏时间
+        mastery: readQuiz('kg_quiz_mastery', {}),
+        records: readQuiz('kg_quiz_records', []),
+        sessions: readQuiz('kg_quiz_sessions', []),
+        settings: readQuiz('kg_quiz_settings', {}),
+        progress: readQuiz('kg_quiz_progress', null),   // 未完成练习的进度
+        wrongOrganizedAt: readQuiz('kg_quiz_wrong_organized_at', null), // 上次整理错题时间
+        types: readQuiz('kg_quiz_types', []),           // 自定义题型
+        typeOrder: readQuiz('kg_quiz_type_order', []),  // 题型显示顺序
+        batchFieldOrder: readQuiz('kg_quiz_batch_field_order', []), // 批量录入纳入字段顺序
+        searchHistory: readQuiz('kg_quiz_search_history', []), // 搜索历史词
+        marks: readQuiz('kg_quiz_marks', {}),           // 本机标注（含笔迹）
+        drafts: readQuiz('kg_quiz_drafts', {}),         // 本机草稿
+      };
+    };
+
     // ================= 1. JSON =================
     if (exportType === 'json') {
       const data = { tasks: exportTasks, chapters: exportChapters, points: exportPoints };
+      if (keysToExport.includes('kg_quiz')) data.kg_quiz = collectQuizData();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
       downloadBlob(blob, `资料复习数据_${new Date().toISOString().slice(0, 10)}.json`);
       return;
@@ -2209,6 +2239,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     }
 
     if (keysToExport.includes('kg_inbox')) localData.kg_inbox = JSON.parse(localStorage.getItem('kg_inbox') || '[]');
+    if (keysToExport.includes('kg_quiz')) localData.kg_quiz = collectQuizData();
     if (keysToExport.includes('kg_settings')) localData.kg_settings = JSON.parse(localStorage.getItem('kg_settings') || '{}');
     // 胶带 / 纸张 / 文字对象（都按 imageId 存在 localStorage，键名 kg_tape_{id} 等）
     const collectPrefixed = (prefix) => {

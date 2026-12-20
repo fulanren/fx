@@ -337,7 +337,8 @@ function buildOverlay() {
 }
 
 function positionOverlay() {
-  if (!selected || !overlay || !document.contains(selected)) return;
+  if (!selected || !overlay) return;
+  if (!document.contains(selected)) { deselect(); return; }
   const r = selected.getBoundingClientRect();
   overlay.style.left = r.left + 'px';
   overlay.style.top = r.top + 'px';
@@ -589,6 +590,8 @@ export function enableImageWidgets() {
   const dirty = new Set();
   let raf = 0;
   const mo = new MutationObserver(muts => {
+    // 选中的图片被移除/重绘替换后，收起控制浮层，避免浮层停在旧位置
+    if (selected && !document.contains(selected)) { try { deselect(); } catch (_) { } }
     for (const m of muts) {
       const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
       const ed = t && t.closest && t.closest('.rich-text-editor');

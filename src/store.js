@@ -313,6 +313,49 @@ export function pushRecycle(type, obj) {
   });
   write(K.recycle, bin);
 }
+// 迁移：把回收站里「逐题平铺、但同属一个分类」的刷题中心题目条目合并成一个文件夹条目，
+// 这样整体预览/回收站里显示成「整个文件夹」而不是几十道题逐条铺开。带 question 快照，可整体恢复。
+export function compactQuizRecycleFolders() {
+  const bin = read(K.recycle);
+  const byFolder = new Map();
+  bin.forEach(it => {
+    const p = it && it.payload;
+    if (!it || it.type !== 'quiz' || !p || p.kind !== 'question' || !p.folderName) return;
+    if (!byFolder.has(p.folderName)) byFolder.set(p.folderName, []);
+    byFolder.get(p.folderName).push(it);
+  });
+  const collapsed = new Set();
+  const need = [];
+  byFolder.forEach(items => {
+    if (items.length < 2) return; // 单题不强行合并
+    const first = items[0].payload;
+    const questions = items.map(it => {
+      const p = it.payload;
+      return {
+        id: p.questionId || (p.question && p.question.id),
+        folderId: p.question && p.question.folderId,
+        folderName: p.folderName,
+        question: p.question,
+        favorite: p.favorite, favoriteAt: p.favoriteAt, mastery: p.mastery, records: p.records,
+      };
+    }).filter(sv => sv.id && sv.question);
+    if (!questions.length) return;
+    items.forEach(it => collapsed.add(it.id));
+    need.push({
+      id: uuid(), type: 'quiz',
+      payload: {
+        kind: 'folder', name: first.folderName, deletedWithQuestions: true,
+        folders: [], questions, folderName: first.folderName,
+      },
+      deletedAt: items[items.length - 1].deletedAt,
+      expireAt: items[items.length - 1].expireAt,
+    });
+  });
+  if (!collapsed.size) return 0;
+  const next = bin.filter(it => !collapsed.has(it.id)).concat(need);
+  write(K.recycle, next);
+  return need.length;
+}
 export function getRecycleBin() {
   const bin = read(K.recycle);
   const pointsData = read(K.points);
@@ -516,6 +559,106 @@ export function restoreRecycle(id) {
     }
   }
 
+  // 7. 恢复刷题中心条目（收藏 / 题目 / 分类）
+  else if (item.type === 'quiz') {
+    const kind = data.kind;
+    if (kind === 'fav') {
+      const ids = read('kg_quiz_favorites', []);
+      if (data.questionId && !ids.includes(data.questionId)) {
+        ids.push(data.questionId);
+        write('kg_quiz_favorites', ids);
+      }
+      if (data.questionId && data.favoriteAt) {
+        const fm = read('kg_quiz_favorite_at', {});
+        if (!fm[data.questionId]) { fm[data.questionId] = data.favoriteAt; write('kg_quiz_favorite_at', fm); }
+      }
+    } else if (kind === 'question') {
+      if (data.question && data.question.id) {
+        const qs = read('kg_quiz_questions', []);
+        if (!qs.some(q => q.id === data.question.id)) {
+          qs.push(data.question);
+          write('kg_quiz_questions', qs);
+        }
+        if (data.favorite) {
+          const ids = read('kg_quiz_favorites', []);
+          if (!ids.includes(data.question.id)) {
+            ids.push(data.question.id);
+            write('kg_quiz_favorites', ids);
+          }
+          if (data.favoriteAt) {
+            const fm = read('kg_quiz_favorite_at', {});
+            if (!fm[data.question.id]) { fm[data.question.id] = data.favoriteAt; write('kg_quiz_favorite_at', fm); }
+          }
+        }
+        if (data.mastery) {
+          const m = read('kg_quiz_mastery', {});
+          if (!m[data.question.id]) { m[data.question.id] = data.mastery; write('kg_quiz_mastery', m); }
+        }
+        if (Array.isArray(data.records) && data.records.length) {
+          const recs = read('kg_quiz_records', []);
+          const has = new Set(recs.map(r => r.id));
+          let dirty = false;
+          data.records.forEach(r => { if (r && r.id && !has.has(r.id)) { recs.push(r); dirty = true; } });
+          if (dirty) {
+            recs.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+            write('kg_quiz_records', recs);
+          }
+        }
+      }
+    } else if (kind === 'folder') {
+      const folders = read('kg_quiz_folders', []);
+      const existing = new Set(folders.map(f => f.id));
+      const addFolders = (data.folders || []).filter(f => f && f.id && !existing.has(f.id));
+      if (addFolders.length) {
+        addFolders.forEach(f => existing.add(f.id));
+        addFolders.forEach(f => { if (f.parentId && !existing.has(f.parentId)) f.parentId = null; });
+        write('kg_quiz_folders', folders.concat(addFolders));
+      }
+      if (Array.isArray(data.questions) && data.questions.length) {
+        const qs = read('kg_quiz_questions', []);
+        let dirty = false;
+        data.questions.forEach(sv => {
+          if (!sv || !sv.id) return;
+          let q = qs.find(x => x.id === sv.id);
+          // 题目随文件夹一起被删除：恢复时把题目本体、收藏、掌握度、作答记录一起还原
+          if (!q && data.deletedWithQuestions && sv.question && sv.question.id) {
+            q = JSON.parse(JSON.stringify(sv.question));
+            qs.push(q);
+            dirty = true;
+            if (sv.favorite) {
+              const ids = read('kg_quiz_favorites', []);
+              if (!ids.includes(sv.id)) { ids.push(sv.id); write('kg_quiz_favorites', ids); }
+              if (sv.favoriteAt) {
+                const fm = read('kg_quiz_favorite_at', {});
+                if (!fm[sv.id]) { fm[sv.id] = sv.favoriteAt; write('kg_quiz_favorite_at', fm); }
+              }
+            }
+            if (sv.mastery) {
+              const m = read('kg_quiz_mastery', {});
+              if (!m[sv.id]) { m[sv.id] = sv.mastery; write('kg_quiz_mastery', m); }
+            }
+            if (Array.isArray(sv.records) && sv.records.length) {
+              const recs = read('kg_quiz_records', []);
+              const has = new Set(recs.map(r => r.id));
+              let rd = false;
+              sv.records.forEach(r => { if (r && r.id && !has.has(r.id)) { recs.push(r); rd = true; } });
+              if (rd) {
+                recs.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+                write('kg_quiz_records', recs);
+              }
+            }
+          }
+          if (q && !q.folderId) {
+            q.folderId = sv.folderId;
+            if (sv.folderName) q.folderName = sv.folderName;
+            dirty = true;
+          }
+        });
+        if (dirty) write('kg_quiz_questions', qs);
+      }
+    }
+  }
+
   // 从回收站移除
   bin.splice(index, 1);
   write(K.recycle, bin);
@@ -653,6 +796,23 @@ export function getRecycleChildren(recycleItemId) {
     const points = read(K.points);
     points.filter(p => p.deletedAt && (p.chapterId === data.id || p.taskId === data.id))
       .forEach(p => push('point', p));
+  } else if (item.type === 'quiz' && data.kind === 'folder') {
+    // 刷题中心整体删除的分类：条目本身就是顶层分类，内容列出被删的子分类 + 受影响的题目（已移到未分类）
+    const folders = Array.isArray(data.folders) ? data.folders : [];
+    const ids = new Set(folders.filter(f => f && f.id).map(f => f.id));
+    folders.forEach(f => {
+      if (!f || !f.id) return;
+      if (!f.parentId || !ids.has(f.parentId)) return; // 顶层（父级未被一起删）即条目本身，不重复列
+      push('quizFolder', { id: f.id, name: f.name || '未命名分类' });
+    });
+    const qs = read('kg_quiz_questions');
+    (Array.isArray(data.questions) ? data.questions : []).forEach(sv => {
+      if (!sv || !sv.id) return;
+      const q = qs.find(x => x && x.id === sv.id);
+      const stemSrc = q || (data.deletedWithQuestions && sv.question) || null;
+      const stem = stemSrc ? String(stemSrc.stem || stemSrc.content || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+      push('quizQuestion', { id: sv.id, name: stem ? stem.slice(0, 40) : '（题目暂不在题库）' });
+    });
   }
   return result;
 }
@@ -732,6 +892,101 @@ export function restoreRecycleChild(recycleItemId, kind, childId) {
     write(K.folderPdfs, list);
     return true;
   }
+
+  // 刷题中心分类回收站：恢复子分类（连同其子孙）或恢复某道题目的分类归属
+  if (kind === 'quizFolder' || kind === 'quizQuestion') {
+    if (item.type !== 'quiz' || item.payload.kind !== 'folder') return false;
+    const data = item.payload;
+    const snapFolders = Array.isArray(data.folders) ? data.folders : [];
+    const snapQuestions = Array.isArray(data.questions) ? data.questions : [];
+    const liveFolders = read('kg_quiz_folders', []);
+    const liveIds = new Set(liveFolders.map(f => f && f.id));
+
+    const family = new Set();
+    if (kind === 'quizFolder') {
+      if (!snapFolders.some(f => f && f.id === childId)) return false;
+      family.add(childId);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        snapFolders.forEach(f => {
+          if (f && f.parentId && family.has(f.parentId) && f.id && !family.has(f.id)) { family.add(f.id); grew = true; }
+        });
+      }
+    } else {
+      const sv = snapQuestions.find(x => x && x.id === childId);
+      if (!sv) return false;
+      // 原分类还在回收站时，只把该分类节点恢复出来（父级仍不在则升为顶层），避免题目挂到看不见的分类
+      if (sv.folderId && !liveIds.has(sv.folderId) && snapFolders.some(f => f && f.id === sv.folderId)) family.add(sv.folderId);
+    }
+
+    let folderRestored = false;
+    if (family.size) {
+      const add = snapFolders.filter(f => f && family.has(f.id) && !liveIds.has(f.id));
+      if (add.length) {
+        add.forEach(f => liveIds.add(f.id));
+        add.forEach(f => {
+          const copy = { ...f };
+          if (copy.parentId && !liveIds.has(copy.parentId)) copy.parentId = null;
+          liveFolders.push(copy);
+        });
+        write('kg_quiz_folders', liveFolders);
+        folderRestored = true;
+      }
+    }
+
+    const qs = read('kg_quiz_questions', []);
+    let qChanged = false;
+    const restoredQ = new Set();
+    snapQuestions.forEach(sv => {
+      if (!sv || !sv.id) return;
+      const hit = kind === 'quizQuestion' ? sv.id === childId : (sv.folderId && family.has(sv.folderId));
+      if (!hit) return;
+      let q = qs.find(x => x && x.id === sv.id);
+      // 题目随文件夹一起被删除：单独恢复该题时把题目本体也还原
+      if (!q && data.deletedWithQuestions && sv.question && sv.question.id) {
+        q = JSON.parse(JSON.stringify(sv.question));
+        qs.push(q);
+        qChanged = true;
+        if (sv.favorite) {
+          const ids = read('kg_quiz_favorites', []);
+          if (!ids.includes(sv.id)) { ids.push(sv.id); write('kg_quiz_favorites', ids); }
+          if (sv.favoriteAt) {
+            const fm = read('kg_quiz_favorite_at', {});
+            if (!fm[sv.id]) { fm[sv.id] = sv.favoriteAt; write('kg_quiz_favorite_at', fm); }
+          }
+        }
+        if (sv.mastery) {
+          const m = read('kg_quiz_mastery', {});
+          if (!m[sv.id]) { m[sv.id] = sv.mastery; write('kg_quiz_mastery', m); }
+        }
+        if (Array.isArray(sv.records) && sv.records.length) {
+          const recs = read('kg_quiz_records', []);
+          const has = new Set(recs.map(r => r.id));
+          let rd = false;
+          sv.records.forEach(r => { if (r && r.id && !has.has(r.id)) { recs.push(r); rd = true; } });
+          if (rd) write('kg_quiz_records', recs);
+        }
+      }
+      if (q && !q.folderId && sv.folderId && liveIds.has(sv.folderId)) {
+        q.folderId = sv.folderId;
+        const nf = liveFolders.find(f => f.id === sv.folderId);
+        q.folderName = sv.folderName || (nf && nf.name) || '';
+        qChanged = true;
+        restoredQ.add(sv.id);
+      } else if (q && q.folderId) {
+        restoredQ.add(sv.id); // 题目已被移到其它分类，这条归属快照作废
+      }
+    });
+    if (qChanged) write('kg_quiz_questions', qs);
+    if (!folderRestored && !restoredQ.size) return false;
+
+    data.folders = snapFolders.filter(f => !f || !family.has(f.id));
+    data.questions = snapQuestions.filter(sv => !sv || !restoredQ.has(sv.id));
+    const empty = (!data.folders || data.folders.length === 0) && (!data.questions || data.questions.length === 0);
+    write(K.recycle, empty ? bin.filter(x => x.id !== recycleItemId) : bin);
+    return true;
+  }
   return false;
 }
 
@@ -740,6 +995,35 @@ export function purgeRecycleChild(recycleItemId, kind, childId) {
   const bin = read(K.recycle);
   const item = bin.find(x => x.id === recycleItemId);
   if (!item || !item.payload) return false;
+
+  // 刷题中心分类回收站：彻底删除某个子分类（连同其子孙）或某道题目的归属快照。
+  // 题目/分类当时已移出回收站流程（题目仍在未分类、分类已删），这里只清快照，不动题库里的题目。
+  if (kind === 'quizFolder' || kind === 'quizQuestion') {
+    if (item.type !== 'quiz' || item.payload.kind !== 'folder') return false;
+    const data = item.payload;
+    const folders = Array.isArray(data.folders) ? data.folders : [];
+    const questions = Array.isArray(data.questions) ? data.questions : [];
+    if (kind === 'quizQuestion') {
+      const nextQ = questions.filter(sv => !sv || sv.id !== childId);
+      if (nextQ.length === questions.length) return false;
+      data.questions = nextQ;
+    } else {
+      if (!folders.some(f => f && f.id === childId)) return false;
+      const family = new Set([childId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        folders.forEach(f => {
+          if (f && f.parentId && family.has(f.parentId) && f.id && !family.has(f.id)) { family.add(f.id); grew = true; }
+        });
+      }
+      data.folders = folders.filter(f => !f || !family.has(f.id));
+      data.questions = questions.filter(sv => !sv || !family.has(sv.folderId));
+    }
+    const empty = (!data.folders || data.folders.length === 0) && (!data.questions || data.questions.length === 0);
+    write(K.recycle, empty ? bin.filter(x => x.id !== recycleItemId) : bin);
+    return true;
+  }
 
   let doomed = [];
   if (kind === 'task') {
