@@ -1356,9 +1356,12 @@ export function getPoint(id) {
 export function createPoint(patch) {
   const list = read(K.points);
 
-  // 先确定当前归属，再统计同级未删除卡片以确定排序
+  // 先确定当前归属。新建卡片必须排在同文件夹所有卡片之后：
+  // 不能用「卡片数量」当 order——大纲收编的卡片常带较大的历史 order（导入/拖拽后），
+  // 数量会小于已有最大 order，导致新卡片被排到大纲第一节前面。
   const currentTaskId = patch.taskId || patch.chapterId || null;
-  const orderCount = list.filter(x => (x.taskId === currentTaskId || x.chapterId === currentTaskId) && !x.deletedAt).length;
+  const siblings = list.filter(x => (x.taskId === currentTaskId || x.chapterId === currentTaskId) && !x.deletedAt);
+  const newOrder = siblings.reduce((max, x) => Math.max(max, Number(x.order) || 0), -1) + 1;
 
   const p = {
     id: uuid(),
@@ -1380,8 +1383,8 @@ export function createPoint(patch) {
     reviewHistory: [],
     isErrorProne: patch.isErrorProne || false,
 
-    // 这里使用刚才算好的 orderCount
-    order: orderCount,
+    // 排在同文件夹末尾，不会插到大纲前面
+    order: newOrder,
     createdAt: now(),
     updatedAt: now(),
   };

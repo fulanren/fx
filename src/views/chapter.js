@@ -2343,6 +2343,16 @@ export async function renderFolderDetail({ params, query }) {
         return allIds.size;
       };
 
+      // 批量模式：本大纲（含子大纲）内实际渲染的卡片 ID，供「全选/全不选」只作用于本组
+      const outlineCardIds = new Set();
+      const collectOutlineCards = (o) => {
+        const m = outlineMeta[o.id];
+        if (m && m.matchedCards) m.matchedCards.forEach(c => outlineCardIds.add(c.id));
+        customOutlines.filter(child => (child.parentId || child.parentOutlineId) === o.id).forEach(collectOutlineCards);
+      };
+      collectOutlineCards(outline);
+      const outlineAllSelected = outlineCardIds.size > 0 && [...outlineCardIds].every(id => ptSelected.has(id));
+
       // 表头
       outlineBox.appendChild(el('div', {
         style: { display: 'flex', alignItems: 'center', padding: '2px 8px', paddingLeft: (3 + depth * 3) + 'px', background: 'rgba(255, 209, 102, 0.15)', cursor: 'pointer', fontWeight: 'bold', color: '#B8860B', fontSize: '12px', justifyContent: 'space-between', boxSizing: 'border-box', width: '100%' },
@@ -2364,10 +2374,23 @@ export async function renderFolderDetail({ params, query }) {
           el('span', { text: boxCollapsed ? '▸' : '▾', style: { fontSize: '10px', color: '#B8860B' } }),
           el('span', { text: outline.text })
         ]),
-        el('span', {
-          text: `包含 ${getTotalCardCount(outline)} 张卡片`, // 这里换成了递归统计
-          style: { fontSize: '10px', background: 'rgba(255, 255, 255, 0.6)', color: '#B8860B', padding: '0px 5px', borderRadius: '10px', fontWeight: 'normal' }
-        })
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '5px' } }, [
+          ptMulti ? el('button', {
+            class: 'btn btn-sm btn-ghost',
+            text: outlineAllSelected ? '全不选' : '全选',
+            title: outlineAllSelected ? '取消本大纲内所有卡片的选中（含子大纲）' : '选中本大纲内所有卡片（含子大纲）',
+            style: { height: '18px', minHeight: '18px', padding: '0 6px', fontSize: '10px', borderRadius: '6px', lineHeight: '1' },
+            onClick: (e) => {
+              e.stopPropagation(); // 不要触发表头的收起/展开
+              outlineCardIds.forEach(id => { if (outlineAllSelected) ptSelected.delete(id); else ptSelected.add(id); });
+              renderFolderDetail({ params, query });
+            }
+          }) : null,
+          el('span', {
+            text: `包含 ${getTotalCardCount(outline)} 张卡片`, // 这里换成了递归统计
+            style: { fontSize: '10px', background: 'rgba(255, 255, 255, 0.6)', color: '#B8860B', padding: '0px 5px', borderRadius: '10px', fontWeight: 'normal' }
+          })
+        ])
       ]));
 
       if (!boxCollapsed) {
