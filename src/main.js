@@ -17,7 +17,7 @@ import { initEmojiReplacer } from './utils/emojiReplacer.js';
 import { ensurePdfJs } from './utils/deps.js';
 import { dbPut } from './db.js';
 import { uuid } from './utils/id.js';
-import { loadToolPrefs } from './utils/floatPanel.js';
+import { loadToolPrefs, FAB_TOOL_STYLE, FAB_TOOL_IDS } from './utils/floatPanel.js';
 
 let hasShownGlobalError = false;
 window.addEventListener('error', (e) => {
@@ -177,18 +177,29 @@ async function boot() {
     function renderTopbarTools() {
       topbarActions.querySelectorAll('.topbar-tool-btn').forEach(el => el.remove());
 
-      prefs.forEach(id => {
+      // 与右下角悬浮球同款的 6 个彩色按钮排在顶栏最前面，其余快捷按钮保持原顺序在后
+      const orderedPrefs = [
+        ...FAB_TOOL_IDS.filter(id => prefs.includes(id)),
+        ...prefs.filter(id => !FAB_TOOL_IDS.includes(id))
+      ];
+      orderedPrefs.forEach(id => {
         const tool = ALL_TOOLS.find(t => t.id === id);
         if (!tool) return;
 
+        // 与右下角同功能的 6 个按钮：顶栏也用右下角同款彩色圆形 SVG 图标
+        const fabStyle = FAB_TOOL_STYLE[id];
         const btn = el('button', {
-          class: 'btn btn-sm btn-ghost topbar-tool-btn',
+          class: 'btn btn-sm btn-ghost topbar-tool-btn' + (fabStyle ? ' topbar-fab-icon' : ''),
           style: {
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             padding: '0', marginRight: '4px', width: '36px', height: '36px',
-            borderRadius: '8px', background: 'rgba(142, 202, 230, 0.12)', position: 'relative'
+            borderRadius: fabStyle ? '50%' : '8px',
+            background: fabStyle ? fabStyle.bg : 'rgba(142, 202, 230, 0.12)',
+            color: fabStyle ? fabStyle.color : '',
+            position: 'relative'
           },
-          text: tool.id === 'theme' ? themeIcon() : tool.icon,
+          text: fabStyle ? '' : (tool.id === 'theme' ? themeIcon() : tool.icon),
+          innerHTML: fabStyle ? `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">${fabStyle.svg}</svg>` : undefined,
           title: tool.title,
           onClick: (e) => {
             e.stopPropagation();

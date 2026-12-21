@@ -3223,14 +3223,19 @@ export function renderEditPoint({ params, query }) {
         });
         if (!ok) return;
         try {
-          // 删除后就查不到卡片归属了：先记下所在文件夹，回退时才能留在原地
+          // 删除后退出编辑卡片页，回到进入时所在的文件夹（不跳到别的章节）。
+          // 删除前先记下回退文件夹：优先进入编辑页时带的文件夹，其次卡片自身归属。
           const _p = store.getPoint(entityId);
-          const backFolderId = _p ? (_p.taskId || _p.chapterId || null) : null;
+          const entryFolderId = (query && (query.taskId || query.chapterId)) || currentTaskId || null;
+          const backFolderId = entryFolderId || (_p ? (_p.taskId || _p.chapterId || null) : null);
           store.deletePoint(entityId);
           clearDraft('point', entityId);
           localStorage.removeItem(`kg_history_${entityId}`);
           draftRejected = true;
           isDraftResolved = true;
+          // 从列表卡片点「编辑」进来时记过滚动位置，删除返回后要停在该卡片原来的位置。
+          // 这里只打标记，真正恢复在 renderFolderDetail 末尾统一做（列表重建完成后）。
+          try { if (backFolderId) sessionStorage.setItem('kg_folder_scroll_restore_' + backFolderId, '1'); } catch (e) { }
           toastSuccess('已删除，进入回收站');
           goBack(backFolderId);
         } catch (err) {

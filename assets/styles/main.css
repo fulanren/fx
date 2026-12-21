@@ -311,6 +311,12 @@ body {
   margin: 0 2px !important;
 }
 
+/* 与右下角同款的彩色实心圆按钮：缩小到与同行普通图标视觉一致 */
+.topbar-tool-btn.topbar-fab-icon {
+  height: 28px !important;
+  width: 28px !important;
+}
+
 /* ================= 基础 UI 组件 ================= */
 .card {
   background: var(--card);

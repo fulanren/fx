@@ -421,7 +421,7 @@ export function renderSettings() {
   view.appendChild(el('div', { class: 'section' }, [
     el('div', { class: 'section-head' }, [el('span', { text: '🧩 自定义顶栏快捷按钮' })]),
     el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' } }, [
-      el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选需要的按钮，保存后生效（默认全部勾选）。右下角悬浮球（导入 PDF、刷题中心、查看/插入大纲、批量新建、新建文件夹、新建卡片）始终常驻显示。' }),
+      el('div', { style: { fontSize: '13px', color: 'var(--text-2)', marginBottom: '12px' }, text: '勾选需要的按钮，保存后生效（「资源总览」默认收起，其余默认勾选）。右下角悬浮球（导入 PDF、刷题中心、查看/插入大纲、批量新建、新建文件夹、新建卡片）始终常驻显示；顶栏里这几个同功能按钮与悬浮球用同一款彩色圆形图标。' }),
 
       (() => {
         // 顶栏快捷按钮配置（悬浮球按钮常驻显示，但也可以勾选放到顶栏）

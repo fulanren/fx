@@ -342,7 +342,18 @@ export function pointCard(p, folderId, allPtsCache = null) {
     }),
 
     // 编辑按钮
-    el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => { e.stopPropagation(); navigate(`#/edit-point/${p.id}`); } }),
+    el('button', { class: 'btn btn-sm btn-ghost', text: '✏️ 编辑', style: { padding: '0 6px', minHeight: '22px', height: '22px', fontSize: '12px' }, onClick: (e) => {
+      e.stopPropagation();
+      // 把「用户当前正在浏览的文件夹」带进编辑页：删除后回到这里，
+      // 即使这张卡实际归属别的章节（如大纲里引用了第二章的卡片）也不会跳错章。
+      const fromFolder = folderId || p.taskId || p.chapterId || '';
+      // 记住离开时列表的滚动位置：删除后返回要停在这张卡片原来所在的位置，不跳回顶部。
+      try {
+        const v = document.getElementById('view');
+        if (v && fromFolder) sessionStorage.setItem('kg_folder_scroll_' + fromFolder, String(v.scrollTop || 0));
+      } catch (err) { }
+      navigate(`#/edit-point/${p.id}${fromFolder ? `?taskId=${encodeURIComponent(fromFolder)}` : ''}`);
+    } }),
 
     // 删除按钮
     el('button', {

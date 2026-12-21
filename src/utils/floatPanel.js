@@ -270,6 +270,17 @@ export function refreshFloatingPanels() { schedule(); }
 // 它们同时也可以被勾选为顶栏快捷按钮（设置 → 自定义顶栏快捷按钮）。
 export const FAB_TOOL_IDS = ['fabImport', 'fabQuiz', 'fabOutline', 'fabBatch', 'fabFolder', 'fabCard'];
 
+// 悬浮球 6 个按钮的「同款外观」：顶栏里出现同功能按钮时复用这份配置，保证两处图标/配色一致。
+// svg 为 viewBox 24 的路径内容（不含外层 svg 标签），bg/color 为浅底+深色的清新配色。
+export const FAB_TOOL_STYLE = {
+  fabImport: { bg: '#CDEFF7', color: '#0B6E7F', svg: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>' },
+  fabQuiz: { bg: '#FFD8A8', color: '#9C4F00', svg: '<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor"></circle>' },
+  fabOutline: { bg: '#E6D3FF', color: '#6B46C1', svg: '<line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line>' },
+  fabBatch: { bg: '#B5E48C', color: '#1F4E31', svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line>' },
+  fabFolder: { bg: '#FFD166', color: '#2B2D42', svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>' },
+  fabCard: { bg: 'var(--primary)', color: '#fff', svg: '<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>' }
+};
+
 function readToolPrefsRaw() {
   try {
     const raw = localStorage.getItem('kg_topbar_prefs');
@@ -292,7 +303,8 @@ function readToolPrefsRaw() {
 export function loadToolPrefs() {
   let prefs = readToolPrefsRaw();
   if (prefs === null) {
-    prefs = ['home', 'resources', 'trash', 'help', 'settings', ...FAB_TOOL_IDS];
+    // 「资源总览」默认收起：移出顶栏默认项（用户可在设置里自行重新勾选）
+    prefs = ['home', 'trash', 'help', 'settings', ...FAB_TOOL_IDS];
     try {
       localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
       localStorage.setItem('kg_fab_to_topbar_v1', '1');
@@ -310,6 +322,12 @@ export function loadToolPrefs() {
       FAB_TOOL_IDS.forEach(id => { if (!prefs.includes(id)) prefs.push(id); });
       localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
       localStorage.setItem('kg_fab_to_topbar_v2', '1');
+    }
+    // 一次性迁移：把「资源总览」默认收起（只在首次升级时移除，之后用户可自主重新勾选）
+    if (localStorage.getItem('kg_topbar_resources_off') !== '1') {
+      prefs = prefs.filter(id => id !== 'resources');
+      localStorage.setItem('kg_topbar_prefs', JSON.stringify(prefs));
+      localStorage.setItem('kg_topbar_resources_off', '1');
     }
   } catch (e) { }
   return prefs;

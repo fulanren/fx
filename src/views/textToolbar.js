@@ -841,6 +841,42 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
     document.execCommand('styleWithCSS', false, true);
 
+    // 应用彩色划线前，先清掉选区里已有的旧线条，避免黑色旧下划线与红色新线叠加。
+    // 只清线条类属性，保留文字颜色/背景高亮；<u> 的 UA 下划线必须显式置 none。
+    const clearExistingLineDecorations = () => {
+      if (sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const editor = tgt;
+      const LINE_PROPS = [
+        'text-decoration', 'text-decoration-line', 'text-decoration-color',
+        'text-decoration-style', 'text-decoration-thickness',
+        'border-bottom', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+        'text-emphasis', 'text-emphasis-color'
+      ];
+      const nodes = [];
+      const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+      let tn;
+      while ((tn = walker.nextNode())) {
+        try { if (range.intersectsNode(tn)) nodes.push(tn); } catch (e) { }
+      }
+      if (!nodes.length && range.commonAncestorContainer.nodeType === Node.TEXT_NODE) {
+        nodes.push(range.commonAncestorContainer);
+      }
+      const touched = new Set();
+      nodes.forEach(textNode => {
+        let n = textNode.parentNode;
+        while (n && n !== editor && editor.contains(n)) {
+          if (n.nodeType === Node.ELEMENT_NODE && !touched.has(n)) {
+            touched.add(n);
+            LINE_PROPS.forEach(p => n.style.removeProperty(p));
+            // <u> / <ins> 的下划线来自 UA 样式表，removeProperty 清不掉，必须显式覆盖
+            if (n.tagName === 'U' || n.tagName === 'INS') n.style.setProperty('text-decoration', 'none');
+          }
+          n = n.parentNode;
+        }
+      });
+    };
+
     // 提取自定义包裹的通用函数，彻底解决换行问题
     const insertCustomSpan = (styleStr) => {
       if (sel.isCollapsed) return;
@@ -871,12 +907,15 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     else if (command === 'removeFormat') document.execCommand('removeFormat', false, null);
     else if (command === 'insertHTML') document.execCommand('insertHTML', false, value);
 
-    // 各类划线样式通过原生节点包裹实现
-    else if (command === 'mark-line-single') insertCustomSpan(`text-decoration: underline; text-decoration-color: ${value}; text-decoration-thickness: 2px;`);
-    else if (command === 'mark-line-double') insertCustomSpan(`border-bottom: 3px double ${value}; padding-bottom: 2px;`);
-    else if (command === 'mark-line-wave') insertCustomSpan(`text-decoration: underline wavy ${value}; text-decoration-skip-ink: none;`);
-    else if (command === 'mark-line-dotted') insertCustomSpan(`border-bottom: 2px dotted ${value}; padding-bottom: 1px;`);
-    else if (command === 'mark-line-thick') insertCustomSpan(`border-bottom: 3px solid ${value}; padding-bottom: 1px;`);
+    // 各类划线样式通过原生节点包裹实现；先清旧线，确保新颜色独立生效
+    else if (command.startsWith('mark-line-')) {
+      clearExistingLineDecorations();
+      if (command === 'mark-line-single') insertCustomSpan(`text-decoration: underline; text-decoration-color: ${value}; text-decoration-thickness: 2px;`);
+      else if (command === 'mark-line-double') insertCustomSpan(`border-bottom: 3px double ${value}; padding-bottom: 2px;`);
+      else if (command === 'mark-line-wave') insertCustomSpan(`text-decoration: underline wavy ${value}; text-decoration-skip-ink: none;`);
+      else if (command === 'mark-line-dotted') insertCustomSpan(`border-bottom: 2px dotted ${value}; padding-bottom: 1px;`);
+      else if (command === 'mark-line-thick') insertCustomSpan(`border-bottom: 3px solid ${value}; padding-bottom: 1px;`);
+    }
 
     syncActiveForm();
     saveExplainRange();

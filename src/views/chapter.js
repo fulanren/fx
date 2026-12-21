@@ -155,6 +155,9 @@ let ptMultiFromSidebar = false;
 export function setPtMulti(v) { ptMulti = !!v; ptMultiFromSidebar = !!v; }
 // PDF 的批量选择与卡片分开存，避免两种 id 混在一起被误删
 export const ptSelectedPdfs = new Set();
+// 批量模式下大纲的临时折叠状态：进入批量默认全展开，点表头可收起/展开，但不污染普通模式的持久化状态
+const ptOutlineCollapsed = new Set();
+let lastRenderPtMulti = false;
 export let globalUndoStack = JSON.parse(localStorage.getItem('kg_undo_stack') || '[]'); //  多步撤销历史记录
 
 try {
@@ -566,6 +569,11 @@ export function refreshFolderById(explicitId = null) {
 }
 
 export async function renderFolderDetail({ params, query }) {
+  // 每次从非批量进入批量时重置临时折叠集合，保证大纲默认展开、卡片可勾选；
+  // 批量模式内的重复渲染（勾选/折叠后刷新）保留用户刚才点开的折叠状态。
+  if (ptMulti && !lastRenderPtMulti) ptOutlineCollapsed.clear();
+  lastRenderPtMulti = ptMulti;
+
   // 本次渲染共用一份卡片池快照，避免 pointCard 逐卡 JSON.parse 整个 kg_points（O(N²) 卡顿）
   const _allPtsCache = store.getPoints() || [];
   const __renderSeq = ++__folderRenderSeq;
@@ -1905,11 +1913,16 @@ export async function renderFolderDetail({ params, query }) {
         borderTop: '1px solid rgba(142,202,230,0.3)' // (可选) 如果怕太紧凑分不清，可以加根极细的线
       }
     });
-    // 大纲变更后实时重画本视图
+    // 大纲变更后实时重画「当前 URL 所在的文件夹」。
+    // 监听器全局只绑定一次，绝不能闭包捕获首次进入时的 params——
+    // 否则从别的文件夹删卡/改大纲时，它会用旧 params 把页面重绘回最早那个文件夹（表现为删完跳到别的章）。
     if (!window.__kgOutlineListenerBound) {
       window.__kgOutlineListenerBound = true;
       window.addEventListener('kg-outline-changed', () => {
-        try { renderFolderDetail({ params, query }); } catch (e) { }
+        try {
+          const curId = folderIdFromLocation() || __lastValidFolderId || null;
+          if (curId) renderFolderDetail({ params: { taskId: curId }, query: {} });
+        } catch (e) { }
       });
     }
 
@@ -2291,7 +2304,10 @@ export async function renderFolderDetail({ params, query }) {
 
       if (parentCards.length === 0 && kids.length === 0) return null;
 
-      const boxCollapsed = localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true';
+      // 批量模式用临时折叠集合（进入时默认全展开），普通模式仍用 localStorage 持久化
+      const boxCollapsed = ptMulti
+        ? ptOutlineCollapsed.has(outline.id)
+        : localStorage.getItem('kg_outline_collapsed_' + outline.id) === 'true';
       const shell = el('div', { id: `outline-box-${outline.id}`, style: { position: 'relative', width: '100%', boxSizing: 'border-box' } });
 
       const outlineBox = el('div', {
@@ -2331,10 +2347,16 @@ export async function renderFolderDetail({ params, query }) {
       outlineBox.appendChild(el('div', {
         style: { display: 'flex', alignItems: 'center', padding: '2px 8px', paddingLeft: (3 + depth * 3) + 'px', background: 'rgba(255, 209, 102, 0.15)', cursor: 'pointer', fontWeight: 'bold', color: '#B8860B', fontSize: '12px', justifyContent: 'space-between', boxSizing: 'border-box', width: '100%' },
         onClick: () => {
-          const nowCollapsed = localStorage.getItem('kg_outline_collapsed_' + outline.id) !== 'true';
-          localStorage.setItem('kg_outline_collapsed_' + outline.id, nowCollapsed);
-          window.dispatchEvent(new Event('kg-outline-changed'));
-          if (typeof window.renderSidebar === 'function') window.renderSidebar();
+          if (ptMulti) {
+            // 批量模式只改临时状态，点表头即可收起/展开，卡片勾选不受影响
+            if (ptOutlineCollapsed.has(outline.id)) ptOutlineCollapsed.delete(outline.id);
+            else ptOutlineCollapsed.add(outline.id);
+          } else {
+            const nowCollapsed = localStorage.getItem('kg_outline_collapsed_' + outline.id) !== 'true';
+            localStorage.setItem('kg_outline_collapsed_' + outline.id, nowCollapsed);
+            window.dispatchEvent(new Event('kg-outline-changed'));
+            if (typeof window.renderSidebar === 'function') window.renderSidebar();
+          }
           renderFolderDetail({ params, query });
         }
       }, [
@@ -2395,8 +2417,8 @@ export async function renderFolderDetail({ params, query }) {
     // 也就是：拥有 parentId，但父级不存在了（孤儿），或者根本没有任何 parentId 的大纲（顶级）
     const allOutlineIds = new Set(customOutlines.map(o => o.id));
 
-    // 批量选择模式：不渲染大纲收纳盒，全部卡片平铺，避免分组折叠吞掉卡片
-    if (!ptMulti) customOutlines.forEach(o => {
+    // 渲染大纲收纳盒（批量模式也显示大纲；此时已强制展开，卡片仍可勾选）
+    customOutlines.forEach(o => {
       const pId = o.parentId || o.parentOutlineId;
       // 如果它没有父级，或者它的父级是个幽灵（不存在了），那它就是我们要渲染的最外层大纲
       if (!pId || !allOutlineIds.has(pId)) {
@@ -2423,8 +2445,8 @@ export async function renderFolderDetail({ params, query }) {
 
     // 3. 收集剩余没有进入任何大纲的普通卡片（游离卡片）
     points.forEach(p => {
-      // 批量模式下不跳过被大纲收编的卡片，保证每张都能勾选
-      if (!ptMulti && groupedCardIds && groupedCardIds.has(p.id)) return;
+      // 被大纲收编的卡片由大纲盒渲染，平铺时跳过以免重复；大纲在批量模式下强制展开，卡片仍能勾选
+      if (groupedCardIds && groupedCardIds.has(p.id)) return;
       topLevelItems.push({ type: 'card', order: p.order || 0, data: p });
     });
 
@@ -2634,16 +2656,30 @@ export async function renderFolderDetail({ params, query }) {
       }
     }, 150); // 延迟 150ms，等 DOM 渲染完成
   } else {
-    // 2. 如果没传目标，但用户是从编辑页退回来的，可以记在 sessionStorage 里
-    const lastEditedId = sessionStorage.getItem('kg_last_edited_point');
-    if (lastEditedId) {
+    // 2. 删除卡片后从编辑页返回：停在该卡片原来所在的列表位置，不跳回顶部。
+    //    进入编辑页前 chapterCard.js 记下了滚动位置，编辑页删除时打了恢复标记。
+    const restoreKey = 'kg_folder_scroll_restore_' + folderId;
+    let restoring = false;
+    try { restoring = sessionStorage.getItem(restoreKey) === '1'; } catch (e) { }
+    if (restoring) {
+      const savedTop = Number(sessionStorage.getItem('kg_folder_scroll_' + folderId) || 0);
+      try { sessionStorage.removeItem(restoreKey); sessionStorage.removeItem('kg_folder_scroll_' + folderId); } catch (e) { }
       setTimeout(() => {
-        const targetEl = document.getElementById(`point-card-${lastEditedId}`);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          sessionStorage.removeItem('kg_last_edited_point');
-        }
+        const viewContainer = document.getElementById('view');
+        if (viewContainer) viewContainer.scrollTop = savedTop;
       }, 150);
+    } else {
+      // 3. 没传目标，但用户是从编辑页退回来的（保存/退出），定位到刚编辑的卡片
+      const lastEditedId = sessionStorage.getItem('kg_last_edited_point');
+      if (lastEditedId) {
+        setTimeout(() => {
+          const targetEl = document.getElementById(`point-card-${lastEditedId}`);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            sessionStorage.removeItem('kg_last_edited_point');
+          }
+        }, 150);
+      }
     }
   }
 }

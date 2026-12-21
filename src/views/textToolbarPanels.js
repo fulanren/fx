@@ -1048,56 +1048,55 @@ export function createPanelBuilders(api) {
 
           if (!sel.rangeCount) return;
           const range = sel.getRangeAt(0);
-
-          // 1. 先尝试原生清理
-          document.execCommand('removeFormat');
-
-          // 2. 深度清理未被原生清除的自定义 span / border 样式
           if (!range.collapsed) {
-            // 提取选区内的所有元素
-            const frag = range.cloneContents();
-            const walker = document.createTreeWalker(frag, NodeFilter.SHOW_ELEMENT);
-            let node;
-            const elementsToUnwrap = [];
+            // 只清「线条类修饰」，保留文字颜色/背景色。
+            // 关键：先用 removeFormat 在选区边界把外层 span/<u> 拆开（浏览器原生分裂），
+            // 这样只影响选中的几个字；相邻文字仍留在原来的带样式节点里。
+            // removeFormat 会连颜色/背景一起清掉，所以先快照颜色，最后再还回去。
+            const LINE_STYLES = [
+              'text-decoration', 'text-decoration-line', 'text-decoration-color',
+              'text-decoration-style', 'text-decoration-thickness',
+              'border', 'border-bottom', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+              'text-emphasis', 'text-emphasis-color'
+            ];
+            const editor = ctx.activeEditor;
+            const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+              ? range.startContainer : range.startContainer.parentElement;
+            const cs = getComputedStyle(startEl);
+            const fg = cs.color;
+            const bg = cs.backgroundColor;
 
-            while ((node = walker.nextNode())) {
-              // 遇到带样式的 span 或者相关的标签就标记
-              if (node.tagName === 'SPAN' || node.tagName === 'FONT' || node.tagName === 'U') {
-                elementsToUnwrap.push(node);
-              }
-            }
+            document.execCommand('styleWithCSS', false, true);
+            document.execCommand('removeFormat', false, null);
 
-            // 如果有需要清理的节点，重新处理选区
-            if (elementsToUnwrap.length > 0) {
-              const extracted = range.extractContents();
-              const walker2 = document.createTreeWalker(extracted, NodeFilter.SHOW_ELEMENT);
-              let n2;
-              while ((n2 = walker2.nextNode())) {
-                if (n2.tagName === 'SPAN' || n2.tagName === 'FONT' || n2.tagName === 'U') {
-                  // 清除所有可能影响线条的自定义样式
-                  n2.style.removeProperty('text-decoration');
-                  n2.style.removeProperty('border');
-                  n2.style.removeProperty('border-bottom');
-                  n2.style.removeProperty('border-bottom-style');
-                  n2.style.removeProperty('color');
-                  n2.style.removeProperty('background-color');
-
-                  // 如果 span 已经没有任何样式了，直接拆掉它保留纯文本
-                  if (n2.getAttribute('style') === '' || n2.getAttribute('style') === null) {
-                    while (n2.firstChild) n2.parentNode.insertBefore(n2.firstChild, n2);
-                    n2.parentNode.removeChild(n2);
-                  }
+            const sel2 = window.getSelection();
+            const range2 = sel2.rangeCount ? sel2.getRangeAt(0) : null;
+            if (range2 && !range2.collapsed) {
+              const frag = range2.extractContents();
+              const cleanNode = (node) => {
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                  LINE_STYLES.forEach(p => node.style.removeProperty(p));
+                  // <u>/<ins> 的下划线来自 UA 样式表，必须显式置 none
+                  if (node.tagName === 'U' || node.tagName === 'INS') node.style.setProperty('text-decoration', 'none');
                 }
-              }
+                [...node.childNodes].forEach(cleanNode);
+              };
+              [...frag.childNodes].forEach(cleanNode);
 
-              range.insertNode(extracted);
+              // 用 wrapper 兜底：显式 none 可压住残留的祖先线条，同时还原文字色/背景
+              const wrapper = document.createElement('span');
+              wrapper.style.setProperty('text-decoration', 'none');
+              wrapper.style.setProperty('border-bottom', 'none');
+              wrapper.style.color = fg;
+              if (bg && bg !== 'rgba(0, 0, 0, 0)') wrapper.style.backgroundColor = bg;
+              wrapper.appendChild(frag);
+              range2.insertNode(wrapper);
 
-              // 重新选中替换后的内容
-              const newRange = document.createRange();
-              newRange.selectNodeContents(range.commonAncestorContainer);
-              sel.removeAllRanges();
-              sel.addRange(newRange);
-              ctx.savedRange = newRange.cloneRange();
+              const nr = document.createRange();
+              nr.selectNodeContents(wrapper);
+              sel2.removeAllRanges();
+              sel2.addRange(nr);
+              if (editor.contains(nr.startContainer)) ctx.savedRange = nr.cloneRange();
             }
           }
 
