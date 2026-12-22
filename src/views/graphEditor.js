@@ -10,6 +10,7 @@ import { registerObjectEditor } from '../utils/objectEditBridge.js';
 import { confirmBox } from '../ui/confirm.js';
 import { renderColorPicker } from '../ui/colorPicker.js';
 import { graphPathData, graphGroupContext, GRAPH_LINE_SHAPES, GRAPH_GROUP_SHAPES } from '../utils/ocrFlow.js';
+import { graphContentBounds } from '../utils/imgWidget.js';
 // 形状库：七大内置分类 + 自定义形状 / 新建分类 / 拖动排序，存 localStorage
 import {
   getCategories as getShapeCats, findShape, shapeSvg, parsePastedShape,
@@ -1400,6 +1401,9 @@ export function openGraphEditor(editor, graphToEdit) {
       if (box.x > maxX) maxX = box.x;
       if (box.y > maxY) maxY = box.y;
     });
+    // 折点/连线超出文字块时也要包住
+    const b = graphContentBounds(stageEl());
+    if (b) { maxX = Math.max(maxX, b.right); maxY = Math.max(maxY, b.bottom); }
     const w = Math.max(200, Math.ceil(maxX + PAD));
     const h = Math.max(140, Math.ceil(maxY + PAD));
     const s = stageEl();
@@ -1628,7 +1632,9 @@ export function openGraphEditor(editor, graphToEdit) {
     if (!st) return;
     const w = parseFloat(st.style.width) || st.offsetWidth;
     const host = work.parentElement || document.body;
-    const avail = Math.max(120, (host.clientWidth || window.innerWidth) - 4);
+    const hs = getComputedStyle(host);
+    const pad = (parseFloat(hs.paddingLeft) || 0) + (parseFloat(hs.paddingRight) || 0);
+    const avail = Math.max(120, (host.clientWidth || window.innerWidth) - pad - 4);
     const fit = Math.max(0.4, Math.min(1, Math.round((avail / w) * 100) / 100));
     if (force || zoomLevel <= 1.01) setZoom(fit);
   };
@@ -2161,16 +2167,12 @@ export function openGraphEditor(editor, graphToEdit) {
     const nodes = nodesOf();
     const s = stageEl();
     if (!nodes.length || !s) return;
-    let maxX = 0, maxY = 0;
-    nodes.forEach(n => {
-      const box = nodeBoxOf(n);
-      if (box.x > maxX) maxX = box.x;
-      if (box.y > maxY) maxY = box.y;
-    });
+    const b = graphContentBounds(s);
+    if (!b) return;
     const cw = parseFloat(s.style.width) || G_W;
     const ch = parseFloat(s.style.height) || G_H;
-    const fitW = Math.max(200, Math.ceil(maxX + 12));
-    const fitH = Math.max(140, Math.ceil(maxY + 12));
+    const fitW = Math.max(200, Math.ceil(b.right + 12));
+    const fitH = Math.max(140, Math.ceil(b.bottom + 12));
     if (cw - fitW > 100 || ch - fitH > 100) {
       s.style.width = fitW + 'px';
       s.style.height = fitH + 'px';

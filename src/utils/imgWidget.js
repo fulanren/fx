@@ -808,6 +808,63 @@ export function cleanStaleEditingState(editor) {
 }
 
 /** 关系图按可用宽度等比完整展示：不出现拉动滚动条与虚线框；只写 CSS 变量，不写回正文 */
+/** 关系图实际内容（文字块 + 连线折点）的右下边界，单位为画布未缩放 CSS px */
+export function graphContentBounds(stage) {
+  if (!stage) return null;
+  const z = parseFloat(stage.style.getPropertyValue('--kg-fit-zoom')) || 1;
+  let maxRight = 0, maxBottom = 0;
+  stage.querySelectorAll('.kg-graph-node').forEach(n => {
+    const l = parseFloat(n.style.left) || 0;
+    const t = parseFloat(n.style.top) || 0;
+    const w = parseFloat(n.style.width) || parseFloat(n.style.minWidth) || (n.offsetWidth / z) || 0;
+    const h = parseFloat(n.style.height) || (n.offsetHeight / z) || 0;
+    if (l + w > maxRight) maxRight = l + w;
+    if (t + h > maxBottom) maxBottom = t + h;
+  });
+  stage.querySelectorAll('.kg-graph-line').forEach(p => {
+    const raw = p.getAttribute('data-pts');
+    if (raw) {
+      try {
+        const pts = JSON.parse(raw);
+        (Array.isArray(pts) ? pts : []).forEach(pt => {
+          const x = Number(pt && pt.x) || 0, y = Number(pt && pt.y) || 0;
+          if (x > maxRight) maxRight = x;
+          if (y > maxBottom) maxBottom = y;
+        });
+      } catch (_) { }
+    }
+    try {
+      if (typeof p.getBBox === 'function') {
+        const b = p.getBBox();
+        if (b.x + b.width > maxRight) maxRight = b.x + b.width;
+        if (b.y + b.height > maxBottom) maxBottom = b.y + b.height;
+      }
+    } catch (_) { }
+  });
+  return maxRight > 0 && maxBottom > 0 ? { right: maxRight, bottom: maxBottom } : null;
+}
+
+/** 静默收紧过宽画布：右/下边缘贴合最右文字块与折点，不再留一大块空白把选中框撑到输入框右边缘 */
+export function trimGraphStage(stage, blankThreshold = 100) {
+  if (!stage) return false;
+  const b = graphContentBounds(stage);
+  if (!b) return false;
+  const cw = parseFloat(stage.style.width) || stage.offsetWidth;
+  const ch = parseFloat(stage.style.height) || stage.offsetHeight;
+  const fitW = Math.max(200, Math.ceil(b.right + 12));
+  const fitH = Math.max(140, Math.ceil(b.bottom + 12));
+  if (cw - fitW <= blankThreshold && ch - fitH <= blankThreshold) return false;
+  stage.style.width = fitW + 'px';
+  stage.style.height = fitH + 'px';
+  const svg = stage.querySelector('.kg-graph-lines');
+  if (svg) {
+    svg.setAttribute('width', String(fitW));
+    svg.setAttribute('height', String(fitH));
+    svg.setAttribute('viewBox', '0 0 ' + fitW + ' ' + fitH);
+  }
+  return true;
+}
+
 export function fitGraphStages(root = document) {
   const list = root && root.matches && root.matches('.kg-graph')
     ? [root]
@@ -816,10 +873,14 @@ export function fitGraphStages(root = document) {
     if (g.classList.contains('kg-graph-editing')) continue; // 编辑态由 graphEditor 自行管理缩放
     const st = g.querySelector('.kg-graph-stage');
     if (!st) continue;
+    // 先按内容收紧画布，再按可用宽度等比缩放：内容不超出输入框时不再被拉到输入框右边缘
+    trimGraphStage(st);
     const w = parseFloat(st.style.width) || st.offsetWidth;
     if (!w) continue;
     const host = g.parentElement || document.body;
-    const avail = Math.max(120, (host.clientWidth || window.innerWidth) - 4);
+    const hs = getComputedStyle(host);
+    const pad = (parseFloat(hs.paddingLeft) || 0) + (parseFloat(hs.paddingRight) || 0);
+    const avail = Math.max(120, (host.clientWidth || window.innerWidth) - pad - 4);
     const z = Math.max(0.3, Math.min(1, Math.round((avail / w) * 1000) / 1000));
     st.style.setProperty('--kg-fit-zoom', String(z));
   }

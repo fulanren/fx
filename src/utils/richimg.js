@@ -4,7 +4,7 @@
 // 兼容两种 <img>：① <img data-img-id="xxx">（migrateBase64 / doSave 落库形态，无 src）
 //                 ② <img src="data:..." data-img-id="xxx">（未迁移的老数据）
 import { getImageCached } from '../db.js';
-import { fitGraphStages } from './imgWidget.js';
+import { fitGraphStages, graphContentBounds } from './imgWidget.js';
 
 const __imgUrlCache = new Map();
 
@@ -137,6 +137,28 @@ export async function explainToSelfContained(html) {
     });
 }
 
+/** 导出用：按节点/折点收紧过宽画布，让导出页的关系图右边框也贴合最右内容 */
+function trimGraphStageHtml(html) {
+    if (typeof DOMParser === 'undefined' || !html || !html.includes('kg-graph-stage')) return html;
+    return html.replace(/<div class="kg-graph"[^>]*>[\s\S]*?<\/div><\/div>/g, chunk => {
+        const doc = new DOMParser().parseFromString(chunk, 'text/html');
+        const st = doc.querySelector('.kg-graph-stage');
+        if (!st) return chunk;
+        const b = graphContentBounds(st);
+        if (!b) return chunk;
+        const wm = (st.style.width || '').match(/^(\d+)px$/), hm = (st.style.height || '').match(/^(\d+)px$/);
+        const cw = wm ? Number(wm[1]) : st.offsetWidth, ch = hm ? Number(hm[1]) : st.offsetHeight;
+        const fitW = Math.max(200, Math.ceil(b.right + 12)), fitH = Math.max(140, Math.ceil(b.bottom + 12));
+        if (cw - fitW <= 100 && ch - fitH <= 100) return chunk;
+        let out = chunk.replace(/(<div class="kg-graph-stage"[^>]*style="[^"]*?)width:\s*\d+px/, '$1width:' + fitW + 'px');
+        out = out.replace(/(<div class="kg-graph-stage"[^>]*style="[^"]*?)height:\s*\d+px/, '$1height:' + fitH + 'px');
+        out = out.replace(/(<svg class="kg-graph-lines"[^>]*?)width="\d+"/, '$1width="' + fitW + '"');
+        out = out.replace(/(<svg class="kg-graph-lines"[^>]*?)height="\d+"/, '$1height="' + fitH + '"');
+        out = out.replace(/(<svg class="kg-graph-lines"[^>]*?)viewBox="[^"]*"/, '$1viewBox="0 0 ' + fitW + ' ' + fitH + '"');
+        return out;
+    });
+}
+
 /**
  * 导出专用：批量把 data-img-id 转 base64（一次取全部 blob，比逐张快）。
  * - 保留原有 src="data:..."（不重复转）
@@ -145,6 +167,7 @@ export async function explainToSelfContained(html) {
  */
 export async function hydrateForExport(html) {
     if (!html) return '';
+    html = trimGraphStageHtml(html);
     // 关系图：导出页按 A4 正文宽（约 760px）等比缩放，直接完整展示、不出现拉动滚动条
     let out = html.replace(/<div class="kg-graph-stage"([^>]*?)>/g, (m, attrs) => {
         const sm = attrs.match(/style="([^"]*)"/);

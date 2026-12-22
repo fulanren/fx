@@ -104,7 +104,7 @@ textarea,
 .kg-flow-lr li > ul { border-left: 1px solid var(--border); padding-left: 12px; }
 
 /* ============ 关系图画布（位置化文字块 + 手动连线） ============ */
-.kg-graph { --kg-graph-bg: #ffffff; --kg-node-bg: #ffffff; --kg-node-border: #c0392b; --kg-node-color: #222222; --kg-line-color: #c0392b; --kg-arrow-color: #c0392b; margin: 6px 0; }
+.kg-graph { --kg-graph-bg: #ffffff; --kg-node-bg: #ffffff; --kg-node-border: #c0392b; --kg-node-color: #222222; --kg-line-color: #c0392b; --kg-arrow-color: #c0392b; margin: 6px 0; width: fit-content; max-width: 100%; }
 /* 关系图直接完整展示：按可用宽度等比缩放，不出现拉动滚动条与虚线框 */
 .kg-graph .kg-graph-stage { position: relative; max-width: none; overflow: visible; background: var(--kg-graph-bg); zoom: var(--kg-fit-zoom, 1); }
 .kg-graph .kg-graph-lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
