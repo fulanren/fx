@@ -1,11 +1,15 @@
 // 仅识别文字（不保存图片 / 不保存 PDF）：
-//  - runOCRBlob(blob, { silent })：对任意图片 Blob 直接 OCR，返回 { text, lowQuality? }
+//  - runOCRBlob(blob, { silent, mode })：对任意图片 Blob 直接 OCR，返回 { text, tables, mode, flow, lowQuality? }
+//      mode: text 纯文本 / table 表格 / flow 流程图（Mermaid 代码）
 //  - pickPdfPagesForOCR(file)：打开 PDF 选页框，返回 { pdf, pageNums, scale }，不落库任何文件
 import { el } from '../utils/dom.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { ensurePdfJsAsync, ocrRecognize, ocrErrText, prewarmOcrWorker, vendorUrl } from '../utils/deps.js';
 import { buildQualityPicker } from '../utils/pdfQuality.js';
 import { filterOcrResult } from '../utils/ocrFilter.js';
+import { buildTableEnhancedText } from '../utils/ocrTable.js';
+import { buildFlowResult } from '../utils/ocrFlow.js';
+import { isVisionEnabled, visionRecognize } from '../utils/visionOcr.js';
 
 // tesseract 主脚本多源兜底：CDN 单个源不通/慢时不至于一直卡在「识别中」
 const OCR_MAIN_URLS = [
@@ -141,6 +145,48 @@ export async function runOCRBlob(blob, options = {}) {
     const base64Image = await blobToDataUrl(blob);
     if (!base64Image) { toastError('图片解码失败'); return null; }
 
+    const reqMode = options.mode || (options.withTables ? 'table' : 'text');
+
+    // 视觉大模型通道：配置完整时优先走视觉识别（能直接还原表格行列 / 流程层级 / 交叉对应关系）。
+    // 失败或没配置就静默回退到下面的本地 Tesseract，保证离线仍可用。
+    if (isVisionEnabled()) {
+      try {
+        if (statusToast) statusToast.update(prefix + '正在用视觉模型识别…（表格/流程/对应关系）');
+        const vres = await visionRecognize(base64Image, reqMode, {
+          tableOffset: options.tableOffset || 0,
+          timeout: 120000,
+        });
+        if (vres && typeof vres.text === 'string') {
+          // 交叉对应图：把原图存库并拼到对应表前面，实现「原图 + 对应关系表」
+          if (vres.kind === 'cross' && vres.html) {
+            try {
+              const qm = await import('../utils/quizRich.js');
+              let file = blob;
+              if (typeof HTMLCanvasElement !== 'undefined' && blob instanceof HTMLCanvasElement) {
+                file = await new Promise(r => blob.toBlob(r, 'image/jpeg', 0.9));
+              }
+              if (file) {
+                const info = await qm.saveRichImage(file);
+                vres.html = `<img src="${info.url}" data-img-id="${info.id}" style="max-width:100%;height:auto;border-radius:6px;margin:4px 0;" /><br>` + vres.html;
+              }
+            } catch (e) { console.warn('[OCR] 对应图原图存库失败，仅插入对应表：', e); }
+          }
+          return {
+            text: vres.text,
+            tables: vres.tables || [],
+            mode: reqMode,
+            flow: !!vres.flow,
+            kind: vres.kind || 'text',
+            html: vres.html || '',
+            vision: true,
+          };
+        }
+      } catch (e) {
+        console.warn('[OCR] 视觉模型识别失败，回退本地 Tesseract：', e);
+        if (statusToast) statusToast.update(prefix + '视觉识别失败，正在改用本地识别…');
+      }
+    }
+
     // 屏蔽底层噪音
     const originalWarn = console.warn;
     console.warn = function (...args) {
@@ -171,7 +217,29 @@ export async function runOCRBlob(blob, options = {}) {
       return low ? { text: '', lowQuality: true } : { text: '' };
     }
 
-    return { text: (qual.text || text).trim() };
+    const cleanText = (qual.text || text).trim();
+    // 识别模式：text 纯文本（默认）/ table 表格（占位符+HTML）/ flow 流程图（Mermaid 代码）
+    // withTables 为 quizImport 的历史入参，等价于 table 模式
+    const mode = options.mode || (options.withTables ? 'table' : 'text');
+    let tableResult = null;
+    let flowResult = null;
+    if (mode === 'table') {
+      try {
+        tableResult = buildTableEnhancedText(data, cleanText, options.tableOffset || 0);
+      } catch (e) { console.warn('[OCR] 表格重建失败，保留纯文本：', e); }
+    } else if (mode === 'flow') {
+      try {
+        flowResult = buildFlowResult(data, cleanText);
+      } catch (e) { console.warn('[OCR] 流程图重建失败，保留纯文本：', e); }
+    }
+    return {
+      text: (flowResult && flowResult.text) || (tableResult && tableResult.enhanced ? tableResult.text : cleanText),
+      tables: (tableResult && tableResult.tables) || [],
+      mode,
+      kind: (flowResult && flowResult.kind) || (tableResult ? 'table' : 'text'),
+      flow: !!(flowResult && flowResult.flow),
+      html: (flowResult && flowResult.html) || '',
+    };
   } catch (e) {
     console.warn('OCR 运行异常:', e);
     toastError('OCR 失败：' + ocrErrText(e));

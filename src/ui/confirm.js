@@ -1,7 +1,7 @@
 ﻿import { el } from '../utils/dom.js';
-export function confirmBox({ title = '确认', message = '', confirmText = '确定', cancelText = '取消', danger = false, extra = null }) {
+export function confirmBox({ title = '确认', message = '', confirmText = '确定', cancelText = '取消', danger = false, extra = null, zIndex = 0 }) {
   return new Promise(resolve => {
-    const mask = el('div', { class: 'confirm-mask' }, [
+    const mask = el('div', { class: 'confirm-mask', style: zIndex ? { zIndex } : null }, [
       el('div', { class: 'confirm-box confirm-box--compact' }, [
         el('h3', { text: title }),
         message ? el('p', { text: message }) : null,

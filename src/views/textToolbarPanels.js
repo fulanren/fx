@@ -4,6 +4,7 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { dbPut } from '../db.js';
 import { refreshFloatingPanels } from '../utils/floatPanel.js';
 import { enableDragReorder, isRecentTouch } from '../ui/reorder.js';
+import { objectBeforeFormat, objectAfterFormat, objectThemeColor } from '../utils/objectEditBridge.js';
 
 // ==================== 通用颜色收藏管理弹窗（顶层独立函数，原样搬运）====================
 function openGlobalFavColorManager() {
@@ -213,6 +214,7 @@ export function createPanelBuilders(api) {
           }
 
           const range = sel.getRangeAt(0);
+          const inObject = objectBeforeFormat(range);
 
           if (!range.collapsed) {
             // 1. 提取选区内容
@@ -251,9 +253,12 @@ export function createPanelBuilders(api) {
             ctx.savedRange = r.cloneRange();
           }
 
+          // 对象已接管：刷新 / 重画连线并自己压入全局历史，这里避免重复记步
+          const handled = inObject && objectAfterFormat(ctx.savedRange || range);
           syncActiveForm();
           queueSave();
           // ❌ 删除了这里导致报错的 recordToolbarAction();
+          if (!handled && typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
 
           requestAnimationFrame(() => updateFormatStatus());
           closePanels();
@@ -333,6 +338,7 @@ export function createPanelBuilders(api) {
           }
 
           const range = sel.getRangeAt(0);
+          const inObject = objectBeforeFormat(range);
 
           if (!range.collapsed) {
             // 有选中：只改选中部分
@@ -347,12 +353,21 @@ export function createPanelBuilders(api) {
             sel.addRange(r);
             ctx.savedRange = r.cloneRange();
           } else {
-            // 折叠光标：行距是块级属性，作用于整个输入框更合理
-            explainInput.style.setProperty('line-height', val, 'important');
+            // 折叠光标：行距是块级属性；对象内作用于当前单元格 / 文字块，否则作用于输入框
+            let block = null;
+            if (inObject) {
+              let n = range.startContainer;
+              if (n.nodeType === Node.TEXT_NODE) n = n.parentElement;
+              block = n && n.closest && n.closest('td,th,.kg-graph-node-text');
+              if (block && !block.closest('.kg-table-editing, .kg-graph-editing')) block = null;
+            }
+            (block || explainInput).style.setProperty('line-height', val, 'important');
           }
 
+          const handled = inObject && objectAfterFormat(ctx.savedRange || range);
           syncActiveForm();
           queueSave();
+          if (!handled && typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
           requestAnimationFrame(() => updateFormatStatus());
           closePanels();
         }
@@ -406,6 +421,8 @@ export function createPanelBuilders(api) {
             closePanels();
             return;
           }
+
+          const inObject = objectBeforeFormat(ctx.savedRange);
 
           if (cmd === 'justify') {
             const range = sel.getRangeAt(0);
@@ -467,9 +484,11 @@ export function createPanelBuilders(api) {
             document.execCommand('justify' + cmd.charAt(0).toUpperCase() + cmd.slice(1), false, null);
           }
 
+          const handled = inObject && objectAfterFormat(ctx.savedRange);
           syncActiveForm();
           saveExplainRange();
           queueSave();
+          if (!handled && typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
           requestAnimationFrame(() => updateFormatStatus());
           closePanels();
         }
@@ -749,6 +768,14 @@ export function createPanelBuilders(api) {
           const alpha = Number(bgAlphaInput.value);
           const bgColor = hexToRgba(bgColorInput.value, alpha);
           const borderColor = '1px solid ' + borderColorInput.value;
+
+          // 选区落在正在就地编辑的表格 / 关系图里：主题底色给选中的单元格 / 文字块上底色，
+          // 而不是把整个编辑器换背景
+          if (objectThemeColor(bgColor)) {
+            toastSuccess('底色已应用');
+            closePanels();
+            return;
+          }
 
           // 1. 应用样式到编辑器
           if (ctx.activeEditor === contentInput) {
@@ -1048,6 +1075,7 @@ export function createPanelBuilders(api) {
 
           if (!sel.rangeCount) return;
           const range = sel.getRangeAt(0);
+          const inObject = objectBeforeFormat(ctx.savedRange);
           if (!range.collapsed) {
             // 只清「线条类修饰」，保留文字颜色/背景色。
             // 关键：先用 removeFormat 在选区边界把外层 span/<u> 拆开（浏览器原生分裂），
@@ -1100,10 +1128,11 @@ export function createPanelBuilders(api) {
             }
           }
 
+          const handled = inObject && objectAfterFormat(ctx.savedRange);
           syncActiveForm();
           saveExplainRange();
           queueSave();
-          if (ctx.pushHistory) ctx.pushHistory();
+          if (!handled && ctx.pushHistory) ctx.pushHistory();
           closePanels();
         }
       }),
@@ -1352,16 +1381,20 @@ export function createPanelBuilders(api) {
       }
 
       // 2. 插入符号
+      const inObject = objectBeforeFormat(ctx.savedRange);
       document.execCommand('insertHTML', false, `<span style="color: ${currentColor}">${sym}</span>`);
 
       // 3. 保存数据（全部通过 ctx 来调用，避免报错）
+      const handled = inObject && objectAfterFormat(ctx.savedRange);
       if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
       if (typeof ctx.saveExplainRange === 'function') ctx.saveExplainRange();
       if (typeof ctx.queueSave === 'function') ctx.queueSave();
 
       // 4. 保存历史记录（走 ctx 的兜底）
-      if (ctx.pushHistory) ctx.pushHistory();
-      else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+      if (!handled) {
+        if (ctx.pushHistory) ctx.pushHistory();
+        else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+      }
 
       // 5. 更新缓存选区并关闭面板
       if (sel.rangeCount > 0) ctx.savedRange = sel.getRangeAt(0).cloneRange();
@@ -1596,8 +1629,12 @@ export function createPanelBuilders(api) {
             const sel = window.getSelection();
             sel.removeAllRanges();
             if (ctx.savedRange && ctx.activeEditor.contains(ctx.savedRange.startContainer)) sel.addRange(ctx.savedRange);
+            const inObject = objectBeforeFormat(ctx.savedRange);
             document.execCommand('insertHTML', false, `<img src="${url}" style="display:inline-block; vertical-align:middle; max-height:1.2em; width:auto; margin:0 2px;" />`);
-            syncActiveForm(); saveExplainRange(); queueSave(); if (ctx.pushHistory) ctx.pushHistory(); closePanels();
+            const handled = inObject && objectAfterFormat(ctx.savedRange);
+            syncActiveForm(); saveExplainRange(); queueSave();
+            if (!handled && ctx.pushHistory) ctx.pushHistory();
+            closePanels();
           }
         })
       ]),

@@ -15,11 +15,17 @@ import { buildTextToolbar } from './textToolbar.js';
 import { createLinkBtn } from './linkBtn.js';
 import { renderFAB } from '../main.js';
 import { imgObjectUrl, hydrateExplainImgs, explainToSelfContained } from '../utils/richimg.js';
-import { enableImageWidgets } from '../utils/imgWidget.js';
+import { enableImageWidgets, cleanStaleEditingState } from '../utils/imgWidget.js';
+import { hasObjectHtml, insertObjectHtml, hydrateObjectImages } from '../utils/objectClipboard.js';
 import { formatTextLinks, getWrapLines, roundRect, openFolderSelectModal } from './editPointHelpers.js';
 import { openFileSourceChooser } from './favFolderPicker.js';
 // 粘贴净化五档（与 textToolbar.js、批量解析共用同一份实现）
 import { cleanPastedText, cleanPastedHtml } from '../utils/pasteClean.js';
+// Excel 表格粘贴：把 Excel/WPS 复制的单元格转成可编辑表格对象（table.kg-ocr-table）
+import { detectExcelTable } from '../utils/excelPaste.js';
+// 图片/PDF 识别模式（纯文本 / 表格 / 流程图）与表格回填
+import { buildOcrModePicker, readOcrMode } from '../utils/ocrMode.js';
+import { restoreRichHtml } from '../utils/ocrTable.js';
 
 /** 动态加载 OCR-only 模块：失败时延迟重试一次（避免单次网络抖动 / 缓存缺条目直接报错） */
 async function loadOcrOnlyModule() {
@@ -37,6 +43,30 @@ function readPasteCleanMode() {
     const pref = JSON.parse(localStorage.getItem('kg_paste_pref') || 'null');
     return (pref && typeof pref.cleanMode === 'string') ? pref.cleanMode : 'all';   // 默认彻底净化
   } catch (_) { return 'all'; }
+}
+
+// 应用内复制的表格 / 关系图 / 图片：原样还原对象，不受五档净化影响
+async function tryPasteObject(cd, input) {
+  const html = cd.getData('text/html') || '';
+  if (!hasObjectHtml(html)) return false;
+  await insertObjectHtml(input, html, null, { silent: true });
+  hydrateObjectImages(input);
+  toastSuccess('已粘贴对象（表格 / 关系图 / 图片）');
+  return true;
+}
+
+// Excel/WPS 表格粘贴：命中则插入可编辑表格对象并返回 true；否则保持原净化逻辑。
+// 两个富文本框（正文、解释）共用，避免两处各写一遍走偏。
+function tryPasteExcelTable(cd) {
+  try {
+    const html = cd.getData('text/html') || '';
+    const text = cd.getData('text/plain') || '';
+    const det = detectExcelTable(html, text);
+    if (det.kind !== 'excel') return false;
+    document.execCommand('insertHTML', false, det.tableHtml);
+    toastSuccess('已粘贴为可编辑表格（' + det.grid.length + ' 行）');
+    return true;
+  } catch (_) { return false; }
 }
 
 // 高亮逻辑置于 renderEditPoint 闭包内，以便访问渲染期状态
@@ -157,11 +187,27 @@ export function renderEditPoint({ params, query }) {
         if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
       }
     },
-    onPaste: (e) => {
+    onPaste: async (e) => {
       const cd = (e.originalEvent || e).clipboardData;
       if (!cd) return;
       let html = cd.getData('text/html');
       let text = cd.getData('text/plain') || '';
+      // 应用内对象粘贴优先：必须同步 preventDefault，避免异步等待期间浏览器原生插入
+      if (hasObjectHtml(html)) {
+        e.preventDefault();
+        await tryPasteObject(cd, contentInput);
+        form.content = contentInput.innerHTML;
+        queueSave();
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+        return;
+      }
+      if (tryPasteExcelTable(cd)) {
+        e.preventDefault();
+        form.content = contentInput.innerHTML;
+        queueSave();
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+        return;
+      }
       e.preventDefault();
       // 应用 📥 记住的净化偏好：直接 Ctrl+V 也按面板选择净化（保留换行与 Tab）
       const cleanMode = readPasteCleanMode();
@@ -349,17 +395,32 @@ export function renderEditPoint({ params, query }) {
     (async () => {
       let text = '';
       let lowQuality = false;
+      let html = '';
+      const ocrMode = opts.mode || 'text';
       try {
-        const ocrModule = await import('./ocr.js');
-        if (typeof ocrModule.runOCR === 'function') {
-          const res = await ocrModule.runOCR(id);
-          if (res && res.text) {
-            text = res.text;
-          } else if (res && res.lowQuality) {
-            lowQuality = true;
+        if (ocrMode === 'text') {
+          const ocrModule = await import('./ocr.js');
+          if (typeof ocrModule.runOCR === 'function') {
+            const res = await ocrModule.runOCR(id);
+            if (res && res.text) {
+              text = res.text;
+            } else if (res && res.lowQuality) {
+              lowQuality = true;
+            }
+          } else {
+            console.warn('ocr.js 中没有找到 runOCR 函数');
           }
         } else {
-          console.warn('ocr.js 中没有找到 runOCR 函数');
+          // 表格 / 流程图模式：走 ocrOnly 的词坐标重建，结果回填到占位节点
+          const mod = await loadOcrOnlyModule();
+          const rec = await getImageCached(id);
+          const blob = rec && (rec.originalBlob || rec.annotatedBlob);
+          const res = await mod.runOCRBlob(blob, { silent: true, mode: ocrMode });
+          if (res && res.lowQuality) lowQuality = true;
+          else if (res && res.text) {
+            text = String(res.text).replace(/\u27E6TBL\d+\u27E7/g, '').trim();
+            if (ocrMode === 'table' && res.tables && res.tables.length) html = restoreRichHtml(res.text, res.tables);
+          }
         }
       } catch (err) {
         console.warn('OCR 模块加载失败:', err);
@@ -367,7 +428,9 @@ export function renderEditPoint({ params, query }) {
 
       const slot = targetInput.querySelector(`[data-ocr-slot="${id}"]`);
       if (slot) {
-        if (text && text.trim()) {
+        if (html && targetInput.isContentEditable) {
+          slot.outerHTML = html;
+        } else if (text && text.trim()) {
           slot.replaceWith(document.createTextNode('\n' + text.trim()));
         } else {
           slot.remove();
@@ -380,17 +443,21 @@ export function renderEditPoint({ params, query }) {
         }
         queueSave();
       }
-      if (text && text.trim() && slot) toastSuccess('识别成功，文字已插入！');
+      if (html && slot) toastSuccess('表格已识别并插入！');
+      else if (text && text.trim() && slot) toastSuccess('识别成功，文字已插入！');
       else if (lowQuality) toastSuccess('图片已添加（识别到疑似乱码，已跳过插入）');
       else if (text || slot) toastSuccess('图片已添加（未识别到文字）');
     })();
   }
 
   // 1b. 识别文字通用插入：只把 OCR 文字插到目标框，不入库图片/PDF
-  function insertOcrText(text, targetInput, isExplanation) {
+  // html 不为空时按富文本插入（表格模式回填 <table>），否则插纯文本
+  function insertOcrText(text, targetInput, isExplanation, html = '') {
     targetInput.focus();
     if (isExplanation) restoreExplainRange();
-    if (targetInput.isContentEditable) {
+    if (html && targetInput.isContentEditable) {
+      document.execCommand('insertHTML', false, (targetInput.innerHTML ? '<br>' : '') + html);
+    } else if (targetInput.isContentEditable) {
       document.execCommand('insertText', false, '\n' + text);
     } else {
       targetInput.innerHTML += (targetInput.innerHTML ? '<br>' : '') + text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
@@ -404,17 +471,32 @@ export function renderEditPoint({ params, query }) {
     queueSave();
   }
 
+  // 把 runOCRBlob 的结果按模式插入：table→富文本表格，flow→Mermaid 代码，cross→原图+对应表，text→纯文本
+  // 视觉模型返回 res.html 时优先按富文本插入（对应表/原图），其余走本地占位符回填
+  function insertOcrResult(res, targetInput, isExplanation, mode) {
+    let html = String((res && res.html) || '');
+    let text = String((res && res.text) || '').trim();
+    if (!html && mode === 'table' && res && res.tables && res.tables.length) {
+      html = restoreRichHtml(res.text, res.tables);
+      text = res.tables.map(t => t.plain || '（表格）').join('\n') + (text.replace(/\u27E6TBL\d+\u27E7/g, '').trim() ? '\n' + text.replace(/\u27E6TBL\d+\u27E7/g, '').trim() : '');
+    }
+    if (!text && !html) return false;
+    insertOcrText(text, targetInput, isExplanation, html);
+    return true;
+  }
+
   // 选一张图片：只识别文字，不导入图片、不依赖卡片已保存
-  async function handleImageOcrOnly(file, targetInput, isExplanation) {
+  async function handleImageOcrOnly(file, targetInput, isExplanation, mode) {
     if (!file) return;
+    mode = mode || readOcrMode();
     try {
       const mod = await loadOcrOnlyModule();
-      const res = await mod.runOCRBlob(file);
+      const res = await mod.runOCRBlob(file, { mode });
       if (!res) return;
       if (res.lowQuality) { toastError('识别结果疑似乱码，已跳过'); return; }
       if (!res.text || !res.text.trim()) return;
-      insertOcrText(res.text.trim(), targetInput, isExplanation);
-      toastSuccess('文字已提取并插入');
+      if (!insertOcrResult(res, targetInput, isExplanation, mode)) return;
+      toastSuccess(res.kind === 'cross' ? (res.html ? '对应图已识别并插入' : '对应图已识别（启用 AI 视觉可自动配对）') : (mode === 'flow' && res.kind === 'flow' ? '流程图已插入' : (mode === 'table' && res.tables && res.tables.length ? '表格与文字已提取并插入' : '文字已提取并插入')));
     } catch (e) {
       console.error('图片识别文字失败:', e);
       const msg = e && e.message ? e.message : String(e);
@@ -425,8 +507,9 @@ export function renderEditPoint({ params, query }) {
   }
 
   // 选一个 PDF 的若干页：只识别文字，不保存 PDF/页面图片
-  async function handlePdfOcrOnly(file, targetInput, isExplanation) {
+  async function handlePdfOcrOnly(file, targetInput, isExplanation, mode) {
     if (!file) return;
+    mode = mode || readOcrMode();
     try {
       const mod = await loadOcrOnlyModule();
       // 先预热 OCR worker：用户挑页的这段时间正好用来初始化引擎
@@ -434,6 +517,9 @@ export function renderEditPoint({ params, query }) {
       const sel = await mod.pickPdfPagesForOCR(file);
       if (!sel) return;
       let allText = '';
+      let allHtml = '';
+      const allTables = [];
+      let anyCross = false;
       for (let pi = 0; pi < sel.pageNums.length; pi++) {
         const n = sel.pageNums[pi];
         try {
@@ -446,15 +532,17 @@ export function renderEditPoint({ params, query }) {
           canvas.width = vp.width; canvas.height = vp.height;
           await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
           // 直接把 canvas 交给 OCR 预处理（省掉一次 PNG 编码 + 解码）；silent 下用 statusPrefix 保留进度提示
-          const res = await mod.runOCRBlob(canvas, { silent: true, statusPrefix: `第 ${pi + 1}/${sel.pageNums.length} 页` });
+          const res = await mod.runOCRBlob(canvas, { silent: true, statusPrefix: `第 ${pi + 1}/${sel.pageNums.length} 页`, mode, tableOffset: allTables.length });
           if (res && res.text && res.text.trim()) allText += res.text.trim() + '\n\n';
+          if (res && res.tables && res.tables.length) allTables.push(...res.tables);
+          if (res && (res.kind === 'cross' || res.kind === 'flow') && res.html) { allHtml += (allHtml ? '<br>' : '') + res.html; anyCross = true; }
         } catch (e) {
           console.warn(`第 ${n} 页识别失败`, e);
         }
       }
-      if (!allText.trim()) { toastError('未识别到文字'); return; }
-      insertOcrText(allText.trim(), targetInput, isExplanation);
-      toastSuccess('文字已提取并插入');
+      if (!allText.trim() && !allHtml.trim()) { toastError('未识别到文字'); return; }
+      if (!insertOcrResult({ text: allText.trim(), html: allHtml, tables: allTables }, targetInput, isExplanation, mode)) return;
+      toastSuccess(anyCross ? (mode === 'flow' ? '流程图已插入' : '对应图已识别并插入') : (mode === 'table' && allTables.length ? '表格与文字已提取并插入' : '文字已提取并插入'));
     } catch (e) {
       console.error('PDF 识别文字失败:', e);
       toastError('识别失败：' + (e && e.message ? e.message : e));
@@ -540,6 +628,7 @@ export function renderEditPoint({ params, query }) {
         }
       }, [
         el('div', { style: { textAlign: 'center', color: 'var(--text-2)', marginBottom: '4px', fontSize: '13px', fontWeight: 'bold' } }, '选择图片来源'),
+        buildOcrModePicker(),
 
         // 拍照
         el('button', {
@@ -547,7 +636,7 @@ export function renderEditPoint({ params, query }) {
             sheet.remove();
             const fileInput = document.createElement('input');
             fileInput.type = 'file'; fileInput.accept = 'image/*'; fileInput.capture = 'environment';
-            fileInput.onchange = (e) => { const f = e.target.files[0]; if (f) handleImageImport(f, targetInput, isExplanation); };
+            fileInput.onchange = (e) => { const f = e.target.files[0]; if (f) handleImageImport(f, targetInput, isExplanation, { mode: readOcrMode() }); };
             fileInput.click();
           }
         }, '📷 拍照识别文字'),
@@ -566,10 +655,11 @@ export function renderEditPoint({ params, query }) {
               onFiles: (files) => {
                 const f = files && files[0];
                 if (!f) return;
+                const ocrMode = readOcrMode();
                 if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
-                  handlePdfOcrOnly(f, targetInput, isExplanation);
+                  handlePdfOcrOnly(f, targetInput, isExplanation, ocrMode);
                 } else {
-                  handleImageOcrOnly(f, targetInput, isExplanation);
+                  handleImageOcrOnly(f, targetInput, isExplanation, ocrMode);
                 }
               }
             });
@@ -663,11 +753,27 @@ export function renderEditPoint({ params, query }) {
         if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
       }
     },
-    onPaste: (e) => {
+    onPaste: async (e) => {
       const cd = (e.originalEvent || e).clipboardData;
       if (!cd) return;
       let html = cd.getData('text/html');
       let text = cd.getData('text/plain') || '';
+      // 应用内对象粘贴优先：必须同步 preventDefault
+      if (hasObjectHtml(html)) {
+        e.preventDefault();
+        await tryPasteObject(cd, explainInput);
+        form.explanation = explainInput.innerHTML;
+        queueSave();
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+        return;
+      }
+      if (tryPasteExcelTable(cd)) {
+        e.preventDefault();
+        form.explanation = explainInput.innerHTML;
+        queueSave();
+        if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+        return;
+      }
       e.preventDefault();
       // 应用 📥 记住的净化偏好（与内容框一致）
       const cleanMode = readPasteCleanMode();
@@ -3267,6 +3373,7 @@ export function renderEditPoint({ params, query }) {
   // 面板 DOM / 事件监听必须保留（后续颜色、高亮、形状、下划线都要复用同一批闭包），
   // 只做隐藏 + 状态复位，任何异常都不允许继续往下抛，否则工具栏会进入「按钮点了没反应」的死锁。
   const resetToolbarAfterSave = () => {
+    closeInlineObjectEditors();
     try { if (typeof closeToolbarPanels === 'function') closeToolbarPanels(); }
     catch (e) { console.warn('保存后面板关闭异常，已强制复位:', e); }
     document.querySelectorAll('.edit-point-panel').forEach(p => {
@@ -3290,12 +3397,25 @@ export function renderEditPoint({ params, query }) {
     });
   };
 
+  // 保存前静默收起正在就地编辑的表格/关系图工具条并清掉临时编辑态：
+  // 否则 kg-graph-editing / kg-table-editing、contenteditable、选中高亮会被一并写进卡片正文，
+  // 重开后对象一直处于"编辑中"却找不到工具条，imgWidget 也会放过它的点击，导致两个都调不出编辑面板。
+  const closeInlineObjectEditors = () => {
+    document.querySelectorAll('.kg-inline-editor-bar').forEach(b => {
+      try { if (typeof b._kgSilentClose === 'function') b._kgSilentClose(); else b.remove(); }
+      catch (_) { try { b.remove(); } catch (__) { } }
+    });
+    cleanStaleEditingState(contentInput);
+    if (explainInput) cleanStaleEditingState(explainInput);
+  };
+
   async function doSave() {
     // 增加保存锁，防止用户连按 Enter 导致多次弹窗叠加
     if (window.__isSavingPoint) return;
     window.__isSavingPoint = true;
 
     cleanTempHighlights();
+    closeInlineObjectEditors();
 
     // 强行从 DOM 抓取最新的内容，防止因未触发 input 事件导致 form 为空
     if (contentInput.tagName === 'TEXTAREA') {

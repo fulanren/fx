@@ -42,11 +42,12 @@ export function removeFavColor(color) {
   toastSuccess('已取消收藏');
 }
 
-export function renderColorPicker({ current, onChange, allowNone = false }) {
+export function renderColorPicker({ current, onChange, allowNone = false, allowTransparent = false }) {
   let expanded = false; // 是否展开全部颜色
 
-  // 颜色圆点直径：缩小到 20px，避免选中光圈被相邻圆点挤压
-  const DOT_SIZE = 20;
+  // 颜色圆点直径：再缩小到 16px，色块之间更紧凑
+  const DOT_SIZE = 16;
+  const CHECKER = 'linear-gradient(45deg, #fff 25%, #e6e6e6 25%, #e6e6e6 50%, #fff 50%, #fff 75%, #e6e6e6 75%)';
   const dotStyle = (active) => ({
     width: DOT_SIZE + 'px',
     height: DOT_SIZE + 'px',
@@ -65,12 +66,12 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     class: 'color-picker',
     style: {
       display: 'flex',
-      gap: '4px',
+      gap: '2px',
       flexWrap: 'nowrap',
       overflowX: 'auto',
       alignItems: 'center',
       // 左右留出选中外圈的空间，宽度按内容自适应，避免最后一个色圈被截断
-      padding: '4px 6px 6px',
+      padding: '2px 4px 4px',
       width: 'max-content',
       maxWidth: '100%',
     },
@@ -179,7 +180,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     // 用户控制是否显示收藏色
     const showFavs = localStorage.getItem('kg_show_fav_colors') !== '0';
 
-    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '10px', flexWrap: 'nowrap', alignItems: 'center', padding: '2px' } });
+    const colorRow = el('div', { class: 'color-picker-row', style: { display: 'flex', gap: '5px', flexWrap: 'nowrap', alignItems: 'center', padding: '1px' } });
 
     // 预设色
     presets.forEach(c => {
@@ -198,9 +199,9 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
       colorRow.appendChild(el('div', {
         style: {
           width: '1px',
-          height: '20px',
+          height: '16px',
           background: 'rgba(0,0,0,.15)',
-          margin: '0 4px',
+          margin: '0 2px',
           flexShrink: '0',
         },
       }));
@@ -216,8 +217,8 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
             position: 'absolute',
             bottom: '-1px',
             right: '-1px',
-            width: '8px',
-            height: '8px',
+            width: '6px',
+            height: '6px',
             borderRadius: '50%',
             background: 'var(--primary-dark)',
             border: '1px solid #fff',
@@ -227,15 +228,21 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
       });
     }
 
-    // 自定义颜色
+    // 自定义颜色：参考图3 的方形色块样式（渐变彩虹底 + 小调色板图标）
     const custom = el('label', {
-      class: 'color-picker-dot',
-      style: { ...dotStyle(false), background: 'rgba(142,202,230,.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', position: 'relative' },
-      title: '自定义颜色',
+      class: 'color-picker-dot color-picker-custom',
+      style: {
+        ...dotStyle(false),
+        borderRadius: '5px',
+        background: 'linear-gradient(135deg, #EF476F 0%, #F78C6B 20%, #FFD166 40%, #06D6A0 60%, #118AB2 80%, #073B4C 100%)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px',
+        position: 'relative', cursor: 'pointer',
+      },
+      title: '自定义颜色（点击取色）',
     }, [
-      el('span', { text: '🎨' }),
+      el('span', { text: '🎨', style: { filter: 'drop-shadow(0 1px 1px rgba(0,0,0,.4))' } }),
       el('input', {
-        type: 'color', value: current === 'none' ? '#000000' : current,
+        type: 'color', value: (current === 'none' || current === 'transparent') ? '#000000' : current,
         style: { width: '0', height: '0', opacity: '0', position: 'absolute' },
         onInput: (e) => { current = e.target.value; onChange(current); },
         onChange: (e) => { addFavColor(e.target.value); refresh(); },
@@ -243,12 +250,24 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     ]);
     colorRow.appendChild(custom);
 
+    // 透明色块（棋盘格，点选后写入 'transparent'）
+    if (allowTransparent) {
+      const transBtn = el('button', {
+        type: 'button',
+        class: 'color-picker-dot' + (current === 'transparent' ? ' active' : ''),
+        style: { ...dotStyle(current === 'transparent'), background: CHECKER, backgroundSize: '8px 8px' },
+        title: '透明色',
+        onClick: () => { current = 'transparent'; onChange('transparent'); refresh(); },
+      });
+      colorRow.appendChild(transBtn);
+    }
+
     // 无色
     if (allowNone) {
       const noneBtn = el('button', {
         type: 'button',
         class: 'color-picker-dot' + (current === 'none' ? ' active' : ''),
-        style: { ...dotStyle(current === 'none'), background: 'linear-gradient(45deg, #fff 25%, #eee 25%, #eee 50%, #fff 50%, #fff 75%, #eee 75%)', backgroundSize: '8px 8px' },
+        style: { ...dotStyle(current === 'none'), background: CHECKER, backgroundSize: '8px 8px' },
         title: '无色',
         onClick: () => { current = 'none'; onChange('none'); refresh(); },
       });
@@ -259,7 +278,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     if (favs.length > 0) {
       const manageBtn = el('button', {
         type: 'button',
-        style: { padding: '2px 6px', borderRadius: '6px', fontSize: '11px', background: 'var(--bg)', border: '1px solid var(--border)', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '24px' },
+        style: { padding: '1px 4px', borderRadius: '5px', fontSize: '10px', background: 'var(--bg)', border: '1px solid var(--border)', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '20px' },
         text: '管理',
         onClick: () => openFavManager(),
       });
@@ -270,7 +289,7 @@ export function renderColorPicker({ current, onChange, allowNone = false }) {
     if (favs.length > 0) {
       const toggleBtn = el('button', {
         type: 'button',
-        style: { padding: '2px 6px', borderRadius: '6px', fontSize: '11px', background: showFavs ? 'var(--primary)' : 'var(--bg)', color: showFavs ? '#fff' : 'var(--text-2)', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '24px' },
+        style: { padding: '1px 4px', borderRadius: '5px', fontSize: '10px', background: showFavs ? 'var(--primary)' : 'var(--bg)', color: showFavs ? '#fff' : 'var(--text-2)', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '20px' },
         text: showFavs ? '隐藏收藏' : '显示收藏',
         onClick: () => {
           const cur = localStorage.getItem('kg_show_fav_colors');

@@ -8,9 +8,15 @@
 import { el } from './dom.js';
 import { dbPut, getImageCached } from '../db.js';
 import { uuid } from './id.js';
-import { imgObjectUrl, hydrateExplainImgs, hydrateExplainImgsForDisplay } from './richimg.js';
+import { imgObjectUrl, hydrateExplainImgs, hydrateExplainImgsForDisplay, fitExplainDisplay } from './richimg.js';
+import { fitGraphStages } from './imgWidget.js';
+import { hasObjectHtml, sanitizeObjectHtml, insertObjectHtml } from './objectClipboard.js';
 import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from './pasteClean.js';
+// Excel/WPS 表格粘贴：把剪贴板里的单元格转成可编辑表格对象（table.kg-ocr-table）
+import { detectExcelTable, gridToTsv } from './excelPaste.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
+import { buildOcrModePicker, readOcrMode } from './ocrMode.js';
+import { restoreRichHtml } from './ocrTable.js';
 
 const PASTE_PREF_KEY = 'kg_paste_pref';
 
@@ -192,6 +198,7 @@ export async function hydrateRichEditor(editor) {
       if (im.getAttribute('src') !== fresh) im.setAttribute('src', fresh);
     } catch (_) { }
   }
+  fitGraphStages(editor);
 }
 
 /** 外部网页/Word 粘贴进来的内联 base64 图片转存 IndexedDB，避免撑爆 localStorage */
@@ -251,6 +258,25 @@ async function handleEditorPaste(e, editor) {
   const html = typeof cd.getData === 'function' ? (cd.getData('text/html') || '') : '';
   const text = typeof cd.getData === 'function' ? (cd.getData('text/plain') || '') : '';
   if (!html && !text) return;
+  // 应用内复制的表格 / 关系图 / 图片：原样还原对象，不受五档净化影响
+  if (hasObjectHtml(html)) {
+    e.preventDefault(); e.stopPropagation();
+    await insertObjectHtml(editor, html);
+    await hydrateRichEditor(editor);
+    toastSuccess('已粘贴对象（表格 / 关系图 / 图片）');
+    return;
+  }
+  // Excel 表格优先：转成可编辑表格对象，不受五档净化影响
+  try {
+    const det = detectExcelTable(html, text);
+    if (det.kind === 'excel') {
+      e.preventDefault(); e.stopPropagation();
+      insertHtmlInto(editor, det.tableHtml);
+      await hydrateRichEditor(editor);
+      toastSuccess('已粘贴为可编辑表格（' + det.grid.length + ' 行）');
+      return;
+    }
+  } catch (_) { }
   e.preventDefault();
   e.stopPropagation();
   const mode = readPasteCleanMode();
@@ -278,6 +304,27 @@ export async function pasteIntoEditor(editor, { withFormat = true, cleanMode = '
     focusEditor();
     insertHtmlInto(editor, plainToHtml(cleanPastedText(text, cleanMode)));
     toastSuccess(note);
+  };
+  // 应用内复制的对象：原样还原，不受五档净化影响
+  const tryObject = async (html) => {
+    if (!hasObjectHtml(html)) return false;
+    focusEditor();
+    await insertObjectHtml(editor, html);
+    hydrateRichEditor(editor);
+    toastSuccess('已粘贴对象（表格 / 关系图 / 图片）');
+    return true;
+  };
+  // Excel 表格优先：转成可编辑表格对象，不受五档净化影响
+  const tryExcel = (html, text) => {
+    try {
+      const det = detectExcelTable(html, text);
+      if (det.kind !== 'excel') return false;
+      focusEditor();
+      insertHtmlInto(editor, det.tableHtml);
+      hydrateRichEditor(editor);
+      toastSuccess('已粘贴为可编辑表格（' + det.grid.length + ' 行）');
+      return true;
+    } catch (_) { return false; }
   };
 
   // ① 系统剪贴板优先（外部 App / 应用内复制都会写它）
@@ -310,6 +357,8 @@ export async function pasteIntoEditor(editor, { withFormat = true, cleanMode = '
         toastSuccess('已粘贴图片');
         return;
       }
+      // Excel 表格优先（无论带格式/纯文本档位）
+      if (await tryObject(sysHtml) || tryExcel(sysHtml, sysText)) return;
       if (withFormat && sysHtml) { doHtml(sysHtml, cleanMode === 'none' ? '已带格式粘贴' : '已粘贴（已净化）'); return; }
       if (sysText) {
         doPlain(sysText, withFormat ? '剪贴板无格式，已按纯文本粘贴' : (cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）'));
@@ -322,6 +371,7 @@ export async function pasteIntoEditor(editor, { withFormat = true, cleanMode = '
   try {
     const internal = JSON.parse(localStorage.getItem('kg_rich_clipboard') || 'null');
     if (internal) {
+      if (await tryObject(internal.html) || tryExcel(internal.html, internal.text)) return;
       if (withFormat && internal.html) { doHtml(internal.html, '已粘贴（应用内·带格式）'); return; }
       if (internal.text) { doPlain(internal.text, '已粘贴（应用内）'); return; }
     }
@@ -335,7 +385,7 @@ export async function pasteIntoEditor(editor, { withFormat = true, cleanMode = '
   });
   document.body.appendChild(tip);
   const done = () => { tip.remove(); document.removeEventListener('paste', onPaste, true); };
-  const onPaste = (e) => {
+  const onPaste = async (e) => {
     e.preventDefault(); e.stopPropagation(); done();
     const cd = e.clipboardData || window.clipboardData;
     if (!cd) return toastError('无法读取剪贴板');
@@ -343,6 +393,8 @@ export async function pasteIntoEditor(editor, { withFormat = true, cleanMode = '
     if (files.length) { files.forEach(f => insertImageInto(editor, f)); return; }
     const html = cd.getData('text/html') || '';
     const text = cd.getData('text/plain') || '';
+    // Excel 表格优先：转成可编辑表格对象
+    if (await tryObject(html) || tryExcel(html, text)) return;
     if (withFormat) {
       if (html) doHtml(html, '已带格式粘贴');
       else if (text) doPlain(text, '剪贴板无格式，已按纯文本粘贴');
@@ -380,6 +432,14 @@ export async function pasteIntoTextarea(textarea, { withFormat = true, cleanMode
   };
   const fromHtml = (html) => cleanBatchPasteText(htmlToPlain(String(html || '')), cleanMode);
   const fromPlain = (text) => cleanBatchPasteText(String(text || ''), cleanMode);
+  // Excel 表格：转成规范 Tab 分隔文本（每行一道题、每列一个字段），走现有批量解析
+  const excelTsv = (html, text) => {
+    try {
+      const det = detectExcelTable(html, text);
+      if (det.kind !== 'excel') return null;
+      return cleanBatchPasteText(gridToTsv(det.grid), cleanMode);
+    } catch (_) { return null; }
+  };
 
   // ① 系统剪贴板
   try {
@@ -401,6 +461,8 @@ export async function pasteIntoTextarea(textarea, { withFormat = true, cleanMode
       if (!sysText && !sysHtml && typeof navigator.clipboard.readText === 'function') {
         try { sysText = await navigator.clipboard.readText(); } catch (_) { }
       }
+      const tsv = excelTsv(sysHtml, sysText);
+      if (tsv) { insert(tsv, '已粘贴 Excel 表格（按行/列拆成题目字段）'); return; }
       if (withFormat && sysHtml) { insert(fromHtml(sysHtml), '已粘贴（带格式内容已转为文字并保留换行）'); return; }
       if (sysText) { insert(fromPlain(sysText), withFormat ? '剪贴板无格式，已按纯文本粘贴' : (cleanMode === 'none' ? '已纯文本粘贴' : '已粘贴（已净化）')); return; }
       if (sysHtml) { insert(fromHtml(sysHtml), '已粘贴（剪贴板仅含富文本，已转为文字）'); return; }
@@ -411,6 +473,8 @@ export async function pasteIntoTextarea(textarea, { withFormat = true, cleanMode
   try {
     const internal = JSON.parse(localStorage.getItem('kg_rich_clipboard') || 'null');
     if (internal) {
+      const tsv = excelTsv(internal.html, internal.text);
+      if (tsv) { insert(tsv, '已粘贴 Excel 表格（按行/列拆成题目字段）'); return; }
       if (withFormat && internal.html) { insert(fromHtml(internal.html), '已粘贴（应用内·已转为文字）'); return; }
       if (internal.text) { insert(fromPlain(internal.text), '已粘贴（应用内）'); return; }
     }
@@ -430,7 +494,9 @@ export async function pasteIntoTextarea(textarea, { withFormat = true, cleanMode
     if (!cd) return toastError('无法读取剪贴板');
     const html = cd.getData('text/html') || '';
     const text = cd.getData('text/plain') || '';
-    if (withFormat && html) insert(fromHtml(html), '已粘贴（带格式内容已转为文字并保留换行）');
+    const tsv = excelTsv(html, text);
+    if (tsv) insert(tsv, '已粘贴 Excel 表格（按行/列拆成题目字段）');
+    else if (withFormat && html) insert(fromHtml(html), '已粘贴（带格式内容已转为文字并保留换行）');
     else if (text) insert(fromPlain(text), cleanMode === 'none' ? '已粘贴' : '已粘贴（已净化）');
     else if (html) insert(fromHtml(html), '已粘贴（已转为文字）');
     else toastError('剪贴板为空');
@@ -536,22 +602,28 @@ async function pickQuizFiles(opts = {}) {
   inp.click();
 }
 
-async function quizOcrImageText(file) {
-  if (!file) return '';
+async function quizOcrImageText(file, mode) {
+  if (!file) return null;
+  mode = mode || readOcrMode();
   const mod = await loadOcrOnlyForQuiz();
-  const res = await mod.runOCRBlob(file);
-  if (!res || !res.text || !res.text.trim()) return '';
-  if (res.lowQuality) { toastError('识别结果疑似乱码，已跳过'); return ''; }
-  return res.text.trim();
+  const res = await mod.runOCRBlob(file, { mode });
+  if (!res || ((!res.text || !res.text.trim()) && !(res.html && res.html.trim()))) return null;
+  if (res.lowQuality) { toastError('识别结果疑似乱码，已跳过'); return null; }
+  return { text: (res.text || '').trim(), html: res.html || '', kind: res.kind || '', tables: res.tables || [], mode };
 }
 
-async function quizOcrPdfText(file) {
-  if (!file) return '';
+async function quizOcrPdfText(file, mode) {
+  if (!file) return null;
+  mode = mode || readOcrMode();
   const mod = await loadOcrOnlyForQuiz();
   try { mod.prewarmOCR(); } catch (_) { }
   const sel = await mod.pickPdfPagesForOCR(file);
-  if (!sel) return '';
+  if (!sel) return null;
   let allText = '';
+  let allHtml = '';
+  const allTables = [];
+  let anyCross = false;
+  let anyFlow = false;
   for (let i = 0; i < sel.pageNums.length; i++) {
     const n = sel.pageNums[i];
     try {
@@ -562,11 +634,16 @@ async function quizOcrPdfText(file) {
       const canvas = document.createElement('canvas');
       canvas.width = vp.width; canvas.height = vp.height;
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-      const res = await mod.runOCRBlob(canvas, { silent: true, statusPrefix: `第 ${i + 1}/${sel.pageNums.length} 页` });
+      const res = await mod.runOCRBlob(canvas, { silent: true, statusPrefix: `第 ${i + 1}/${sel.pageNums.length} 页`, mode, tableOffset: allTables.length });
       if (res && res.text && res.text.trim()) allText += res.text.trim() + '\n\n';
+      if (res && res.tables && res.tables.length) allTables.push(...res.tables);
+      if (res && (res.kind === 'cross' || res.kind === 'flow') && res.html) {
+        allHtml += (allHtml ? '<br>' : '') + res.html;
+        if (res.kind === 'cross') anyCross = true; else anyFlow = true;
+      }
     } catch (e) { console.warn(`第 ${n} 页识别失败`, e); }
   }
-  return allText.trim();
+  return (allText.trim() || allHtml.trim()) ? { text: allText.trim(), html: allHtml, kind: anyCross ? 'cross' : (anyFlow ? 'flow' : ''), tables: allTables, mode } : null;
 }
 
 /** 富文本窗口 / 字段的「选择图片来源」面板：四项功能与卡片编辑页一致 */
@@ -632,12 +709,22 @@ export function openQuizImageSourceSheet(editor) {
     return n;
   };
 
-  const runOcr = async (file) => {
+  const runOcr = async (file, mode) => {
     const isPdf = /\.pdf$/i.test(file.name || '') || file.type === 'application/pdf';
-    const text = isPdf ? await quizOcrPdfText(file) : await quizOcrImageText(file);
-    if (!text) { if (!isPdf) toastError('未识别到文字'); return; }
-    insertPlainTextAtCaret(text);
-    toastSuccess('文字已提取并插入');
+    mode = mode || readOcrMode();
+    const res = isPdf ? await quizOcrPdfText(file, mode) : await quizOcrImageText(file, mode);
+    if (!res) { if (!isPdf) toastError('未识别到文字'); return; }
+    if ((res.kind === 'cross' || res.kind === 'flow') && res.html) {
+      insertHtmlAtCaret(res.html);
+      toastSuccess(res.kind === 'cross' ? '对应图已识别并插入' : '流程图已插入');
+    } else if (mode === 'table' && res.tables.length) {
+      const html = restoreRichHtml(res.text, res.tables);
+      insertHtmlAtCaret(html || plainToHtml(res.text));
+      toastSuccess('表格与文字已提取并插入');
+    } else {
+      insertPlainTextAtCaret(res.text.replace(/\u27E6TBL\d+\u27E7/g, '').trim());
+      toastSuccess(res.kind === 'cross' ? (res.html ? '对应图已识别并插入' : '对应图已识别（启用 AI 视觉可自动配对）') : (mode === 'flow' && res.kind === 'flow' ? '流程图已插入' : '文字已提取并插入'));
+    }
   };
 
   const sheet = el('div', {
@@ -656,18 +743,20 @@ export function openQuizImageSourceSheet(editor) {
     }
   }, [
     el('div', { style: { textAlign: 'center', color: 'var(--text-2)', marginBottom: '4px', fontSize: '13px', fontWeight: 'bold' } }, '选择图片来源'),
+    buildOcrModePicker(),
 
     // 📷 拍照识别文字
     el('button', {
       class: 'btn btn-ghost', style: btnStyle, text: '📷 拍照识别文字',
       onClick: () => {
         sheet.remove();
+        const ocrMode = readOcrMode();
         const inp = el('input', { type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' } });
         inp.addEventListener('change', () => {
           const f = inp.files && inp.files[0];
           inp.remove();
           if (!f) return;
-          runOcr(f).catch(e => { console.error(e); toastError('识别失败：' + (e && e.message ? e.message : e)); });
+          runOcr(f, ocrMode).catch(e => { console.error(e); toastError('识别失败：' + (e && e.message ? e.message : e)); });
         });
         document.body.appendChild(inp);
         inp.click();
@@ -688,7 +777,7 @@ export function openQuizImageSourceSheet(editor) {
           onFiles: (files) => {
             const f = files && files[0];
             if (!f) return;
-            runOcr(f).catch(e => { console.error(e); toastError('识别失败：' + (e && e.message ? e.message : e)); });
+            runOcr(f, readOcrMode()).catch(e => { console.error(e); toastError('识别失败：' + (e && e.message ? e.message : e)); });
           },
         });
       },
@@ -791,9 +880,10 @@ export function createRichField({ html = '', plain = '', placeholder = '', minHe
   });
   const initial = (html && String(html).trim()) ? String(html) : plainToHtml(plain || '');
   editor.innerHTML = sanitizeRichHtml(initial);
+  fitGraphStages(editor);
   if (/data-img-id=/.test(initial)) {
     hydrateExplainImgs(initial).then(h => {
-      if (!editor.dataset.dirty) editor.innerHTML = sanitizeRichHtml(h);
+      if (!editor.dataset.dirty) { editor.innerHTML = sanitizeRichHtml(h); fitGraphStages(editor); }
     }).catch(() => { });
   }
   const notify = () => {
@@ -839,8 +929,12 @@ export function applyRichHtml(node, html, fallback = '') {
   node.innerHTML = sanitizeRichHtml(src);
   if (/<img/i.test(src)) {
     hydrateExplainImgsForDisplay(src).then(h => {
-      if (node.isConnected) node.innerHTML = sanitizeRichHtml(h);
+      if (node.isConnected) {
+        node.innerHTML = sanitizeRichHtml(h);
+        fitExplainDisplay(node);
+      }
     }).catch(() => { });
   }
+  setTimeout(() => fitExplainDisplay(node), 0);
   return node;
 }

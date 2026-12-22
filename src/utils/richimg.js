@@ -4,8 +4,19 @@
 // 兼容两种 <img>：① <img data-img-id="xxx">（migrateBase64 / doSave 落库形态，无 src）
 //                 ② <img src="data:..." data-img-id="xxx">（未迁移的老数据）
 import { getImageCached } from '../db.js';
+import { fitGraphStages } from './imgWidget.js';
 
 const __imgUrlCache = new Map();
+
+/** 导出 HTML / 打印页里的关系图基础样式：与主界面一致，直接完整展示、无滚动条与虚线框 */
+export const GRAPH_EXPORT_CSS = `
+.kg-graph .kg-graph-stage{position:relative;max-width:none;overflow:visible;border:none;zoom:var(--kg-fit-zoom,1);background:#fff}
+.kg-graph .kg-graph-lines{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.kg-graph .kg-graph-line{stroke:var(--kg-line-color,#c0392b);stroke-width:1.2;fill:none}
+.kg-graph .kg-graph-arrow{fill:var(--kg-arrow-color,#c0392b)}
+.kg-graph .kg-graph-node{position:absolute;box-sizing:border-box;padding:4px 8px;border:1px solid var(--kg-node-border,#c0392b);border-radius:6px;background:var(--kg-node-bg,#fff);color:var(--kg-node-color,#222);font-size:13px;line-height:1.4;text-align:center;word-break:break-word}
+.kg-graph .kg-graph-node>.kg-node-shape{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;overflow:visible}
+.kg-graph .kg-graph-node>.kg-graph-node-text{position:relative;z-index:1;display:inline-block;max-width:100%}`;
 
 export function imgObjectUrl(id, blob) {
     if (__imgUrlCache.has(id)) return __imgUrlCache.get(id);
@@ -80,20 +91,28 @@ export async function hydrateExplainImgsForDisplay(html) {
     });
 }
 
-/** 列表解释框里绝对定位图片不占文档流：按图片底部撑开容器高度，避免盖住下方内容/被裁掉 */
+/** 列表解释框里绝对定位的图片/表格/关系图不占文档流：按最低点撑开容器高度，避免盖住上方文字、落到卡片外或被裁掉 */
 export function fitExplainDisplay(box) {
-    if (!box) return;
-    let maxBottom = 0;
-    box.querySelectorAll('img').forEach(im => {
-        if (getComputedStyle(im).position !== 'absolute') return;
-        const top = parseFloat(im.style.top) || 0;
-        const h = parseFloat(im.style.height) || im.offsetHeight || 0;
-        if (h > 0) maxBottom = Math.max(maxBottom, top + h + 8);
-    });
-    if (maxBottom > 0) {
-        const cur = parseFloat(box.style.minHeight) || 0;
-        if (cur < maxBottom) box.style.minHeight = Math.ceil(maxBottom) + 'px';
+  if (!box) return;
+  fitGraphStages(box);
+  let maxBottom = 0;
+  box.querySelectorAll('img, .kg-graph, table.kg-ocr-table').forEach(n => {
+    // 兼容旧版 relative 偏移：直接归零让它回到正常文字流，避免漂移/压住其它内容
+    if (n.style.position === 'relative' && (parseFloat(n.style.left) || parseFloat(n.style.top))) {
+      n.style.position = ''; n.style.left = ''; n.style.top = '';
+      return;
     }
+    if (getComputedStyle(n).position !== 'absolute') return;
+    // 表格/关系图用 zoom 等比缩放，元素坐标与视觉高度都会跟着放大
+    const z = n.tagName === 'IMG' ? 1 : (parseFloat(n.style.zoom) || 1);
+    const top = parseFloat(n.style.top) || 0;
+    const h = (parseFloat(n.style.height) || n.offsetHeight || 0) * z;
+    if (h > 0) maxBottom = Math.max(maxBottom, top * z + h + 8);
+  });
+  if (maxBottom > 0) {
+    const cur = parseFloat(box.style.minHeight) || 0;
+    if (cur < maxBottom) box.style.minHeight = Math.ceil(maxBottom) + 'px';
+  }
 }
 
 /** 仅导出用：把 data-img-id 换成 base64，产出自包含 HTML（不写回 store） */
@@ -126,8 +145,18 @@ export async function explainToSelfContained(html) {
  */
 export async function hydrateForExport(html) {
     if (!html) return '';
-    const ids = [...new Set([...html.matchAll(/data-img-id="([^"]+)"/g)].map(m => m[1]))];
-    if (ids.length === 0) return html;
+    // 关系图：导出页按 A4 正文宽（约 760px）等比缩放，直接完整展示、不出现拉动滚动条
+    let out = html.replace(/<div class="kg-graph-stage"([^>]*?)>/g, (m, attrs) => {
+        const sm = attrs.match(/style="([^"]*)"/);
+        const wm = sm && sm[1].match(/width:\s*(\d+)px/);
+        const w = wm ? Number(wm[1]) : 0;
+        const z = w > 760 ? Math.max(0.3, Math.round((760 / w) * 1000) / 1000) : 1;
+        const clean = sm ? sm[1].replace(/;?\s*--kg-fit-zoom:\s*[\d.]+/g, '') : '';
+        const style = clean + (clean && !clean.endsWith(';') ? ';' : '') + '--kg-fit-zoom:' + z;
+        return sm ? `<div class="kg-graph-stage"${attrs.replace(sm[0], `style="${style}"`)}>` : `<div class="kg-graph-stage"${attrs} style="--kg-fit-zoom:${z}">`;
+    });
+    const ids = [...new Set([...out.matchAll(/data-img-id="([^"]+)"/g)].map(m => m[1]))];
+    if (ids.length === 0) return out;
     const map = new Map();
     await Promise.all(ids.map(async id => {
         try {
@@ -140,7 +169,7 @@ export async function hydrateForExport(html) {
             map.set(id, dataUrl);
         } catch (_) { /* 单张失败不影响整体 */ }
     }));
-    return html.replace(/<img[^>]*>/g, tag => {
+    return out.replace(/<img[^>]*>/g, tag => {
         const m = tag.match(/data-img-id="([^"]+)"/);
         if (!m) return tag;
         if (/src="data:/.test(tag)) return tag; // 已是 base64

@@ -2,6 +2,7 @@
 import * as store from '../store.js';
 import { getImageCached } from '../db.js';
 import { fmtDate } from '../utils/date.js';
+import { GRAPH_EXPORT_CSS } from '../utils/richimg.js';
 
 // ============ 收集数据 ============
 // 章节层已废弃：导出仍沿用内部的「分组」结构，但分组单元就是文件夹本身。
@@ -135,6 +136,7 @@ table{border-collapse:collapse;margin:8px 0;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px 8px;text-align:left}
 img{max-width:100%;border-radius:8px;margin:8px 0}
 hr{border:none;border-top:1px dashed #ddd;margin:16px 0}
+${GRAPH_EXPORT_CSS}
 @media print{body{padding:0}}
 </style></head><body>${html}</body></html>`;
 }
@@ -267,6 +269,7 @@ h3 { font-size: 15px; margin: 12px 0 4px; }
 .status { font-size: 12px; color: #999; margin-top: 4px; }
 .imgs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .imgs img { max-width: 100%; max-height: 300px; border-radius: 6px; border: 1px solid #eee; }
+${GRAPH_EXPORT_CSS}
 @media print { .point { page-break-inside: avoid; } }
 </style></head><body>${bodyHtml}</body></html>`;
 }

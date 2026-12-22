@@ -8,6 +8,46 @@ import { toastSuccess, toastError } from '../ui/toast.js';
 import { parsePaperText, rowsToPaperText, parseCsvRows } from '../utils/quizPaperParse.js';
 import * as quiz from '../utils/quizStore.js';
 import { bindMaterialsToQuestions, materialOfQuestion, updateMaterial, ensureMaterial } from '../utils/quizMaterials.js';
+import { TABLE_PLACEHOLDER_RE, restorePlain, restoreRichHtml } from '../utils/ocrTable.js';
+import { applyRichHtml } from '../utils/quizRich.js';
+import { readOcrMode, buildOcrModePicker } from '../utils/ocrMode.js';
+
+// OCR 表格回填：识别时表格行换成 ⟦TBLn⟧ 占位符，题目解析后回填成可读文本 / 富文本。
+// tables 是本次识别累计的 [{ placeholder, html, plain }]，按弹窗 fresh 收集。
+const TABLE_OFF = { list: [] };
+function resetTables() { TABLE_OFF.list = []; }
+function collectTables(tables) {
+  if (!Array.isArray(tables)) return;
+  tables.forEach(t => { if (t && t.placeholder) TABLE_OFF.list.push(t); });
+}
+function hasTablePlaceholder(text) {
+  return !!text && TABLE_PLACEHOLDER_RE.test(String(text));
+}
+/** 把题目各文本字段里的占位符回填：纯文本字段→可读文本，并生成对应富文本字段（含 <table>） */
+function hydrateQuestionTables(q) {
+  if (!TABLE_OFF.list.length || !q) return q;
+  const pair = [
+    ['stem', 'stemHtml'],
+    ['extraText', 'extraHtml'],
+    ['analysis', 'analysisHtml'],
+    ['answer', 'answerHtml'],
+  ];
+  pair.forEach(([plainKey, htmlKey]) => {
+    const val = q[plainKey];
+    if (!val || !hasTablePlaceholder(val)) return;
+    const rich = restoreRichHtml(val, TABLE_OFF.list);
+    if (rich) q[htmlKey] = rich;
+    q[plainKey] = restorePlain(val, TABLE_OFF.list);
+  });
+  if (Array.isArray(q.options)) q.options.forEach(o => {
+    if (o && o.text && hasTablePlaceholder(o.text)) {
+      const rich = restoreRichHtml(o.text, TABLE_OFF.list);
+      if (rich) o.html = rich;
+      o.text = restorePlain(o.text, TABLE_OFF.list);
+    }
+  });
+  return q;
+}
 
 // 材料分组序号：一、二、三……（超过 999 回退阿拉伯数字）
 function cnNum(n) {
@@ -236,7 +276,7 @@ function layoutPageText(tc, pageW) {
 }
 
 // ---------- PDF 文本 / 扫描页 OCR ----------
-async function extractPdfText(file, onStatus) {
+async function extractPdfText(file, onStatus, ctx) {
   const { ensurePdfJsAsync } = await import('../utils/deps.js');
   if (!(await ensurePdfJsAsync())) throw new Error('PDF 引擎未加载（请检查网络后重试）');
   const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
@@ -272,8 +312,11 @@ async function extractPdfText(file, onStatus) {
         canvas.width = Math.max(1, Math.round(vp.width));
         canvas.height = Math.max(1, Math.round(vp.height));
         await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-        const res = await mod.runOCRBlob(canvas, { statusPrefix: `${file.name.slice(0, 10)} 第 ${n} 页` });
-        if (res && res.text && res.text.trim()) pageTexts[n - 1] = res.text.trim();
+        const res = await mod.runOCRBlob(canvas, { statusPrefix: `${file.name.slice(0, 10)} 第 ${n} 页`, mode: readOcrMode(), tableOffset: ctx ? ctx.tableCount : 0 });
+        if (res && res.text && res.text.trim()) {
+          pageTexts[n - 1] = res.text.trim();
+          if (ctx && Array.isArray(res.tables)) { collectTables(res.tables); ctx.tableCount += res.tables.length; }
+        }
       } catch (e) {
         console.warn('[quizImport] PDF 第', n, '页 OCR 失败', e);
       }
@@ -284,7 +327,7 @@ async function extractPdfText(file, onStatus) {
 }
 
 // ---------- 单文件提取入口 ----------
-async function extractFileText(file, onStatus) {
+async function extractFileText(file, onStatus, ctx) {
   const ext = (String(file.name || '').split('.').pop() || '').toLowerCase();
   const types = String(file.type || '');
   if (ext === 'csv') {
@@ -315,13 +358,14 @@ async function extractFileText(file, onStatus) {
   }
   if (ext === 'pdf' || types === 'application/pdf') {
     onStatus('解析 PDF…');
-    return await extractPdfText(file, onStatus);
+    return await extractPdfText(file, onStatus, ctx);
   }
   if (/^image\//i.test(types) || ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(ext)) {
     onStatus('OCR 识别图片文字…');
     const mod = await import('./ocrOnly.js');
     try { mod.prewarmOCR(); } catch (_) { }
-    const res = await mod.runOCRBlob(file, { statusPrefix: file.name.slice(0, 14) });
+    const res = await mod.runOCRBlob(file, { statusPrefix: file.name.slice(0, 14), mode: readOcrMode(), tableOffset: ctx ? ctx.tableCount : 0 });
+    if (res && Array.isArray(res.tables) && ctx) { collectTables(res.tables); ctx.tableCount += res.tables.length; }
     return res && res.text ? res.text : '';
   }
   if (['txt', 'md', 'text'].includes(ext) || /^text\//i.test(types) || !ext) {
@@ -349,11 +393,17 @@ function buildQuestionData(q, defaults) {
     ? meta.correctRate
     : parseFloat(String(meta.correctRate == null ? '' : meta.correctRate).replace(/[^\d.]/g, ''));
   const correctRate = isFinite(rateNum) && rateNum > 0 ? Math.min(100, Math.round(rateNum * 10) / 10) : 0;
+  // OCR 表格回填后题目会带富文本字段（含 <table>），一并写入题库供练习/背题/导出显示
+  const richKeys = ['stemHtml', 'answerHtml', 'analysisHtml', 'extraHtml'];
+  const rich = {};
+  richKeys.forEach(k => { if (q[k]) rich[k] = q[k]; });
   return {
     source: 'manual',
     type: q.type,
     stem: q.stem,
-    options: q.type === 'judge' ? [] : (q.options || []).map(o => ({ key: o.key, text: o.text })),
+    options: q.type === 'judge' ? [] : (q.options || []).map(o => ({
+      key: o.key, text: o.text, ...(o.html ? { html: o.html } : {}),
+    })),
     answer: q.answer || '',
     analysis: q.analysis || defaults.analysis || '',
     points,
@@ -364,6 +414,7 @@ function buildQuestionData(q, defaults) {
     region,
     correctRate,
     extraText: String(q.extraText || '').trim(),
+    ...rich,
     ...(q.materialId ? { materialId: q.materialId } : {}),
     sourceName: meta.source || defaults.sourceName || '',
     difficulty: (meta.difficulty !== undefined && meta.difficulty !== '' && isFinite(metaDiff) && metaDiff > 0)
@@ -374,6 +425,14 @@ function buildQuestionData(q, defaults) {
 
 
 const clampNum = (v, min, max) => Math.max(min, Math.min(max, v));
+
+/** 题干节点：含表格富文本时按 HTML 渲染，否则纯文本 */
+function stemNode(q, style) {
+  const node = el('span', { style });
+  if (q && q.stemHtml) applyRichHtml(node, q.stemHtml, q.stem || '');
+  else node.textContent = (q && q.stem) || '';
+  return node;
+}
 
 /** 让弹窗/预览框可通过右下角手柄拖拽调整宽高（鼠标与触屏通用） */
 function makeResizable(box, opts = {}) {
@@ -566,6 +625,8 @@ export function openQuizImportModal(opts = {}) {
     statusLine,
   ]));
   body.appendChild(fileInput);
+  // 图片 / 扫描页 OCR 识别模式（纯文本 / 表格 / 流程图），与编辑页共用同一份偏好
+  body.appendChild(buildOcrModePicker());
 
   // ---------- 答案布局 / 题型 ----------
   const selStyle = { padding: '4px 6px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: '11.5px', outline: 'none', fontFamily: 'inherit', maxWidth: '100%' };
@@ -959,7 +1020,9 @@ export function openQuizImportModal(opts = {}) {
         exMat.shared ? el('span', { text: '🔗 共享材料', style: { fontSize: '10px', color: '#2E9E5B' } }) : null,
         editable ? editBtn : null,
       ]);
-      const body = el('div', { class: 'mat-body', text: exMat.text, style: { whiteSpace: 'pre-wrap', maxHeight: '132px', overflowY: 'auto' } });
+      const body = el('div', { class: 'mat-body', style: { maxHeight: '132px', overflowY: 'auto' } });
+      if (exMat.html) applyRichHtml(body, exMat.html, exMat.text);
+      else { body.textContent = exMat.text || ''; body.style.whiteSpace = 'pre-wrap'; }
       node.append(head, body);
       return node;
     };
@@ -996,7 +1059,7 @@ export function openQuizImportModal(opts = {}) {
         check,
         el('span', { text: `${num != null ? num : i + 1}.`, style: { color: 'var(--text-3)', flex: '0 0 auto' } }),
         el('span', { text: quiz.typeText(q.type, true), style: { fontSize: '10.5px', color: '#4A90E2', background: 'rgba(74,144,226,.12)', borderRadius: '4px', padding: '0 5px', flex: '0 0 auto', lineHeight: '1.6' } }),
-        el('span', { text: q.stem, style: { color: 'var(--text)', fontWeight: '600', flex: '1', minWidth: 0, wordBreak: 'break-word', whiteSpace: 'pre-wrap' } }),
+        stemNode(q, { color: 'var(--text)', fontWeight: '600', flex: '1', minWidth: 0, wordBreak: 'break-word', whiteSpace: 'pre-wrap' }),
         editBtn,
       ]));
       const exMat = materialOfQuestion(q);
@@ -1221,7 +1284,7 @@ export function openQuizImportModal(opts = {}) {
         el('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '4px', fontSize: '11.5px', lineHeight: '1.45' } }, [
           el('span', { text: `${i + 1}.`, style: { color: 'var(--text-3)', flex: '0 0 auto' } }),
           el('span', { text: quiz.typeText(q.type, true), style: { fontSize: '10px', color: '#4A90E2', background: 'rgba(74,144,226,.12)', borderRadius: '4px', padding: '0 4px', flex: '0 0 auto', lineHeight: '1.5' } }),
-          el('span', { text: q.stem, style: { color: 'var(--text)', fontWeight: '600', flex: '1', minWidth: 0, wordBreak: 'break-word' } }),
+          stemNode(q, { color: 'var(--text)', fontWeight: '600', flex: '1', minWidth: 0, wordBreak: 'break-word' }),
         ]),
         exMat ? el('div', {
           text: `📄 ${exLabel}${exMat.shared ? ' 🔗共享' : ''}（共 ${exFlat.length} 字）：${exLine.slice(0, 44)}${exLine.length > 44 ? '…' : ''}`,
@@ -1241,12 +1304,15 @@ export function openQuizImportModal(opts = {}) {
 
   function renderPreview() {
     const res = parsePaperText(rawArea.value || '', { answerMode: answerSel.value, typeMode: typeSel.value });
+    // 回填 OCR 表格占位符：题干/材料转成含 <table> 的富文本，纯文本字段保留可读文字
+    res.questions.forEach(hydrateQuestionTables);
     // 同一份材料按内容去重建共享记录：一篇材料可被多道题引用，编辑一处即可同步全部
     bindMaterialsToQuestions(res.questions);
     lastResult = res;
     const s = res.stats;
+    const tableHint = TABLE_OFF.list.length ? ` · 表格 ${TABLE_OFF.list.length} 个` : '';
     statsLine.textContent = res.questions.length
-      ? `识别 ${s.total} 道 · 有答案 ${s.answered} 道 · 无答案 ${s.unanswered} 道${s.sections ? ` · ${s.sections} 个章节` : ''}`
+      ? `识别 ${s.total} 道 · 有答案 ${s.answered} 道 · 无答案 ${s.unanswered} 道${s.sections ? ` · ${s.sections} 个章节` : ''}${tableHint}`
       : '尚未识别到题目';
     hintLine.textContent = res.questions.length
       ? (answerSel.value === 'auto' && res.autoNote ? `${res.autoNote} · 识别结果有误可在上方手动切换答案位置 / 题型` : '预览确认无误后点「确认导入」写入题库')
@@ -1266,12 +1332,14 @@ export function openQuizImportModal(opts = {}) {
     if (!files.length) return;
     let combined = '';
     const errs = [];
+    resetTables();
+    const ctx = { tableCount: 0 };
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const prefix = files.length > 1 ? `[${i + 1}/${files.length}] ` : '';
       onStatus(prefix + `正在解析 ${f.name}…`);
       try {
-        const t = await extractFileText(f, (m) => { statusLine.textContent = prefix + `${f.name}：${m}`; });
+        const t = await extractFileText(f, (m) => { statusLine.textContent = prefix + `${f.name}：${m}`; }, ctx);
         if (t && String(t).trim()) combined += (combined ? '\n\n' : '') + String(t).trim();
         else errs.push(`${f.name}：没有提取到文字`);
       } catch (e) {

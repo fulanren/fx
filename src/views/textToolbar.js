@@ -16,6 +16,34 @@ import { placeFloatingPanel, refreshFloatingPanels } from '../utils/floatPanel.j
 import { createPanelBuilders } from './textToolbarPanels.js';
 import { createContentOps } from './textToolbarContent.js';
 import { cleanPastedText, cleanPastedHtml, PASTE_CLEAN_MODES } from '../utils/pasteClean.js';
+// Excel/WPS 表格粘贴：把剪贴板里的单元格转成可编辑表格对象（table.kg-ocr-table）
+import { detectExcelTable } from '../utils/excelPaste.js';
+import { openTableEditor } from './tableEditor.js';
+import { openGraphEditor } from './graphEditor.js';
+import { getLastPicked } from '../utils/imgWidget.js';
+import { copyObjectToClipboard, findObjectNode, hasObjectHtml, objectKind, insertObjectHtml } from '../utils/objectClipboard.js';
+// 就地编辑的表格 / 关系图：主工具栏格式工具作用于其内部选区时的桥接
+import { objectBeforeFormat, objectAfterFormat, objectThemeColor } from '../utils/objectEditBridge.js';
+
+// 只有先点选对象、再点控制浮层上的「✎ 编辑」按钮才进入对应编辑器；
+// 不再双击直接打开，避免误触。事件由 imgWidget 在被选中对象上派发。
+document.addEventListener('kg-object-edit', (e) => {
+  try {
+    const target = e.target && e.target.closest ? e.target : null;
+    if (!target) return;
+    const t = target.closest('table.kg-ocr-table');
+    if (t && !t.closest('.kg-table-editor-mask')) {
+      const ed = t.closest('[contenteditable="true"]');
+      if (ed) openTableEditor(ed, t);
+      return;
+    }
+    const g = target.closest('.kg-graph');
+    if (g && !g.closest('.kg-graph-editor-mask')) {
+      const ed = g.closest('[contenteditable="true"]');
+      if (ed) openGraphEditor(ed, g);
+    }
+  } catch (_) { }
+});
 
 // ===================================================================
 // 承载 "文字解释" 那一列富文本工具栏的全部构建与交互逻辑。
@@ -78,6 +106,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
   // ==================== 文字格式工具栏 ====================
   const toolbarWrapper = el('div', {
+    class: 'kg-main-toolbar',
     style: {
       display: 'flex', flexDirection: 'column', width: '100%',
       marginBottom: '0', background: 'var(--bg)', padding: lite ? '3px 4px' : '6px',
@@ -97,6 +126,18 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     title: '复制',
     onMousedown: (e) => e.preventDefault(),
     onClick: async () => {
+      // 选中了表格 / 关系图 / 图片对象时，直接复制整个对象（含样式、位置、缩放与图片引用）；
+      // 若正在就地编辑单元格/文字块并选中了文字，则走下方普通文字复制，不整块劫持
+      const selNow = window.getSelection();
+      const c = selNow && selNow.rangeCount ? selNow.getRangeAt(0).startContainer : null;
+      const cEl = c && c.nodeType === 1 ? c : (c && c.parentElement);
+      const inInlineEdit = !!(cEl && cEl.closest && cEl.closest('.kg-graph-editing, .kg-table-editing')) && !!document.querySelector('.kg-inline-editor-bar');
+      const obj = inInlineEdit ? null : findObjectNode(getLastPicked());
+      if (obj) {
+        await copyObjectToClipboard(obj);
+        toastSuccess('已复制' + objectKind(obj) + '，可在富文本中粘贴');
+        return;
+      }
       ctx.activeEditor.focus();
       const sel = window.getSelection();
       if (ctx.savedRange) { sel.removeAllRanges(); sel.addRange(ctx.savedRange); }
@@ -190,7 +231,9 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         }
 
         // 2. 从编辑器中删除选区
+        const inObject = objectBeforeFormat(range);
         range.deleteContents();
+        objectAfterFormat();
 
         // 3. 同步保存
         syncActiveForm();
@@ -275,8 +318,10 @@ export function buildTextToolbar(ctx, extraButtons = []) {
                 sel.addRange(rng);
               }
 
+              const inObject = objectBeforeFormat(rng);
               const spaces = '\u3000'.repeat(count);
               document.execCommand('insertText', false, spaces);
+              const handled = inObject && objectAfterFormat(rng);
 
               // 同步数据
               if (typeof ctx.syncActiveForm === 'function') ctx.syncActiveForm();
@@ -284,8 +329,10 @@ export function buildTextToolbar(ctx, extraButtons = []) {
               if (typeof ctx.queueSave === 'function') ctx.queueSave();
 
               // 存历史记录
-              if (ctx.pushHistory) ctx.pushHistory();
-              else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+              if (!handled) {
+                if (ctx.pushHistory) ctx.pushHistory();
+                else if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+              }
 
               if (typeof ctx.toastSuccess === 'function') ctx.toastSuccess(`已插入 ${count} 格空格`);
               else toastSuccess(`已插入 ${count} 格空格`);
@@ -322,12 +369,34 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     };
     const doInsert = (html, note) => {
       focusEditor();
+      const sel = window.getSelection();
+      const inObject = objectBeforeFormat(sel.rangeCount ? sel.getRangeAt(0) : null);
       document.execCommand('insertHTML', false, html);
+      objectAfterFormat();
       syncActiveForm(); saveExplainRange(); queueSave();
       toastSuccess(note);
     };
     // 带格式粘贴也应用净化：只清行内空格，保留换行与 Tab，不动任何样式标签
     const cleanHtmlWhitespace = (html) => cleanPastedHtml(html, cleanMode);
+    // 应用内复制的表格 / 关系图 / 图片：直接用 DOM 片段插入，绕开 execCommand 的 HTML 净化
+    // （否则关系图里绝对定位的文字块会被拆成普通 span）
+    const tryObject = async (html) => {
+      if (!hasObjectHtml(html)) return false;
+      focusEditor();
+      await insertObjectHtml(ctx.activeEditor, html);
+      syncActiveForm(); saveExplainRange(); queueSave();
+      toastSuccess('已粘贴对象（表格 / 关系图 / 图片）');
+      return true;
+    };
+    // Excel 表格优先：命中则插入可编辑表格对象，不受五档净化影响
+    const tryExcel = (html, text) => {
+      try {
+        const det = detectExcelTable(html, text);
+        if (det.kind !== 'excel') return false;
+        doInsert(det.tableHtml, '已粘贴为可编辑表格（' + det.grid.length + ' 行）');
+        return true;
+      } catch (_) { return false; }
+    };
 
     // ① 系统剪贴板优先：外部复制（Word/Excel/网页/其他 App）和应用内复制都会写系统剪贴板，
     //    必须先读它才能粘到"最新复制的内容"；应用内剪贴板降级为 http/权限受限时的兜底。
@@ -356,6 +425,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
         }
 
         // 系统剪贴板是唯一真相源：复制到这里的一切（内部/外部）都优先用它，天然"只认最新"。
+        // Excel 表格优先识别（无论带格式/纯文本档位都转成可编辑表格对象）
+        if (await tryObject(sysHtml) || tryExcel(sysHtml, sysText)) return;
         // 带格式优先用系统剪贴板自带的 text/html（复制侧已同时写入 HTML+纯文本）。
         if (withFormat && sysHtml) {
           return doInsert(cleanHtmlWhitespace(sysHtml), '已带格式粘贴');
@@ -370,6 +441,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
 
     // ② 系统剪贴板读不到（http / 权限受限）：回退应用内剪贴板，保证应用内复制仍能秒粘
     if (internal) {
+      if (await tryObject(internal.html) || tryExcel(internal.html, internal.text)) return;
       if (withFormat && internal.html) return doInsert(cleanHtmlWhitespace(internal.html), '已粘贴（应用内·带格式）');
       if (internal.text) {
         const t = cleanPastedText(internal.text, cleanMode);
@@ -385,13 +457,17 @@ export function buildTextToolbar(ctx, extraButtons = []) {
     });
     document.body.appendChild(tip);
     const done = () => { tip.remove(); document.removeEventListener('paste', onPaste, true); };
-    const onPaste = (e) => {
+    const onPaste = async (e) => {
       e.preventDefault(); e.stopPropagation(); done();
       const cd = e.clipboardData || window.clipboardData;
       if (!cd) return toastError('无法读取剪贴板');
+      const rawHtml = cd.getData('text/html') || '';
+      const rawText = cd.getData('text/plain') || '';
+      // Excel 表格优先：转成可编辑表格对象
+      if (await tryObject(rawHtml) || tryExcel(rawHtml, rawText)) return;
       if (withFormat) {
-        const html = cd.getData('text/html');
-        const text = cd.getData('text/plain') || '';
+        const html = rawHtml;
+        const text = rawText;
         if (html) doInsert(cleanHtmlWhitespace(html), '已带格式粘贴');
         else if (text) doInsert(escapeHtml(text).replace(/\r?\n/g, '<br>'), '剪贴板无格式，已按纯文本粘贴');
         else toastError('剪贴板为空');
@@ -517,6 +593,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
           const currentSel = window.getSelection();
           if (currentSel.rangeCount && !currentSel.isCollapsed && ctx.activeEditor.contains(currentSel.anchorNode)) {
             const targetRange = currentSel.getRangeAt(0);
+            const inObject = objectBeforeFormat(targetRange);
             let extractedNodes = targetRange.extractContents();
             const walker = document.createTreeWalker(extractedNodes, NodeFilter.SHOW_ELEMENT);
             const elementsToUnwrap = [];
@@ -539,6 +616,7 @@ export function buildTextToolbar(ctx, extraButtons = []) {
             newSpan.style.setProperty('text-decoration', clonedStyles.textDecoration, 'important');
             newSpan.appendChild(extractedNodes);
             targetRange.insertNode(newSpan);
+            objectAfterFormat();
             currentSel.removeAllRanges();
             ctx.activeEditor.dispatchEvent(new Event('input', { bubbles: true }));
             if (typeof syncActiveForm === 'function') syncActiveForm();
@@ -826,6 +904,8 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   // ==================== 4. 基础按钮 ====================
   // 1. 先创建颜色面板
   function execFormat(command, value = null) {
+    // 选区落在正在就地编辑的表格 / 关系图里：先让对象快照本地历史
+    const inObject = objectBeforeFormat();
     const tgt = ctx.activeEditor;
     tgt.focus();
     const sel = window.getSelection();
@@ -917,11 +997,13 @@ export function buildTextToolbar(ctx, extraButtons = []) {
       else if (command === 'mark-line-thick') insertCustomSpan(`border-bottom: 3px solid ${value}; padding-bottom: 1px;`);
     }
 
+    // 对象已接管：刷新 / 重画连线并自己压入全局历史，这里避免重复记步
+    const handled = inObject && objectAfterFormat();
     syncActiveForm();
     saveExplainRange();
     queueSave();
     // 通知历史栈记录一次编辑操作
-    if (typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
+    if (!handled && typeof window.pushHistoryGlobal === 'function') window.pushHistoryGlobal();
     requestAnimationFrame(() => updateFormatStatus());
   };
 
@@ -1182,6 +1264,69 @@ export function buildTextToolbar(ctx, extraButtons = []) {
   toolbarInner.appendChild(btnDeco);
   toolbarInner.appendChild(btnColor);
   toolbarInner.appendChild(btnHighLight);
+
+  // 撤销/重做或失焦后 getLastPicked() 可能为空，按顺序在活动框/内容/解释里找含目标对象的编辑框
+  const pickEditorWith = (sel) => {
+    for (const e of [ctx.activeEditor, ctx.contentInput, ctx.explainInput]) {
+      if (e && e.querySelector && e.querySelector(sel)) return e;
+    }
+    return null;
+  };
+  // 调整表格：所有富文本编辑器共用；点选表格后控制条上也有「✎ 编辑表格」入口
+  if (!lite) {
+    toolbarInner.appendChild(el('div', { style: { width: '1px', height: '16px', background: 'rgba(0,0,0,.1)', margin: '0 4px' } }));
+    toolbarInner.appendChild(createToolBtn(
+      `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>`,
+      '调整表格', () => {
+        // 优先用最近点选的表格对象（点选后选区可能仍停在题干，按选区找会找错编辑器）
+        const picked = getLastPicked();
+        if (picked && picked.tagName === 'TABLE' && picked.matches('table.kg-ocr-table')) {
+          openTableEditor(picked.closest('.rich-text-editor') || ctx.explainInput || ctx.contentInput, picked);
+          return;
+        }
+        let editor = ctx.explainInput || ctx.contentInput;
+        try {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount) {
+            const n = sel.getRangeAt(0).startContainer;
+            const p = n && (n.nodeType === 1 ? n : n.parentElement);
+            const hit = p && p.closest('[contenteditable="true"]');
+            if (hit) editor = hit;
+          }
+        } catch (_) { }
+        if (!editor || !editor.querySelector('table.kg-ocr-table')) {
+          const found = pickEditorWith('table.kg-ocr-table');
+          if (found) editor = found;
+        }
+        openTableEditor(editor);
+      }
+    ));
+    toolbarInner.appendChild(createToolBtn(
+      `<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><circle cx="5" cy="6" r="2"></circle><circle cx="19" cy="6" r="2"></circle><circle cx="12" cy="18" r="2"></circle><line x1="6.5" y1="7.5" x2="11" y2="16.5"></line><line x1="17.5" y1="7.5" x2="13" y2="16.5"></line></svg>`,
+      '编辑关系图', () => {
+        const picked = getLastPicked();
+        if (picked && picked.matches && picked.classList.contains('kg-graph')) {
+          openGraphEditor(picked.closest('.rich-text-editor') || ctx.explainInput || ctx.contentInput, picked);
+          return;
+        }
+        let editor = ctx.explainInput || ctx.contentInput;
+        try {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount) {
+            const n = sel.getRangeAt(0).startContainer;
+            const p = n && (n.nodeType === 1 ? n : n.parentElement);
+            const hit = p && p.closest('[contenteditable="true"]');
+            if (hit) editor = hit;
+          }
+        } catch (_) { }
+        if (!editor || !editor.querySelector('.kg-graph')) {
+          const found = pickEditorWith('.kg-graph');
+          if (found) editor = found;
+        }
+        openGraphEditor(editor);
+      }
+    ));
+  }
 
   // ================== 搜索/替换 … 清空全部 这 7 个按钮，整体挪到「背景高亮」后面 ==================
   // ================== 把外部传进来的 3 个按钮加进来 ==================

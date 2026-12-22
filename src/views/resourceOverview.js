@@ -39,6 +39,28 @@ export async function renderResourceOverview() {
     const taskMap = new Map(tasks.map(t => [t.id, t]));
     const allPoints = (store.getPoints() || []).filter(p => p && !p.deletedAt);
 
+    // 提取一段富文本 HTML 里所有 data-img-id（正文插图只以 data-img-id 引用，不进 imageIds）
+    function extractRichImgIds(html) {
+        const out = [];
+        if (typeof html !== 'string' || html.indexOf('data-img-id') < 0) return out;
+        const re = /data-img-id=["']([^"']+)["']/g;
+        let m;
+        while ((m = re.exec(html)) !== null) out.push(m[1]);
+        return out;
+    }
+
+    // —— 自愈：把「未归属的孤儿真实图片」还原回它原本所在的文件夹卡片 ——
+    // 现象（用户截图）：文件夹分组里只剩灰色「数据丢失」占位（点进去报"图片数据丢失"），
+    //   而真实缩略图全跑到「未归属」；部分真实图虽带正确的文件夹标签，仍显示"未关联卡片"。
+    // 根因：卡片 imageIds / compositeImageIds / 正文 data-img-id 里残留失效 id（images 表查不到），
+    //   而真实图片记录仍在 images 表、自身 group 已指向正确文件夹，只是没被任何卡片引用。
+    // 修复（见 taskPathMap 之后的自愈块）：
+    //   ① 正文里有效但未被引用的图片补进 imageIds；
+    //   ② 卡片各来源的失效 id，用「同文件夹(group 匹配)的孤儿真实图片」按位置回填；
+    //   ③ 仍匹配不到的失效 id 才移除，避免继续显示灰色占位。
+    //   ④ pdf_ 开头的 id 是 PDF 页面动态引用、允许查不到，予以保留。
+    let healedCount = 0;
+
     // 任务即文件夹：用 kg_tasks 的 parentId 向上拼出「任务名路径」作为文件夹层级（如 1/2）
     function buildTaskPathMap(taskList) {
         const byId = new Map(taskList.map(t => [t.id, t]));
@@ -58,6 +80,109 @@ export async function renderResourceOverview() {
         return m;
     }
     const taskPathMap = buildTaskPathMap(tasks);
+
+    // —— 自愈主逻辑（依赖 taskPathMap 的文件夹名路径）——
+    // 收集「孤儿真实图片」：images 表里有实体 blob、但没被任何卡片引用的图片。
+    // 先扫出所有仍被有效引用的 id（imageIds / compositeImageIds / 正文 data-img-id / pdfFiles）。
+    const _referencedIds = new Set();
+    for (const p of allPoints) {
+        (p.imageIds || []).forEach(id => _referencedIds.add(id));
+        (p.compositeImageIds || []).forEach(id => _referencedIds.add(id));
+        [...extractRichImgIds(p.content), ...extractRichImgIds(p.explanation)].forEach(id => _referencedIds.add(id));
+        (p.pdfFiles || []).forEach(pdf => { if (pdf && pdf.id) _referencedIds.add(pdf.id); });
+    }
+    // 孤儿池：按图片自带的 group（文件夹名路径）分桶；group 为空的单列，供无线索时兜底
+    const orphanBuckets = new Map(); // group -> [rec]
+    const orphanNoGroup = [];
+    for (const rec of allImages) {
+        if (rec.type === 'pdf_placeholder') continue;
+        if (_referencedIds.has(rec.id)) continue;
+        if (!rec.originalBlob && !rec.annotatedBlob) continue; // 没有实体，不算可还原的真实图
+        const g = (rec.group || '').trim();
+        if (g) {
+            if (!orphanBuckets.has(g)) orphanBuckets.set(g, []);
+            orphanBuckets.get(g).push(rec);
+        } else {
+            orphanNoGroup.push(rec);
+        }
+    }
+    const isPdfPhId = (id) => typeof id === 'string' && id.indexOf('pdf_') === 0;
+    // 从某个文件夹桶里取一张孤儿图（用完桶再退回无分组池）
+    function takeOrphan(folder) {
+        const b = orphanBuckets.get(folder);
+        if (b && b.length) return b.shift();
+        if (orphanNoGroup.length) return orphanNoGroup.shift();
+        return null;
+    }
+
+    for (const point of allPoints) {
+        // 该卡片的文件夹名路径（与图片 group 同一口径）
+        const folder = taskPathMap.get(point.taskId) || '';
+        const ids = Array.isArray(point.imageIds) ? point.imageIds : [];
+        const compIds = Array.isArray(point.compositeImageIds) ? point.compositeImageIds : [];
+
+        // 正文里"有效但未进 imageIds"的图片，先补进 imageIds（旧逻辑保留）
+        const richValid = [...new Set([...extractRichImgIds(point.content), ...extractRichImgIds(point.explanation)])]
+            .filter(id => imgMap.has(id) && imgMap.get(id).type !== 'pdf_placeholder' && !ids.includes(id));
+
+        // imageIds 的失效 id（images 表查不到、且非 pdf_ 动态引用）
+        const deadIds = ids.filter(id => !imgMap.has(id) && !isPdfPhId(id));
+        // compositeImageIds 的失效 id
+        const deadComp = compIds.filter(id => !imgMap.has(id) && !isPdfPhId(id));
+
+        // 正文 data-img-id 里的失效 id（图片被删/换 id，HTML 里留着旧引用）
+        const deadRich = [...new Set([...extractRichImgIds(point.content), ...extractRichImgIds(point.explanation)])]
+            .filter(id => !imgMap.has(id) && !isPdfPhId(id));
+
+        const need = deadIds.length + deadComp.length + deadRich.length;
+        if (!need && !richValid.length) continue;
+
+        // 修复顺序：imageIds 失效位 → composite 失效位 → 正文失效位 → 剩余正文有效图
+        // 统一从一个"回填队列"取：优先正文有效图，其次同文件夹孤儿图
+        const refill = [...richValid];
+        const grab = () => {
+            const r = refill.length ? refill.shift() : takeOrphan(folder);
+            if (r) _referencedIds.add(r.id); // 已写回卡片，标记为已引用，避免再出现在手动关联候选里
+            return r;
+        };
+
+        let patched = 0;
+        // 回填不到图时保留原失效 id（显示为灰色占位，仍可手动重新关联），绝不静默丢弃用户引用
+        const fixedIds = ids.map(id => {
+            if (!imgMap.has(id) && !isPdfPhId(id)) { const r = grab(); if (r) { patched++; return r.id; } return id; }
+            return id;
+        });
+        const fixedComp = compIds.map(id => {
+            if (!imgMap.has(id) && !isPdfPhId(id)) { const r = grab(); if (r) { patched++; return r.id; } return id; }
+            return id;
+        });
+
+        // 正文 HTML 里的失效 data-img-id 替换成回填的真实 id
+        let newContent = point.content, newExplain = point.explanation;
+        const rewriteRich = (html) => {
+            if (typeof html !== 'string' || html.indexOf('data-img-id') < 0) return html;
+            return html.replace(/data-img-id=["']([^"']+)["']/g, (full, id) => {
+                if (imgMap.has(id) || isPdfPhId(id)) return full;
+                const r = grab();
+                if (r) { patched++; return full.replace(id, r.id); }
+                return full; // 无图可补，保留原样（下面仍会作为 lost 占位显示）
+            });
+        };
+        newContent = rewriteRich(newContent);
+        newExplain = rewriteRich(newExplain);
+        // 剩余正文有效图（richValid 未被消耗的）追加进 imageIds
+        while (refill.length) { fixedIds.push(refill.shift()); patched++; }
+
+        if (patched) {
+            point.imageIds = fixedIds;
+            point.compositeImageIds = fixedComp;
+            point.content = newContent;
+            point.explanation = newExplain;
+            try { store.updatePoint(point.id, { imageIds: fixedIds, compositeImageIds: fixedComp, content: newContent, explanation: newExplain }); }
+            catch (e) { console.warn('[资源总览] 图片自愈写回失败', e); }
+            healedCount += patched;
+        }
+    }
 
     let lostCount = 0;
 
@@ -87,11 +212,20 @@ export async function renderResourceOverview() {
         const pointFolder = taskPathMap.get(point.taskId) || '';
         const _startIdx = allFiles.length;
 
-        // 记录引用来源（img/composite/pdf），复制到其它文件夹时挂回对应数组
+        // 记录引用来源（img/composite/pdf/rich），复制到其它文件夹时挂回对应数组
         const imgRefs = [
             ...(point.imageIds || []).map(id => ({ id, kind: 'img' })),
             ...(point.compositeImageIds || []).map(id => ({ id, kind: 'composite' }))
         ];
+        // 富文本正文 / 解析里的插图只以 data-img-id 写在 HTML 中，并不会进 imageIds 数组。
+        // 必须一并扫描，否则这些图片会在下面「补扫 images 表」时被误判成「未归属」，
+        // 用户看到的就是「文件夹里只剩灰色丢失占位、真实图全跑到未归属」。
+        const _refSeen = new Set(imgRefs.map(r => r.id));
+        for (const id of [...extractRichImgIds(point.content), ...extractRichImgIds(point.explanation)]) {
+            if (_refSeen.has(id)) continue;
+            _refSeen.add(id);
+            imgRefs.push({ id, kind: 'rich' });
+        }
         imgRefs.forEach(({ id, kind }) => {
             if (imgMap.has(id)) {
                 const rec = imgMap.get(id);
@@ -126,16 +260,44 @@ export async function renderResourceOverview() {
         }
     });
 
+    // 未关联到任何卡片的文件也要露出：从「图片来源」面板导入的图片/PDF、
+    // 富文本编辑窗口插图、以及新建卡片未保存时的暂存图，都只落在 images/pdfs 表却不在 imageIds 里。
+    // 上面按卡片扫描看不到它们，这里补扫两张表，按 id 去重后归到「未归属」。
+    const linkedIds = new Set(allFiles.map(f => f.type + ':' + f.id));
+    for (const rec of allImages) {
+        if (linkedIds.has('img:' + rec.id)) continue;
+        if (rec.type === 'pdf_placeholder') {
+            const pid = rec.pdfId || rec.id;
+            if (!linkedIds.has('pdf:' + pid)) {
+                pushFile({ type: 'pdf', id: pid, rec: pdfMap.get(pid) || { id: pid, name: pickName(rec, rec.pdfId || pid), blob: null }, taskName: '未归属文件夹', chapterName: '', pointContent: '（未关联卡片）', pointId: '', pointFolder: '', refKind: 'orphan' });
+                linkedIds.add('pdf:' + pid);
+            }
+            continue;
+        }
+        pushFile({ type: 'img', id: rec.id, rec, taskName: '未归属文件夹', chapterName: '', pointContent: '（未关联卡片）', pointId: '', pointFolder: '', refKind: 'orphan' });
+        linkedIds.add('img:' + rec.id);
+    }
+    for (const rec of allPdfs) {
+        if (linkedIds.has('pdf:' + rec.id)) continue;
+        pushFile({ type: 'pdf', id: rec.id, rec, taskName: '未归属文件夹', chapterName: '', pointContent: '（未关联卡片）', pointId: '', pointFolder: '', refKind: 'orphan' });
+        linkedIds.add('pdf:' + rec.id);
+    }
+
     view.innerHTML = '';
 
     if (allFiles.length === 0) {
-        view.appendChild(el('div', { class: 'empty', text: '系统里还没有上传过任何图片或 PDF 附件。' }));
+        view.appendChild(el('div', { class: 'empty', text: '系统里还没有上传过任何图片或 PDF 附件（含未关联卡片的文件）。' }));
         return;
+    }
+
+    // 若本次自愈把失效引用重新接回了真实图片，给出提示
+    if (healedCount > 0) {
+        view.appendChild(el('div', { style: { padding: '6px 11px', background: '#E8F6EC', color: '#1B7A3D', fontSize: '11px', lineHeight: '1.4', borderBottom: '1px solid rgba(0,0,0,.06)' }, text: '✅ 已自动还原 ' + healedCount + ' 处图片：把「未归属」里带正确文件夹归属的真实图片接回了原卡片的失效引用，灰色「数据丢失」占位与「未归属」重复项已消除。' }));
     }
 
     // 若存在仅留关联记录（内容丢失）的附件，顶部给出醒目提示
     if (lostCount > 0) {
-        view.appendChild(el('div', { style: { padding: '6px 11px', background: '#FFF4E5', color: '#B26A00', fontSize: '8px', lineHeight: '1', borderBottom: '1px solid rgba(0,0,0,.06)' }, text: '⚠️ 共有 ' + lostCount + ' 个附件仅保留了关联记录（图片/PDF 的实际内容不在数据库中），下面列出的是它们的名称与归属，点击或预览将无法打开。' }));
+        view.appendChild(el('div', { style: { padding: '6px 11px', background: '#FFF4E5', color: '#B26A00', fontSize: '11px', lineHeight: '1.4', borderBottom: '1px solid rgba(0,0,0,.06)' }, text: '⚠️ 仍有 ' + lostCount + ' 个附件找不到实际内容（既无本体、也无同文件夹的可还原图片），点开详情可手动重新关联到一张真实图片。' }));
     }
 
     // ================= 2. 顶部工具栏 =================
@@ -544,7 +706,7 @@ export async function renderResourceOverview() {
 
     // 跳到该资源所属卡片的「真实文件夹页」：路由 #/folder/{taskId}（任务即文件夹）
     function goToPointFolder(item) {
-        if (!item.taskId) { toastError('该资源没有关联到具体文件夹/任务'); return; }
+        if (!item.taskId) { toastError('该资源未关联到卡片，属于「未归属」资源'); return; }
         navigate('#/folder/' + item.taskId);
     }
     // 按文件夹筛选（dim: 'point' 卡片文件夹 / 'file' 卡片内文件文件夹）
@@ -649,9 +811,11 @@ export async function renderResourceOverview() {
             row.appendChild(el('span', { style: { flex: '1', fontSize: '12px', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: '1.25' }, text: displayName }));
             // —— 右侧归属区：所属卡片（点击跳转）+ 所属文件夹（点击筛选） ——
             row.appendChild(el('span', {
-                title: '所属卡片：' + (item.pointContent || '(空卡片)') + '\n点击打开该卡片所在的真实文件夹页',
-                style: { fontSize: '10px', padding: '1px 5px', background: '#EAF1FF', borderRadius: '4px', color: 'var(--primary-dark)', whiteSpace: 'nowrap', cursor: 'pointer', maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis', border: '1px solid rgba(37,99,235,.15)', flexShrink: '0', lineHeight: '1.4' },
-                text: '🃏 ' + (item.pointContent || '卡片').toString().slice(0, 10),
+                title: item.pointId
+                    ? '所属卡片：' + (item.pointContent || '(空卡片)') + '\n点击打开该卡片所在的真实文件夹页'
+                    : '该资源未关联到卡片（从图片来源面板导入 / 富文本插图等），可正常预览使用',
+                style: { fontSize: '10px', padding: '1px 5px', background: item.pointId ? '#EAF1FF' : '#f0f0f0', borderRadius: '4px', color: item.pointId ? 'var(--primary-dark)' : '#888', whiteSpace: 'nowrap', cursor: 'pointer', maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis', border: '1px solid rgba(37,99,235,.15)', flexShrink: '0', lineHeight: '1.4' },
+                text: '🃏 ' + (item.pointId ? (item.pointContent || '卡片').toString().slice(0, 10) : '未关联卡片'),
                 onClick: (e) => { e.stopPropagation(); goToPointFolder(item); }
             }));
             if (item.fileGroup) {
@@ -742,6 +906,78 @@ export async function renderResourceOverview() {
         }
     }
 
+    // 手动重新关联：把某个失效引用接到一张真实图片上（自愈配对不了的兜底）
+    function openRelinkDialog(item, parentMask) {
+        // 候选 = 仍未归属的真实图片（自愈桶里剩余的 + 无分组池里剩余的），按 id 去重
+        const candidates = [];
+        const candSeen = new Set();
+        const addCand = (rec) => {
+            if (!rec || candSeen.has(rec.id)) return;
+            if (!rec.originalBlob && !rec.annotatedBlob) return;
+            candSeen.add(rec.id);
+            candidates.push(rec);
+        };
+        orphanBuckets.forEach(b => b.forEach(addCand));
+        orphanNoGroup.forEach(addCand);
+        // 还有一类：images 表里存在、但在 allFiles 里显示为「未归属」的（上面两池已覆盖绝大部分）
+        for (const rec of allImages) {
+            if (rec.type === 'pdf_placeholder' || !_referencedIds.has(rec.id)) addCand(rec);
+        }
+
+        const relinkMask = el('div', { class: 'confirm-mask', style: { zIndex: 100000 }, onClick: (e) => { if (e.target === relinkMask) relinkMask.remove(); } });
+        const box = el('div', { class: 'confirm-box confirm-box--compact', style: { maxWidth: '420px' } }, [
+            el('h3', { text: '🔗 重新关联图片' }),
+            el('p', { style: { fontSize: '12px', color: 'var(--text-2)', margin: '8px 0' }, text: '失效引用：' + (item.rec.name || item.id) + '。请选择一张真实图片接回该卡片：' })
+        ]);
+        if (!candidates.length) {
+            box.appendChild(el('div', { style: { padding: '16px', textAlign: 'center', color: 'var(--text-2)', fontSize: '13px' }, text: '当前没有可关联的未归属真实图片。请先在「图片来源」面板导入图片，或到图片列表把一张图片放入对应文件夹。' }));
+        } else {
+            const list = el('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '320px', overflowY: 'auto', marginBottom: '12px' } });
+            candidates.forEach(rec => {
+                const btn = el('button', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '5px 8px', background: 'var(--bg)', border: '1px solid rgba(0,0,0,.08)', borderRadius: '6px', cursor: 'pointer', textAlign: 'left' } });
+                const tb = el('span', { style: { width: '28px', height: '28px', flexShrink: '0', borderRadius: '4px', overflow: 'hidden', background: '#eee', display: 'flex', alignItems: 'center', justifyContent: 'center' }, text: '🖼' });
+                const blob = rec.annotatedBlob || rec.originalBlob;
+                if (blob) { const url = URL.createObjectURL(blob); tb.appendChild(el('img', { src: url, style: { width: '100%', height: '100%', objectFit: 'cover' }, onLoad: () => URL.revokeObjectURL(url) })); tb.textContent = ''; }
+                btn.appendChild(tb);
+                btn.appendChild(el('span', { style: { flex: '1', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: rec.name || rec.id }));
+                if (rec.group) btn.appendChild(el('span', { style: { fontSize: '10px', color: 'var(--primary-dark)', flexShrink: '0' }, text: '🗂' + rec.group.split('/').pop() }));
+                btn.onclick = () => {
+                    const pt = allPoints.find(p => p.id === item.pointId);
+                    if (!pt) { toastError('未找到该卡片，无法关联'); return; }
+                    const oldId = item.id;
+                    let changed = false;
+                    if (item.refKind === 'composite') {
+                        pt.compositeImageIds = (pt.compositeImageIds || []).map(id => id === oldId ? rec.id : id); changed = true;
+                    } else if (item.refKind === 'rich') {
+                        const rw = (html) => typeof html === 'string' ? html.replace(new RegExp('data-img-id=("|\')' + oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\1', 'g'), m => m.replace(oldId, rec.id)) : html;
+                        pt.content = rw(pt.content); pt.explanation = rw(pt.explanation); changed = true;
+                    } else {
+                        pt.imageIds = (pt.imageIds || []).map(id => id === oldId ? rec.id : id); changed = true;
+                    }
+                    if (changed) {
+                        try { store.updatePoint(pt.id, { imageIds: pt.imageIds, compositeImageIds: pt.compositeImageIds, content: pt.content, explanation: pt.explanation }); }
+                        catch (e) { console.warn('[资源总览] 手动关联写回失败', e); }
+                        // 从候选池移除，避免重复关联
+                        candSeen.add(rec.id);
+                        for (const b of orphanBuckets.values()) { const i = b.findIndex(x => x.id === rec.id); if (i >= 0) b.splice(i, 1); }
+                        const ni = orphanNoGroup.findIndex(x => x.id === rec.id); if (ni >= 0) orphanNoGroup.splice(ni, 1);
+                        relinkMask.remove();
+                        if (parentMask && parentMask.parentNode) parentMask.remove();
+                        toastSuccess('已重新关联，正在刷新列表…');
+                        renderContent();
+                    }
+                };
+                list.appendChild(btn);
+            });
+            box.appendChild(list);
+        }
+        box.appendChild(el('div', { class: 'confirm-actions' }, [
+            el('button', { class: 'btn btn-ghost', text: '取消', onClick: () => relinkMask.remove() })
+        ]));
+        relinkMask.appendChild(box);
+        document.body.appendChild(relinkMask);
+    }
+
     // 文件详情弹窗
     function showFileDetails(item) {
         let sizeText = '未知';
@@ -768,7 +1004,10 @@ export async function renderResourceOverview() {
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '创建时间' }), el('span', { text: item.rec.createdAt ? new Date(item.rec.createdAt).toLocaleString() : '未知' })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '所属卡片文件夹' }), el('span', { text: item.pointFolder || '（未分组）', style: { fontWeight: '600' } })]),
                     el('div', { style: { display: 'flex', justifyContent: 'space-between' } }, [el('span', { style: { color: 'var(--text-2)' }, text: '卡片内文件夹' }), el('span', { text: item.fileGroup || '（未分组）' })]),
-                    el('div', { style: { display: item.rec.lost ? 'flex' : 'none', justifyContent: 'center', background: '#FFF4E5', padding: '6px 8px', borderRadius: '6px' } }, [el('span', { style: { color: '#B26A00', fontSize: '12px' }, text: '⚠ 该附件内容已丢失（仅保留关联记录，无法预览）' })]),
+                    el('div', { style: { display: item.rec.lost ? 'flex' : 'none', flexDirection: 'column', alignItems: 'center', gap: '6px', background: '#FFF4E5', padding: '8px', borderRadius: '6px' } }, [
+                        el('span', { style: { color: '#B26A00', fontSize: '12px' }, text: '⚠ 该附件内容已丢失（仅保留关联记录，无法预览）' }),
+                        el('button', { class: 'btn btn-sm btn-primary', text: '🔗 手动重新关联到一张真实图片', onClick: () => openRelinkDialog(item, mask) })
+                    ]),
                     //加上标签输入框
                     el('div', { style: { marginTop: '12px', borderTop: '1px solid rgba(0,0,0,.05)', paddingTop: '12px' } }, [
                         el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginBottom: '6px' }, text: '自定义标签 (用逗号隔开)' }),

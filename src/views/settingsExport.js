@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { toastSuccess, toastError } from '../ui/toast.js';
 import { confirmBox } from '../ui/confirm.js';
 import { dbGet, dbPut } from '../db.js';
-import { hydrateForExport } from '../utils/richimg.js';
+import { hydrateForExport, GRAPH_EXPORT_CSS } from '../utils/richimg.js';
 import { toMarkdown as rtToMarkdown, toPlain as rtToPlain } from '../utils/richtext.js';
 import { showCustomColorManager, getCustomColors, MODULES } from '../utils/backupShared.js';
 
@@ -956,6 +956,7 @@ function showHtmlPreviewModal(currentStyles, realSampleData = null, onSaved = nu
       body.wb-compact .point-item { margin-bottom: 5px !important; padding: 4px 6px !important; }
       body.wb-compact .point-title { margin-bottom: 3px !important; }
       ${extraStyles}
+      ${GRAPH_EXPORT_CSS}
     </style></head><body contenteditable="true">
       <h1>${sampleTitle}</h1>
       <h2>${sampleFolder}</h2>
@@ -2081,6 +2082,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
         .tag { display:inline-block; padding: 0 6px; margin-right:6px; border-radius:4px; background:${themeColor}15; color:${themeColor}; font-size: 12px; font-weight: normal; border: 1px solid ${themeColor}30; }
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
         ${extraStyles}
+        ${GRAPH_EXPORT_CSS}
       `;
 
       const htmlContent = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${fileNamePrefix}</title><style>${cssStyles}</style></head><body>${bodyHtml}</body></html>`;
@@ -2548,6 +2550,7 @@ async function buildPrintHTML(exportTasks, exportChapters, exportPoints, fileNam
     #wb-edit-bar input[type=number] { width: 28px; height: 20px; font-size: 11px; border: 1px solid #bcdcec; border-radius: 4px; background: #fff; color: #2b6f92; padding: 0; }
     #wb-edit-bar input[type=number]::-webkit-inner-spin-button, #wb-edit-bar input[type=number]::-webkit-outer-spin-button { opacity: 1; margin: 0; }
     #wb-doc { outline: none; }
+    ${GRAPH_EXPORT_CSS}
     /* 一键紧凑排版：间距由工具栏「紧凑度」(--wb-cgap，默认5px) 统一驱动，数字越小越紧 */
     #wb-doc.wb-compact .point { margin-bottom: var(--wb-cgap) !important; padding: calc(var(--wb-cgap) * 0.8) calc(var(--wb-cgap) * 1.2) !important; }
     #wb-doc.wb-compact .point-title { margin-bottom: calc(var(--wb-cgap) * 0.5) !important; }

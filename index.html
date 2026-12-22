@@ -136,21 +136,38 @@
       } catch (e) { }
 
       window.addEventListener('load', () => {
+        let barShown = false;
+        const showUpdateBar = () => {
+          if (barShown) return;
+          barShown = true;
+          const bar = document.createElement('div');
+          bar.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1D3557;color:#fff;padding:10px 16px;border-radius:10px;z-index:999998;font-size:14px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+          bar.innerHTML = '<span>发现新版本：当前界面是旧版，刷新后才能用上最新功能</span>';
+          const btn = document.createElement('button');
+          btn.textContent = '立即刷新';
+          btn.className = 'btn btn-sm';
+          btn.onclick = () => location.reload();
+          bar.appendChild(btn);
+          document.body.appendChild(bar);
+        };
+        // sw.js 安装后立即 skipWaiting()+claim()，reg.waiting 几乎不会出现，
+        // 旧逻辑只判断 reg.waiting 会让「发现新版本」提示永远不显示、页面一直用旧模块。
+        // 这里同时监听 controllerchange / updatefound：新 SW 接管后提示刷新，避免改了代码却还是旧界面。
+        const hadController = !!navigator.serviceWorker.controller;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (hadController) showUpdateBar();
+        });
         navigator.serviceWorker.register('./sw.js').then(reg => {
-          if (reg.waiting) {
-            const bar = document.createElement('div');
-            bar.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1D3557;color:#fff;padding:10px 16px;border-radius:10px;z-index:999998;font-size:14px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.25)';
-            bar.innerHTML = '<span>发现新版本</span>';
-            const btn = document.createElement('button');
-            btn.textContent = '立即刷新';
-            btn.className = 'btn btn-sm';
-            btn.onclick = () => {
-              if (reg.waiting) reg.waiting.postMessage('SKIP_WAITING');
-              else location.reload();
-            };
-            bar.appendChild(btn);
-            document.body.appendChild(bar);
-          }
+          if (reg.waiting) showUpdateBar();
+          // 打开页面时主动检查一次更新：改了代码后用户只要重新打开页面就能看到提示
+          reg.update().catch(() => { });
+          reg.addEventListener('updatefound', () => {
+            const nw = reg.installing;
+            if (!nw) return;
+            nw.addEventListener('statechange', () => {
+              if (nw.state === 'activated' && navigator.serviceWorker.controller) showUpdateBar();
+            });
+          });
         }).catch(err => { });
       });
     })();

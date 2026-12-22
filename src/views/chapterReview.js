@@ -253,6 +253,7 @@ export function startReviewMode(points, chapterId) {
       innerHTML: reviewContentHtml
     });
     card.appendChild(reviewContentEl);
+    setTimeout(() => fitExplainDisplay(reviewContentEl), 0);
     // 正文图片落库后只留 data-img-id，复习页展示时重新水合，避免空白/破图
     if (p.content && /\bdata-img-id=/.test(p.content)) {
       hydrateExplainImgsForDisplay(reviewContentHtml).then(h => {

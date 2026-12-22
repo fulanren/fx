@@ -171,6 +171,8 @@ export function pointCard(p, folderId, allPtsCache = null) {
             },
             innerHTML: titleHtml
           });
+          // 正文里拖动过的表格/关系图是绝对定位，挂载后按最低点撑开容器，避免压住标题或落到卡片外
+          setTimeout(() => fitExplainDisplay(titleEl), 0);
           // 正文里的图片落库后只保留 data-img-id（无临时 blob 地址），列表展示时重新水合成可显示的图片
           if (p.content && /\bdata-img-id=/.test(p.content)) {
             hydrateExplainImgsForDisplay(titleHtml).then(h => {

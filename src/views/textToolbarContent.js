@@ -6,6 +6,10 @@ import { confirmBox } from '../ui/confirm.js';
 import { placeFloatingPanel, refreshFloatingPanels } from '../utils/floatPanel.js';
 import { isMobile } from '../utils/platform.js';
 import { enableDragReorder } from '../ui/reorder.js';
+import { objectBeforeFormat, objectAfterFormat } from '../utils/objectEditBridge.js';
+import { openTableEditor } from './tableEditor.js';
+import { openGraphEditor } from './graphEditor.js';
+import { cleanStaleEditingState } from '../utils/imgWidget.js';
 
 // ==================== 内容操作工厂 ====================
 // api 由主文件 textToolbar.js 注入。
@@ -76,8 +80,10 @@ export function createContentOps(api) {
             const range = savedQuoteRange.cloneRange();
             const blockquote = document.createElement('blockquote');
             blockquote.style.cssText = 'border-left: 4px solid #ccc; margin: 8px 0; padding: 4px 12px; color: #666; background: rgba(0,0,0,0.03); border-radius: 0 4px 4px 0; font-size: 14px; display: block;';
+            const inObject = objectBeforeFormat(savedQuoteRange);
             blockquote.appendChild(range.extractContents());
             range.insertNode(blockquote);
+            objectAfterFormat(savedQuoteRange);
             syncActiveForm(); queueSave(); quotePanel.remove();
           }
         }));
@@ -491,7 +497,9 @@ export function createContentOps(api) {
           renderedHtml = latexCode;
         }
         const formulaHtml = `<span class="math-node" contenteditable="false" data-latex="${latexCode.replace(/"/g, '&quot;')}" style="display:inline-block; padding: 2px 4px; margin: 0 2px; background: rgba(142,202,230,0.15); border-radius: 4px; cursor: pointer; vertical-align: middle;">${renderedHtml}</span>&nbsp;`;
+        const inObject = objectBeforeFormat(savedFormulaRange);
         document.execCommand('insertHTML', false, formulaHtml);
+        objectAfterFormat(savedFormulaRange);
         syncActiveForm(); queueSave(); formulaPanel.remove();
       }
 
@@ -910,6 +918,26 @@ export function createContentOps(api) {
 
   function restoreHistoryState(state) {
     if (!state) return;
+    // 撤销/重做会用 innerHTML 整体替换编辑框，正在就地编辑的表格/关系图节点会被换成新节点。
+    // 先记住当前编辑的是哪个编辑框里的第几个同类对象，恢复后自动重开工具条，
+    // 避免「点撤销后编辑面板消失、也调不出来」。
+    const reopenDescs = [];
+    document.querySelectorAll('.kg-inline-editor-bar').forEach(b => {
+      try {
+        const host = b.parentElement;
+        // bar 停靠在编辑框所在的 .field 内（编辑框的父级），所以用 host.contains(editor) 判断归属
+        const ed = (contentInput && host && (host === contentInput || host.contains(contentInput))) ? contentInput
+          : (explainInput && host && (host === explainInput || host.contains(explainInput))) ? explainInput : null;
+        if (!ed) return;
+        // 优先用面板自己记录的对象与类型，表格/关系图同时展开时也能各自准确恢复
+        const kind = b.dataset.kgKind || (ed.querySelector('table.kg-table-editing') ? 'table' : ed.querySelector('.kg-graph-editing') ? 'graph' : null);
+        if (!kind) return;
+        const sel = kind === 'table' ? 'table.kg-ocr-table' : '.kg-graph';
+        const work = b._kgWork || (kind === 'table' ? ed.querySelector('table.kg-table-editing') : ed.querySelector('.kg-graph-editing'));
+        const idx = Math.max(0, [...ed.querySelectorAll(sel)].indexOf(work));
+        reopenDescs.push({ ed, kind, idx });
+      } catch (_) { }
+    });
     const hasBoth = ('contentFull' in state) || ('explainFull' in state);
     if (hasBoth) {
       // 新版快照：两个编辑框一起恢复（内容 + 解释），避免互相覆盖
@@ -937,6 +965,9 @@ export function createContentOps(api) {
       ctx.activeEditor.style.backgroundImage = state.bgImage || '';
       ctx.activeEditor.style.border = state.border || '';
     }
+    // 历史快照可能是在就地编辑工具条打开时抓的，恢复后先洗掉编辑态，再由下方按对象重开
+    cleanStaleEditingState(contentInput);
+    if (explainInput) cleanStaleEditingState(explainInput);
 
     // 恢复光标
     if (state.offset) {
@@ -965,6 +996,21 @@ export function createContentOps(api) {
     try { syncActiveForm(); } catch (e) { }
     try { queueSave(); } catch (e) { }
     if (typeof window.__wbDeselectImage === 'function') { try { window.__wbDeselectImage(); } catch (e) { } }
+    // 撤销/重做会用 innerHTML 整体替换编辑器内容，正在就地编辑的表格/关系图对象已被换成新节点。
+    // 工具浮层挂在 body 上不会自动消失，这里静默收起（不能走 _kgClose，否则会再记一步历史污染撤销栈）。
+    document.querySelectorAll('.kg-inline-editor-bar').forEach(b => {
+      try { if (typeof b._kgSilentClose === 'function') b._kgSilentClose(); else b.remove(); } catch (_) { try { b.remove(); } catch (__) { } }
+    });
+    // 重开撤销/重做后仍存在的同一对象工具条（不记新历史，保持撤销栈干净）
+    reopenDescs.forEach(({ ed, kind, idx }) => {
+      const sel = kind === 'table' ? 'table.kg-ocr-table' : '.kg-graph';
+      const work = [...ed.querySelectorAll(sel)][idx];
+      if (!work) return;
+      try {
+        if (kind === 'table') openTableEditor(ed, work);
+        else openGraphEditor(ed, work);
+      } catch (_) { }
+    });
   }
 
   window.doUndoGlobal = function () {

@@ -12,6 +12,7 @@ import { navigate } from '../router.js';
 import { MODULES, getCustomColors, showCustomColorManager } from '../utils/backupShared.js';
 import * as quiz from '../utils/quizStore.js';
 import { loadToolPrefs } from '../utils/floatPanel.js';
+import { readVisionConfig, saveVisionConfig, VISION_PRESETS, testVisionConfig } from '../utils/visionOcr.js';
 
 
 // 设置页保留 re-export 兼容旧引用；导出/导入入口已改为直接加载对应模块（不再连带解析整个设置页）。
@@ -635,6 +636,87 @@ export function renderSettings() {
       ])
     ])
   ]));
+
+  // ============ 6. AI 视觉识别（OCR 增强，可选） ============
+  const visionCfg = readVisionConfig();
+  const visionPresetIds = VISION_PRESETS.map(p => p.id);
+  const visionStatus = el('div', { style: { fontSize: '12px', color: 'var(--text-2)', minHeight: '16px' } });
+  const presetSelect = el('select', { id: 'vision-provider', style: { width: '100%' } },
+    VISION_PRESETS.map(p => el('option', { value: p.id, text: p.label, selected: p.id === visionCfg.provider })));
+  const urlInput = el('input', { id: 'vision-url', type: 'text', placeholder: 'https://…/v1', value: visionCfg.baseUrl });
+  const modelInput = el('input', { id: 'vision-model', type: 'text', placeholder: '例如 qwen-vl-max', value: visionCfg.model });
+  const keyInput = el('input', { id: 'vision-key', type: 'password', placeholder: 'API Key（仅存本机浏览器）', value: visionCfg.apiKey });
+  const enabledBox = el('input', { type: 'checkbox', checked: visionCfg.enabled });
+  const hintEl = el('div', { style: { fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.6' } });
+
+  const applyPreset = () => {
+    const p = VISION_PRESETS.find(x => x.id === presetSelect.value);
+    if (p && p.baseUrl) urlInput.value = p.baseUrl;
+    if (p && p.model) modelInput.value = p.model;
+    hintEl.textContent = p ? p.hint : '';
+  };
+  presetSelect.addEventListener('change', applyPreset);
+
+  const collectCfg = () => ({
+    enabled: !!enabledBox.checked,
+    provider: presetSelect.value,
+    baseUrl: urlInput.value.trim(),
+    model: modelInput.value.trim(),
+    apiKey: keyInput.value.trim(),
+  });
+
+  view.appendChild(el('div', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [el('span', { text: '🤖 AI 视觉识别（可选）' })]),
+    el('div', { class: 'section-body', style: { paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px' } }, [
+      el('div', { style: { fontSize: '13px', color: 'var(--text-2)', lineHeight: '1.6' } }, [
+        '图片/PDF 识别默认用离线 OCR（无需联网）。如需更准确地还原',
+        el('b', { text: '表格行列' }), '、', el('b', { text: '流程层级' }), '和', el('b', { text: '交叉对应关系' }),
+        '，可填入任意兼容 OpenAI 格式的多模态大模型；识别时优先用它，失败自动回退离线 OCR。',
+      ]),
+      el('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', cursor: 'pointer' } }, [
+        enabledBox,
+        el('span', { text: '启用 AI 视觉识别（需联网，按服务商计费）' }),
+      ]),
+      el('div', { class: 'field' }, [el('label', { text: '服务商预设' }), presetSelect]),
+      hintEl,
+      el('div', { class: 'field' }, [el('label', { text: 'API 地址（OpenAI 兼容 /chat/completions 所在根地址）' }), urlInput]),
+      el('div', { class: 'field' }, [el('label', { text: '模型名' }), modelInput]),
+      el('div', { class: 'field' }, [el('label', { text: 'API Key' }), keyInput]),
+      el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' } }, [
+        el('button', {
+          class: 'btn btn-primary btn-sm', text: '💾 保存配置',
+          onClick: () => {
+            saveVisionConfig(collectCfg());
+            visionStatus.textContent = '已保存。API Key 仅存本机浏览器，不会上传。';
+            visionStatus.style.color = 'var(--primary-dark)';
+          },
+        }),
+        el('button', {
+          class: 'btn btn-ghost btn-sm', text: '🔌 测试连接',
+          onClick: async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            visionStatus.style.color = 'var(--text-2)';
+            visionStatus.textContent = '正在测试…';
+            try {
+              await testVisionConfig(collectCfg());
+              visionStatus.style.color = 'var(--primary-dark)';
+              visionStatus.textContent = '✅ 连接成功，模型可用';
+            } catch (err) {
+              visionStatus.style.color = 'var(--danger)';
+              visionStatus.textContent = '❌ ' + ((err && err.message) || err);
+            } finally { btn.disabled = false; }
+          },
+        }),
+        el('button', {
+          class: 'btn btn-ghost btn-sm', text: '填入预设',
+          onClick: () => { applyPreset(); visionStatus.textContent = '已填入所选预设的地址与模型名，请再填 API Key 并保存。'; visionStatus.style.color = 'var(--text-2)'; },
+        }),
+      ]),
+      visionStatus,
+    ])
+  ]));
+  applyPreset();
 }
 
 

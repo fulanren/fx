@@ -44,6 +44,230 @@ textarea,
   scroll-margin-bottom: 250px;
 }
 
+/* OCR 识别重建的表格：紧凑、带边框，窄屏可横向滚动，不撑破题干卡片 */
+.kg-ocr-table {
+  border-collapse: collapse;
+  display: table;
+  width: auto;
+  max-width: 100%;
+  margin: 3px 0;
+  font-size: .92em;
+  line-height: 1.35;
+}
+.qz-rich .kg-ocr-table { overflow-x: auto; }
+.kg-ocr-table th,
+.kg-ocr-table td {
+  border: 1px solid rgba(0, 0, 0, .28);
+  padding: 2px 7px;
+  text-align: left;
+  vertical-align: middle;
+  white-space: normal;          /* 合并单元格里的长文字要能换行，不再顶破布局 */
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.kg-ocr-table th {
+  background: rgba(74, 144, 226, .12);
+  font-weight: 700;
+  text-align: center;           /* 表头居中，贴近原表格视觉 */
+}
+/* 列数较多的表格让单元格平均分布，避免某列被长文字撑得过宽 */
+.kg-ocr-table { table-layout: auto; }
+
+/* AI 视觉识别：交叉对应图（原图 + 对应关系表） */
+.kg-vision-cross { margin: 5px 0; }
+.kg-vision-cross-title { font-weight: 700; color: var(--primary-dark, #5FA8C7); margin: 2px 0 4px; }
+.kg-vision-pairs { width: 100%; }
+.kg-vision-pairs th,
+.kg-vision-pairs td { white-space: normal; vertical-align: top; word-break: break-word; }
+.kg-vision-pairs th:first-child,
+.kg-vision-pairs td:first-child { width: 32%; font-weight: 600; background: rgba(74, 144, 226, .06); }
+.kg-vision-pairs td.kg-cross-right { line-height: 1.65; }
+
+/* 流程图识别结果：直接显示层级文字与连线，不再展示 Mermaid 代码 */
+.kg-flow-tree { margin: 6px 0; font-size: 13px; line-height: 1.5; }
+.kg-flow-tree ul { list-style: none; margin: 0; padding: 0; }
+.kg-flow-tree li { position: relative; }
+.kg-flow-node { display: inline-block; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; background: var(--card); color: var(--foreground); word-break: break-word; }
+.kg-flow-td ul { padding-left: 18px; }
+.kg-flow-td > ul { padding-left: 0; }
+.kg-flow-td li { padding: 3px 0 3px 18px; }
+.kg-flow-td li::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--border); }
+.kg-flow-td li::after { content: ''; position: absolute; left: 0; top: 15px; width: 14px; border-top: 1px solid var(--border); }
+.kg-flow-td > ul > li { padding-left: 0; }
+.kg-flow-td > ul > li::before, .kg-flow-td > ul > li::after { display: none; }
+.kg-flow-lr ul { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; }
+.kg-flow-lr > ul { padding-left: 0; }
+.kg-flow-lr li { display: flex; align-items: center; gap: 8px; padding-left: 16px; }
+.kg-flow-lr li::before { content: ''; position: absolute; left: 0; top: 50%; width: 12px; border-top: 1px solid var(--border); }
+.kg-flow-lr > ul > li { padding-left: 0; }
+.kg-flow-lr > ul > li::before { display: none; }
+.kg-flow-lr li > ul { border-left: 1px solid var(--border); padding-left: 12px; }
+
+/* ============ 关系图画布（位置化文字块 + 手动连线） ============ */
+.kg-graph { --kg-graph-bg: #ffffff; --kg-node-bg: #ffffff; --kg-node-border: #c0392b; --kg-node-color: #222222; --kg-line-color: #c0392b; --kg-arrow-color: #c0392b; margin: 6px 0; }
+/* 关系图直接完整展示：按可用宽度等比缩放，不出现拉动滚动条与虚线框 */
+.kg-graph .kg-graph-stage { position: relative; max-width: none; overflow: visible; background: var(--kg-graph-bg); zoom: var(--kg-fit-zoom, 1); }
+.kg-graph .kg-graph-lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.kg-graph .kg-graph-line { stroke: var(--kg-line-color); stroke-width: 1.2; fill: none; pointer-events: stroke; cursor: pointer; }
+.kg-graph .kg-graph-arrow { fill: var(--kg-arrow-color); }
+/* 连接箭头开关：关时隐藏所有箭头 */
+.kg-graph[data-arrows="0"] .kg-graph-line { marker-start: none !important; marker-end: none !important; }
+/* 网格：可显示/隐藏、间距可调 */
+.kg-graph[data-grid="1"] .kg-graph-stage {
+  background-image: linear-gradient(to right, rgba(120,130,150,.16) 1px, transparent 1px),
+                    linear-gradient(to bottom, rgba(120,130,150,.16) 1px, transparent 1px);
+  background-size: var(--kg-grid-size, 20px) var(--kg-grid-size, 20px);
+}
+/* 背景开关：关时画布透明 */
+.kg-graph[data-showbg="0"] .kg-graph-stage { background-color: transparent; }
+/* 连接点：节点四边小圆点 */
+.kg-graph[data-points="1"] .kg-graph-node::before,
+.kg-graph[data-points="1"] .kg-graph-node::after {
+  content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--kg-node-border); border: 1px solid var(--kg-node-bg); pointer-events: none;
+}
+.kg-graph[data-points="1"] .kg-graph-node::before { left: -4px; top: calc(50% - 3px); box-shadow: calc(100% + 6px) 0 0 -1px var(--kg-node-border); }
+.kg-graph[data-points="1"] .kg-graph-node::after { left: calc(50% - 3px); top: -4px; }
+/* 对齐参考线 */
+.kg-graph .kg-graph-guide { position: absolute; background: var(--primary, #4a90e2); pointer-events: none; z-index: 3; opacity: .75; }
+.kg-graph .kg-graph-guide-v { top: 0; bottom: 0; width: 1px; }
+.kg-graph .kg-graph-guide-h { left: 0; right: 0; height: 1px; }
+/* 节点形状：矩形/圆角/椭圆/菱形/便签 */
+.kg-graph .kg-graph-node[data-shape="round"] { border-radius: 12px; }
+.kg-graph .kg-graph-node[data-shape="ellipse"] { border-radius: 50%; padding: 8px 12px; }
+.kg-graph .kg-graph-node[data-shape="diamond"] { border-radius: 4px; transform: rotate(45deg); }
+.kg-graph .kg-graph-node[data-shape="diamond"] .kg-graph-node-text { display: inline-block; transform: rotate(-45deg); }
+.kg-graph .kg-graph-node[data-shape="note"] { border-radius: 2px; border-style: solid; background: #fff8d6; box-shadow: 2px 2px 0 rgba(0,0,0,.12); }
+.kg-graph .kg-graph-node[data-shadow="1"] { box-shadow: 3px 3px 8px rgba(0,0,0,.22); }
+.kg-graph .kg-graph-node[data-sketch="1"] { border-style: dashed; border-width: 2px; }
+.kg-graph .kg-graph-node { position: absolute; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--kg-node-border); border-radius: 6px; background: var(--kg-node-bg); color: var(--kg-node-color); font-size: 13px; line-height: 1.4; word-break: break-word; text-align: center; cursor: grab; user-select: none; }
+/* 形状库：内嵌 SVG 铺满节点，文字浮在上层；有 libshape 时隐藏 CSS 边框/圆角交给 SVG */
+.kg-graph .kg-graph-node[data-libshape] { border-color: transparent; background: transparent; border-radius: 0; }
+.kg-graph .kg-graph-node > .kg-node-shape { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; overflow: visible; }
+.kg-graph .kg-graph-node > .kg-node-shape path,
+.kg-graph .kg-graph-node > .kg-node-shape text { vector-effect: non-scaling-stroke; }
+.kg-graph .kg-graph-node > .kg-node-shape path { stroke-width: 1.2; }
+.kg-graph .kg-graph-node > .kg-graph-node-text { position: relative; z-index: 1; display: inline-block; max-width: 100%; }
+/* 样式面板：线型 / 透明度 / 渐变 / 无填充（只作用于形状底色与描边，文字保持清晰） */
+.kg-graph .kg-graph-node > .kg-node-shape { opacity: var(--kg-shape-opacity, 1); }
+.kg-graph .kg-graph-node:not([data-libshape]) {
+  background-color: color-mix(in srgb, var(--kg-node-bg) calc(var(--kg-shape-opacity, 1) * 100%), transparent);
+  border-color: color-mix(in srgb, var(--kg-node-border) calc(var(--kg-shape-opacity, 1) * 100%), transparent);
+}
+.kg-graph .kg-graph-node > .kg-node-shape path { stroke-dasharray: var(--kg-shape-dash, none); }
+.kg-graph .kg-graph-node[data-fillmode="gradient"] > .kg-node-shape path { fill: none !important; }
+.kg-graph .kg-graph-node[data-fillmode="gradient"] { background: linear-gradient(135deg, var(--kg-node-fill, #cfe8ff), var(--kg-node-fill2, #8ec5ff)) !important; }
+.kg-graph .kg-graph-node[data-fillmode="none"] > .kg-node-shape path { fill: none !important; }
+.kg-graph .kg-graph-node[data-fillmode="none"] { background: transparent !important; }
+.kg-graph .kg-graph-node[data-dashstyle="dashed"],
+.kg-graph .kg-graph-node[data-dashstyle="cross"],
+.kg-graph .kg-graph-node[data-dashstyle="zigzag"] { border-style: dashed; }
+.kg-graph .kg-graph-node[data-dashstyle="dotted"] { border-style: dotted; }
+.kg-graph .kg-graph-node-text[contenteditable="true"] { outline: 1px dashed var(--primary, #4a90e2); user-select: text; cursor: text; }
+.kg-graph-editing .kg-graph-stage { transform-origin: 0 0; }
+.kg-graph-editing .kg-graph-node { cursor: grab; }
+.kg-graph-editing .kg-graph-node-text[contenteditable="true"] { user-select: text; -webkit-user-select: text; cursor: text; }
+/* 选中块右下角拖拽把手（伪元素，不写进正文 HTML），拖动可放大/缩小文字块 */
+/* 显式覆盖[data-points="1"]的连接点 left/top，避免把手跑到顶部中央；右下角可见可拖 */
+.kg-graph-editing .kg-graph-node.kg-graph-node-selected::after { content: ''; position: absolute; left: auto; top: auto; right: 0; bottom: 0; width: 6px; height: 6px; background: var(--primary, #4a90e2); border: 1px solid #fff; border-radius: 2px 0 0 0; box-shadow: none; cursor: nwse-resize; z-index: 4; pointer-events: auto; }
+.kg-graph-editing .kg-graph-node.kg-graph-node-selected { outline: 2px solid var(--primary-dark, #5FA8C7); box-shadow: 0 0 0 3px rgba(95,168,199,.18); }
+/* 选中连线：蓝色高亮 + 柔和发光，保持细实线（不再粗虚线+大箭头） */
+.kg-graph-editing .kg-graph-line.kg-graph-line-selected { stroke: var(--primary, #4a90e2); filter: drop-shadow(0 0 2px rgba(74,144,226,.9)) drop-shadow(0 0 4px rgba(74,144,226,.45)); }
+/* 框选矩形（拖一个区域，碰到的文字块即选中） */
+.kg-graph .kg-graph-marquee { position: absolute; z-index: 5; pointer-events: none; border: 1px solid var(--primary, #4a90e2); background: rgba(74,144,226,.14); border-radius: 2px; }
+/* 连线折点控制手柄：SVG 整体 pointer-events:none，手柄必须显式打开才能拖动 */
+.kg-graph .kg-graph-handles, .kg-graph .kg-graph-handle { pointer-events: all; }
+.kg-graph .kg-graph-handle { cursor: grab; }
+.kg-graph .kg-graph-handle:active { cursor: grabbing; }
+.kg-graph .kg-graph-handle-pt { fill: var(--kg-line-color, #c0392b); stroke: #fff; stroke-width: 1.5; }
+.kg-graph .kg-graph-handle-pt.kg-graph-handle-active { fill: var(--primary, #4a90e2); stroke-width: 2; }
+.kg-graph .kg-graph-handle-hit { fill: transparent; stroke: none; pointer-events: all; }
+.kg-graph .kg-graph-handle-preview { fill: #fff; stroke: var(--primary, #4a90e2); stroke-width: 2; stroke-dasharray: 3 2; pointer-events: none; }
+button.active { background: rgba(95,168,199,.22) !important; border-color: var(--primary-dark, #5FA8C7) !important; }
+
+/* ============ 表格调整弹窗 / 样式 ============ */
+/* 编辑态不强制撑满：沿用 .kg-ocr-table 的 width:auto / max-width:100%，点编辑前后宽度一致 */
+.kg-table-editing { border-collapse: collapse; }
+.kg-table-editing td, .kg-table-editing th { min-width: 42px; min-height: 26px; cursor: pointer; outline: 1px dashed rgba(0,0,0,.12); }
+.kg-table-editing td.kg-cell-selected, .kg-table-editing th.kg-cell-selected { outline: 2px solid var(--primary-dark, #5FA8C7); background: rgba(95,168,199,.16); }
+/* 表格编辑器：一行式工具栏 + 下拉子功能（平板友好） */
+.kg-tbl-toolbar { display: flex; flex-wrap: nowrap; gap: 3px; overflow-x: auto; padding: 0 0 3px; margin-bottom: 0; }
+/* 工具栏按钮比 .confirm-box .btn 更紧凑：提高优先级覆盖其 padding/min-height */
+.confirm-box .kg-tbl-toolbar .btn, .confirm-box .kg-tbl-expand-row .btn { min-height: 22px; padding: 2px 6px; font-size: 12px; border-radius: 6px; }
+.kg-tbl-expand-trigger { white-space: nowrap; flex: 0 0 auto; }
+/* 就地编辑浮层（非 confirm-box）同样收紧按钮与间距，避免撑高遮挡正文 */
+.kg-inline-editor-bar .btn { min-height: 22px; padding: 2px 6px; font-size: 12px; border-radius: 6px; }
+/* 表格/关系图面板「收起」：只隐藏工具内容，标题行（含展开/完成按钮）保留，编辑态不丢 */
+.kg-inline-editor-bar.kg-bar-collapsed > :not(.kg-bar-header) { display: none !important; }
+.kg-inline-editor-bar.kg-bar-collapsed > .kg-bar-header { border-bottom: none !important; margin-bottom: 0 !important; padding-bottom: 0 !important; }
+/* 标题行与「收起 / 完成」两个按钮压矮：去掉上下多余留白，触屏同样生效 */
+.kg-inline-editor-bar { padding: 4px 6px !important; margin-top: 4px !important; }
+.kg-inline-editor-bar.kg-bar-collapsed { padding: 2px 6px !important; margin-top: 3px !important; }
+.kg-inline-editor-bar .kg-bar-header { margin-bottom: 2px !important; padding-bottom: 2px !important; }
+.kg-inline-editor-bar .kg-bar-header strong { font-size: 12px; line-height: 1.2; }
+.kg-inline-editor-bar .kg-bar-header .btn {
+  min-height: 20px !important; padding: 0 6px !important;
+  font-size: 11px !important; line-height: 1.2 !important; border-radius: 5px !important;
+}
+/* 关系图「节点 / 连线」固定在「编辑关系图」标题后，不随下方工具组滚动 */
+.kg-inline-editor-bar .kg-graph-nodebar { position: sticky; top: 0; z-index: 3; background: var(--card, #fff); margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid var(--border); }
+/* 数字输入框收紧右侧微调按钮留白 */
+.kg-inline-editor-bar input[type=number] { padding: 2px 1px; }
+.kg-inline-editor-bar input[type=number]::-webkit-inner-spin-button { margin: 0; }
+/* 形状库 SVG 粘贴框：覆盖 .field textarea 的 100px 最小高度，避免大块留白 */
+.kg-inline-editor-bar textarea { min-height: 26px !important; padding: 3px 5px !important; font-size: 12px !important; border-radius: 5px !important; }
+/* 填充/线条色块：上部快速色块 22×16 的一半（11×8），覆盖全局 color 尺寸 */
+input[type="color"].kg-mini-color {
+  width: 11px !important; height: 8px !important; border: 1px solid rgba(0,0,0,.18);
+  border-radius: 2px; padding: 0; box-sizing: border-box; cursor: pointer;
+}
+input[type="color"].kg-mini-color::-webkit-color-swatch-wrapper { padding: 0; border: none; }
+input[type="color"].kg-mini-color::-webkit-color-swatch { border: none; border-radius: 1px; }
+input[type="color"].kg-mini-color::-moz-color-swatch { border: none; border-radius: 1px; }
+/* 透明度滑块：极细轨道 + 小圆点 */
+input[type="range"].kg-opacity-range {
+  -webkit-appearance: none; appearance: none; width: 44px; height: 8px;
+  margin: 0; padding: 0; background: transparent; cursor: pointer; vertical-align: middle;
+}
+input[type="range"].kg-opacity-range::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: var(--border, #cbd5e1); }
+input[type="range"].kg-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 7px; height: 7px; border-radius: 50%; border: none;
+  background: var(--primary, #4a90e2); margin-top: -2.5px;
+}
+input[type="range"].kg-opacity-range::-moz-range-track { height: 2px; border-radius: 1px; background: var(--border, #cbd5e1); }
+input[type="range"].kg-opacity-range::-moz-range-thumb { width: 7px; height: 7px; border: none; border-radius: 50%; background: var(--primary, #4a90e2); }
+/* 工具组导航小按钮：一行排开，展开态高亮 */
+.kg-inline-editor-bar .kg-tool-chip { white-space: nowrap; padding: 0 5px; min-height: 20px; font-size: 11px; }
+.kg-inline-editor-bar .kg-tool-chip.active { background: rgba(95,168,199,.22) !important; border-color: var(--primary-dark, #5FA8C7) !important; }
+@media (pointer: coarse) { .kg-inline-editor-bar .btn { min-height: 30px; padding: 4px 8px; } }
+.kg-tbl-expand-row { display: none; flex-wrap: wrap; gap: 3px; padding: 3px; margin-bottom: 3px; border: 1px solid var(--border); border-radius: 6px; background: rgba(95,168,199,.07); }
+.kg-tbl-expand-row.open { display: flex; }
+.kg-tbl-expand-row .btn { white-space: nowrap; }
+.kg-tbl-expand-trigger.active, .kg-tbl-multi-on { background: var(--primary, #2D7FD9); color: #fff; }
+@media (pointer: coarse) { .confirm-box .kg-tbl-expand-trigger, .confirm-box .kg-tbl-multi-on, .confirm-box .kg-tbl-expand-row .btn { min-height: 30px; padding: 4px 8px; } }
+.kg-tbl-style-1 { background: #fff; }
+.kg-tbl-style-2 { background: #f0f7ff; }
+.kg-tbl-style-3 { background: #fff5f0; }
+.kg-tbl-style-4 { background: #f3faf3; }
+.kg-tbl-style-5 { background: #faf5ff; }
+.kg-tbl-style-6 { background: #fffbe8; }
+.kg-tbl-style-2 th, .kg-tbl-style-3 th, .kg-tbl-style-4 th, .kg-tbl-style-5 th, .kg-tbl-style-6 th { background: rgba(0,0,0,.06); }
+.kg-cell-good { background: #d9f2e3 !important; }
+.kg-cell-bad { background: #fbd9d9 !important; }
+.kg-cell-neutral { background: #fff1c9 !important; }
+.kg-cell-head { font-weight: 700; background: rgba(74,144,226,.14) !important; }
+.kg-cell-warn { color: #c62828; font-weight: 700; }
+.kg-cell-link { color: #1565c0; text-decoration: underline; }
+.kg-cf-hit { background: #ffe9a8 !important; }
+.kg-cf-bar { background: linear-gradient(to right, rgba(95,168,199,.35) var(--kg-bar, 0%), transparent var(--kg-bar, 0%)); }
+.kg-cf-scale { background: rgba(95,168,199, var(--kg-scale, .2)) !important; }
+.kg-cf-up::before { content: '▲ '; color: #2e9e5b; }
+.kg-cf-down::before { content: '▼ '; color: #d14343; }
+.kg-hidden-row, .kg-hidden-col { display: none; }
+.kg-group-row { border-left: 3px solid var(--primary-dark, #5FA8C7); }
+.kg-summary-row { background: rgba(74,144,226,.08); font-weight: 700; }
+.kg-outline-collapsed .kg-group-row { display: none; }
+
 /* ================= 整体布局 ================= */
 html,
 body {
