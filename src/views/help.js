@@ -230,7 +230,11 @@ export function renderHelp() {
     </details>
     <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
       <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 文件夹里的图片显示灰色「数据丢失」、点进去提示"图片数据丢失"，而真实图片却跑到了「未归属」？</summary>
-      <div style="padding: 10px 14px; line-height: 1.8;">这是图片关联 id 失联：卡片的 <code>imageIds</code>（图文附件）、<code>compositeImageIds</code>、正文 <code>data-img-id</code> 里残留了失效 id（图片本体已从库里移走或换过 id），而这些图片的<b>真实副本仍在本机图片库里、且自带正确的文件夹归属</b>，于是被当成「未归属」。<b>打开资源总览时会自动还原</b>：把「未归属」里带正确文件夹标签的真实图片，按原位置接回卡片的失效引用（含正文插图），顶部提示「✅ 已自动还原 N 处」；刷新后灰色占位和「未归属」重复项都会消失，点进去可正常标注。<b>数量不匹配、仍接不回去的失效引用</b>会继续显示灰色占位，此时点该图片右上角 <b>ℹ️ 详情 →「🔗 手动重新关联到一张真实图片」</b>，从候选里指定一张即可。真正本体已删、库里也没有副本的图片才会一直显示「数据丢失」。</div>
+      <div style="padding: 10px 14px; line-height: 1.8;">这是图片关联 id 失联：卡片的 <code>imageIds</code>（图文附件）、<code>compositeImageIds</code>、正文 <code>data-img-id</code> 里残留了失效 id（图片本体已从库里移走或换过 id），而这些图片的<b>真实副本仍在本机图片库里、且自带正确的文件夹归属</b>，于是被当成「未归属」。<b>打开资源总览时会自动还原</b>：把「未归属」里带正确文件夹标签的真实图片，按原位置接回卡片的失效引用（含正文插图），顶部提示「✅ 已自动还原 N 处」；刷新后灰色占位和「未归属」重复项都会消失，点进去可正常标注。<b>数量不匹配、仍接不回去的失效引用</b>会继续显示灰色占位，此时点该图片右上角 <b>ℹ️ 详情 →「🔗 手动重新关联到一张真实图片」</b>，从候选里指定一张即可。真正本体已删、库里也没有副本的图片才会一直显示「数据丢失」。如果不想重新关联、只想清掉这些灰色占位，用 <b>☑ 多选 → 全选 / 勾选 → 🗑 批量删除</b> 即可：它会同时移除卡片 <code>imageIds</code>、<code>compositeImageIds</code>、<code>pdfFiles</code> 和正文 <code>data-img-id</code> 里的失效引用，灰色占位立即消失，正文文字不受影响。</div>
+    </details>
+    <details style="margin-bottom: 8px; border: 1px solid rgba(0,0,0,.08); border-radius: 8px;">
+      <summary style="cursor: pointer; padding: 10px 12px; font-weight: 600; color: var(--primary-dark); background: rgba(0,0,0,.03); border-radius: 8px;">❓ 资源总览里只想选中某一个文件夹的图片，怎么操作？</summary>
+      <div style="padding: 10px 14px; line-height: 1.8;">树状视图按资料库文件夹层级展示，像目录树一样逐级缩进，每层标题左侧都有 <b>▾ / ▸</b> 展收按钮（点箭头或标题均可收起/展开本文件夹及其子目录），右侧有 <b>全选 / 全不选</b> 两个按钮，只作用于<b>本文件夹及子文件夹</b>，不影响其它分支：点「全选」会自动进入多选模式并勾选该分支全部文件；点「全不选」只取消这一分支的勾选，其它分支已选的仍保留。顶部工具条的 <b>「▸ 全部收起 / ▾ 全部展开」</b>可一键控制全部层级，折叠状态会记住；顶部「全选 / 全不选」则作用于当前筛选出的全部文件。</div>
     </details>
   `));
 
@@ -271,7 +275,7 @@ export function renderHelp() {
       </div>
     </details>
 
-    <div style="margin-bottom: 8px;"><b>👉 搜索历史与管理：</b><br>搜索/替换弹窗会自动记住最近的查找内容，点「历史记录 (N)」展开后可直接点选复用；点「管理」支持 <b>全选 / 全不选 / 删除(n)</b>。</div>
+    <div style="margin-bottom: 8px;"><b>👉 搜索历史与管理：</b><br>搜索/替换弹窗会自动记住最近的查找内容，点「历史记录 (N)」展开后可直接点选复用；点「管理」支持 <b>全选 / 全不选 / 删除(n)</b>。<br>文件夹页的 <b>🔍 搜索</b> 弹窗也自带搜索历史（最近 20 条），点词直接重搜；展开后可用「管理 / 全选 / 全不选 / 删除(n)」批量清理；结果行右侧的 <b>⇅ 排序</b> 支持相关度、名称拼音 A-Z / Z-A、创建与修改时间（新/旧），并记住上次选择。</div>
     <div style="margin-bottom: 8px;"><b>👉 排版撤销 / 重做：</b><br>卡片编辑页工具栏的 <b>↶ / ↷</b> 用于撤销、重做文字内容和样式（详见第 13 节工具栏说明）。<b>表格 / 关系图里的每一次编辑也并入这条历史</b>：改单元格、插入删除行列、合并拆分、改关系图节点/连线/颜色/文字等，都会作为一步记进主工具栏的 ↶ / ↷，关掉工具浮层后仍可统一撤销、重做（工具浮层里的「撤销 / 重做」也能用，两级历史同步）。<b>用主工具栏 ↶ / ↷ 回退时，正在编辑的工具浮层会一起收起</b>（内容已被整体还原，浮层不再锚定旧对象）。</div>
   `));
 
@@ -333,10 +337,10 @@ export function renderHelp() {
     <div style="margin-bottom: 8px;"><b>👉 一键瘦身：</b><br>去设置页点击「🧹 一键清理废弃图片」，系统会物理删除无关联的孤儿图片和 PDF。</div>
     <div style="margin-bottom: 8px;"><b>👉 WebDAV 云同步：</b><br>设置页最下方填入坚果云账号。上传前自动生成“安全快照”，下载前支持恢复。</div>
     <div style="margin-bottom: 8px;"><b>👉 多标签页防冲突：</b><br>多标签页打开系统会亮红条警告，防止数据覆盖。每日首次打开会自动生成快照。</div>
-    <div style="margin-bottom: 8px;"><b>👉 「导出数据」ZIP 里到底装了什么（v12 起）：</b><br>
+    <div style="margin-bottom: 8px;"><b>👉 「导出数据」ZIP 里到底装了什么（v14 起）：</b><br>
       数据：文件夹结构、卡片、<b>自定义大纲层级</b>、PDF 大纲与书签、标签、速记、系统设置；勾选「🎯 刷题中心」模块时还包括题目、分类、收藏、掌握度、作答记录、练习会话、出题设置、进度、自定义题型/顺序、批量字段顺序、搜索历史、<b>本机标注与草稿</b>；<br>
       文件：图片与笔迹（<code>images/</code>）、<b>PDF 本体（<code>pdfs/</code>）</b>、其他附件（<code>files/</code>）；<br>
-      <b>PDF 按归属归档</b>：<code>pdfs/文件夹名/…</code>，卡片里导入的 PDF 落在 <code>pdfs/文件夹名/卡片摘要/…</code>；文件名就是 PDF 原名，<b>不带 id 后缀</b>，同一目录重名自动加 <code> (1)</code>。<br>
+      <b>各类文件统一按资料库文件夹树归档</b>：<code>images/文件夹名/…/原图/</code> 与 <code>images/文件夹名/…/标注后图/</code>（笔迹层 <code>_stroke</code> / <code>_paperstroke</code> 也放在「标注后图」里）；<code>pdfs/文件夹名/…/原名.pdf</code>（不带 id 后缀）；<code>files/文件夹名/…/附件名_id.扩展名</code>。无归属的文件落在各自的 <code>未归类/</code> 下，同一目录重名自动加 <code> (1)</code>。<br>
       <b>文件夹里的 PDF（📕）也会一起备份</b>——包括名字、页数、排序和状态标签，恢复后文件夹里照原样列出来。<br>
       <b>自定义大纲（📋）</b>会连同父子层级、包含的卡片一起搬过去：恢复时大纲 id、父级 id、卡片 id 全部换成新的，同文件夹同名的自动跳过，不会重复生成。<br>
       恢复时一律安全合并：同文件夹里重名就自动改成 <code>名字 (1)</code>、<code>名字 (2)</code>；同一份文件已经挂过就不重复挂。旧版备份包（PDF 放在 <code>files/</code>、名字只带 4 位 id）也能识别，会自动还原成真正的 PDF，而不是当成附件。</div>

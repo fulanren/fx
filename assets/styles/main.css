@@ -1918,3 +1918,13 @@ span[style*="color"] {
 .point-card-placeholder.in-outline {
   border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
+
+/* 资源总览：紧凑顶部工具栏（不影响其它页面的 btn-sm） */
+.kg-res-bar .btn-sm {
+  min-height: 22px;
+  height: 22px;
+  line-height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: 5px;
+}

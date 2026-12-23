@@ -2305,7 +2305,33 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
       } catch (e) { }
     }
 
+    // 文件夹路径工具：图片与 PDF 共用，按资料库的文件夹树归档
+    const safeName = (s, fallback) => {
+      const t = String(s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
+      return t || fallback;
+    };
+    const taskById = {};
+    allTasks.forEach(t => { taskById[t.id] = t; });
+    // 文件夹 → 从根到自身的目录片段
+    const folderPathOf = (taskId) => {
+      const parts = [];
+      let cur = taskById[taskId];
+      let guard = 0;
+      while (cur && guard++ < 12) {
+        parts.unshift(safeName(cur.name, '未命名文件夹'));
+        cur = cur.parentId ? taskById[cur.parentId] : null;
+      }
+      return parts;
+    };
+
     if (keysToExport.includes('images') && imgIds.size > 0) {
+      // 一张图可能被多张卡片引用：按导出范围内第一张引用它的卡片决定归属文件夹
+      const cardByImage = {};
+      exportPoints.forEach(p => {
+        [...(p.imageIds || []), ...(p.compositeImageIds || [])].forEach(id => {
+          if (!cardByImage[id]) cardByImage[id] = p;
+        });
+      });
       for (const id of imgIds) {
         try {
           const rec = await dbGet('images', id);
@@ -2314,26 +2340,38 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
             pdfIds.add(rec.pdfId);
             continue;
           }
-          let baseName = rec.name ? rec.name.replace(/\.[^.]+$/, '') : `图片_${id.slice(0, 6)}`;
-          let fileName = `${baseName}_${id.slice(0, 4)}`;
+          const baseName = rec.name ? rec.name.replace(/\.[^.]+$/, '') : `图片_${id.slice(0, 6)}`;
+          const fileName = `${baseName}_${id.slice(0, 4)}`;
+          const card = cardByImage[id];
+          const parts = card ? folderPathOf(card.taskId || card.chapterId) : [];
+          const dirParts = parts.length ? parts : ['未归类'];
+          const origDir = [...dirParts, '原图'].join('/');
+          const annoDir = [...dirParts, '标注后图'].join('/');
+          const imagePaths = {};
+          const addImg = (kind, dir, suffix, blob) => {
+            const rel = `${dir}/${fileName}_${suffix}.png`;
+            imgFolder.file(rel, blob);
+            imagePaths[kind] = `images/${rel}`;
+          };
+          const { originalBlob, annotatedBlob, strokeBlob, paperStrokeBlob } = rec;
+          if (imageExportVersion === 'all') {
+            if (originalBlob) addImg('original', origDir, 'original', originalBlob);
+            if (annotatedBlob) addImg('annotated', annoDir, 'annotated', annotatedBlob);
+          } else if (imageExportVersion === 'annotated') {
+            if (annotatedBlob || originalBlob) addImg('annotated', annoDir, 'annotated', annotatedBlob || originalBlob);
+          } else if (imageExportVersion === 'original') {
+            if (originalBlob || annotatedBlob) addImg('original', origDir, 'original', originalBlob || annotatedBlob);
+          }
+          // 笔迹层与纸张笔迹层：只要存在就带（与 imageExportVersion 无关，因为它是“可重新编辑”的关键），随标注后图归档
+          if (strokeBlob) addImg('stroke', annoDir, 'stroke', strokeBlob);
+          if (paperStrokeBlob) addImg('paperstroke', annoDir, 'paperstroke', paperStrokeBlob);
           imagesMap[id] = {
             width: rec.width || 0, height: rec.height || 0, dpr: rec.dpr || 1,
             source: rec.source || 'unknown', createdAt: rec.createdAt || new Date().toISOString(),
             name: rec.name || '', group: rec.group || '',
             type: rec.type || 'image', pdfId: rec.pdfId || null, pdfName: rec.pdfName || '',
+            folderPath: dirParts.join('/'), paths: imagePaths,
           };
-          const { originalBlob, annotatedBlob, strokeBlob, paperStrokeBlob } = rec;
-          if (imageExportVersion === 'all') {
-            if (originalBlob) imgFolder.file(`${fileName}_original.png`, originalBlob);
-            if (annotatedBlob) imgFolder.file(`${fileName}_annotated.png`, annotatedBlob);
-          } else if (imageExportVersion === 'annotated') {
-            if (annotatedBlob || originalBlob) imgFolder.file(`${fileName}_annotated.png`, annotatedBlob || originalBlob);
-          } else if (imageExportVersion === 'original') {
-            if (originalBlob || annotatedBlob) imgFolder.file(`${fileName}_original.png`, originalBlob || annotatedBlob);
-          }
-          // 笔迹层与纸张笔迹层：只要存在就带（与 imageExportVersion 无关，因为它是“可重新编辑”的关键）
-          if (strokeBlob) imgFolder.file(`${fileName}_stroke.png`, strokeBlob);
-          if (paperStrokeBlob) imgFolder.file(`${fileName}_paperstroke.png`, paperStrokeBlob);
           finalImgCount++;
         } catch (e) { console.warn('跳过损坏图片', id); }
       }
@@ -2345,25 +2383,6 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
 
     // ---- PDF 本体：按「文件夹名 / 卡片名」归档到 pdfs/ 子目录，文件名不带 id 后缀 ----
     if (pdfIds.size > 0) {
-      const safeName = (s, fallback) => {
-        const t = String(s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
-        return t || fallback;
-      };
-      const taskById = {};
-      allTasks.forEach(t => { taskById[t.id] = t; });
-
-      // 文件夹 → 从根到自身的目录片段
-      const folderPathOf = (taskId) => {
-        const parts = [];
-        let cur = taskById[taskId];
-        let guard = 0;
-        while (cur && guard++ < 12) {
-          parts.unshift(safeName(cur.name, '未命名文件夹'));
-          cur = cur.parentId ? taskById[cur.parentId] : null;
-        }
-        return parts;
-      };
-
       // 这份 PDF 归属：先看挂在哪个文件夹，再看被哪张卡片引用
       let mountRecords = [];
       try {
@@ -2385,7 +2404,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
           if (!rec || !rec.blob) continue;
           const baseName = safeName(String(rec.name || '').replace(/\.pdf$/i, ''), `文档_${fileId.slice(0, 6)}`);
 
-          // 目录：文件夹挂载 → 该文件夹路径；卡片附件 → 所在文件夹 + 卡片摘要
+          // 目录与 images/ 口径一致：文件夹挂载 → 该文件夹路径；卡片附件 → 卡片所属文件夹路径；无归属 → 未归类
           let dirParts = ['未归类'];
           const mount = mountOf[fileId];
           const card = cardOf[fileId];
@@ -2394,8 +2413,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
             if (p.length) dirParts = p;
           } else if (card) {
             const p = folderPathOf(card.taskId || card.chapterId);
-            const cardName = safeName(String(card.content || '').replace(/<[^>]+>/g, '').trim().slice(0, 15), '未命名卡片');
-            dirParts = p.length ? [...p, cardName] : ['未归类', cardName];
+            if (p.length) dirParts = p;
           }
 
           const dir = pdfFolder.folder(dirParts.join('/'));
@@ -2422,23 +2440,39 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
       const filesFolder = zip.folder('files');
 
       // DOC / ZIP / 其他（PDF 已在上面的 pdfs/ 里导出，这里不重复占空间）
+      // 归属：与 images/ 一样按引用它的卡片所属文件夹路径归档
+      const cardByFile = {};
+      exportPoints.forEach(p => (p.attachments || []).forEach(a => {
+        if (a && a.storedFileId && !cardByFile[a.storedFileId]) cardByFile[a.storedFileId] = p;
+      }));
+      const usedFileNames = new Set();
       for (const fileId of otherFileIds) {
         try {
-          const rec = await dbGet('files', fileId);
+          const rec = await dbGet('attachments', fileId);
           if (!rec || !rec.blob) continue;
           const ext = rec.ext || (rec.name ? '.' + rec.name.split('.').pop() : '');
-          let baseName = (rec.name || `附件_${fileId.slice(0, 6)}`).replace(/\.[^.]+$/, '');
+          const baseName = safeName((rec.name || `附件_${fileId.slice(0, 6)}`).replace(/\.[^.]+$/, ''), '附件');
+          const card = cardByFile[fileId];
+          const p = card ? folderPathOf(card.taskId || card.chapterId) : [];
+          const dirParts = p.length ? p : ['未归类'];
+          const dir = filesFolder.folder(dirParts.join('/'));
           let fileName = `${baseName}_${fileId.slice(0, 4)}${ext}`;
+          let counter = 1;
+          while (usedFileNames.has(`${dirParts.join('/')}/${fileName}`)) {
+            fileName = `${baseName}_${fileId.slice(0, 4)} (${counter++})${ext}`;
+          }
+          usedFileNames.add(`${dirParts.join('/')}/${fileName}`);
           filesMap[fileId] = {
             kind: rec.kind || 'file',
             name: rec.name || `附件${ext}`,
             ext,
             createdAt: rec.createdAt || new Date().toISOString(),
+            path: `${dirParts.join('/')}/${fileName}`,
             outline: await (async () => {
               try { const m = await import('../utils/outlineStore.js'); return m.getOutline(fileId); } catch { return null; }
             })(),
           };
-          filesFolder.file(fileName, rec.blob);
+          dir.file(fileName, rec.blob);
           finalFileCount++;
         } catch (e) { console.warn('跳过损坏附件', fileId); }
       }
@@ -2456,7 +2490,7 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     }
 
     const meta = {
-      version: 12,   // 12：PDF 按文件夹/卡片归档到 pdfs/ 子目录，文件名不再带 id（靠 pdfsMap[*].path 反查）；11：kg_custom_outlines；10：PDF 改放 pdfs/ + kg_folder_pdfs
+      version: 14,   // 14：PDF/其它附件也统一按资料库文件夹树归档（pdfs/、files/ 层级与 images/ 一致，路径记入 pdfsMap[*].path / filesMap[*].path）；13：图片按资料库文件夹树归档到 images/文件夹/原图|标注后图/，路径记入 imagesMap[*].paths；12：PDF 按文件夹/卡片归档到 pdfs/ 子目录，文件名不再带 id（靠 pdfsMap[*].path 反查）；11：kg_custom_outlines；10：PDF 改放 pdfs/ + kg_folder_pdfs
       schemaVersion: Number(localStorage.getItem('kg_schema_version') || 1),
       exportedAt: new Date().toISOString(),
       modules: keysToExport,

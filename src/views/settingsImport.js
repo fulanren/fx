@@ -203,6 +203,8 @@ async function doImportParse(file, mask) {
     const availableModules = MODULES.filter(m => {
       if (m.key === 'images') return Object.keys(meta.imagesMap || {}).length > 0;
       if (m.key === 'pdfs') return Object.keys(meta.pdfsMap || {}).length > 0;
+      if (m.key === 'files') return Object.keys(meta.filesMap || {}).length > 0
+        || Object.keys(zip.files).some(p => /^files[\\/]/.test(p) && !zip.files[p].dir);
       const v = meta.localData && meta.localData[m.key];
       if (Array.isArray(v)) return v.length > 0;   // 空数组（如没有大纲）就不给勾选项
       return !!v;
@@ -592,11 +594,15 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
 
     // ============ 5a. 先导 PDF ============
     const pdfIdMap = {};
-    if (selectedModules.includes('pdfs') || selectedModules.includes('images') || selectedModules.includes('kg_folder_pdfs')) {
+    const needPdfFiles = selectedModules.includes('pdfs') || selectedModules.includes('images')
+      || selectedModules.includes('kg_folder_pdfs') || Object.keys(meta.pdfsMap || {}).length > 0;
+    if (needPdfFiles) {
       const pdfFolder = zip.folder('pdfs');
       if (pdfFolder) {
-        const pdfFiles = [];
-        pdfFolder.forEach((path, f) => { if (!f.dir) pdfFiles.push({ path, file: f }); });
+        // 递归扫描 pdfs/ 下全部层级（与 images/ 一致按资料库文件夹树归档）
+        const pdfFiles = Object.keys(zip.files)
+          .filter(p => /^pdfs[\\/]/.test(p) && !zip.files[p].dir)
+          .map(p => ({ path: p.replace(/^pdfs[\\/]/, '').replace(/\\/g, '/'), file: zip.files[p] }));
         const existingPdfs = await dbAll('pdfs');
         const existingNames = existingPdfs.map(p => p.name);
 
@@ -658,22 +664,32 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
     // 旧备份包把 PDF 也放在 files/ 里（名字只有 4 位 id）。这里识别出来直接还原成
     // pdfs 表记录，并补进 pdfIdMap —— 不然恢复后卡片附件/文件夹 PDF 都指不到文件。
     const otherFileIdMap = {};
-    const needPdf = selectedModules.includes('pdfs') || selectedModules.includes('images') || selectedModules.includes('kg_folder_pdfs');
+    const needPdf = needPdfFiles;
     if (selectedModules.includes('files') || needPdf) {
       const filesFolder = zip.folder('files');
       if (filesFolder) {
-        const files = [];
-        filesFolder.forEach((path, f) => { if (!f.dir) files.push(f); });
+        // 递归扫描 files/ 下全部层级（v14 起按资料库文件夹树归档；旧版平铺包照常识别）
+        const files = Object.keys(zip.files)
+          .filter(p => /^files[\\/]/.test(p) && !zip.files[p].dir)
+          .map(p => zip.files[p]);
         const existingFiles = await dbAll('attachments');
         const existingNames = new Set(existingFiles.map(f => f.name || ''));
         const existingPdfs = await dbAll('pdfs');
         const existingPdfNames = existingPdfs.map(p => p.name || '');
 
+        // v14：filesMap[*].path 记了精确路径，文件名不匹配时按路径兜底
+        const pathToFileId = {};
+        Object.keys(meta.filesMap || {}).forEach(id => {
+          const rel = meta.filesMap[id] && meta.filesMap[id].path;
+          if (rel) pathToFileId[String(rel).replace(/\\/g, '/')] = id;
+        });
+
         for (const file of files) {
-          const match = file.name.match(/_([a-zA-Z0-9-]{4,36})(\.[^.]+)?$/i);
-          if (!match) continue;
-          let oldFileId = match[1];
-          const ext = match[2] || '';
+          const match = String(file.name || '').match(/_([a-zA-Z0-9-]{4,36})(\.[^.]+)?$/i);
+          const relPath = String(file.name || '').replace(/\\/g, '/').replace(/^files\//, '');
+          let oldFileId = pathToFileId[relPath] || (match ? match[1] : null);
+          if (!oldFileId) continue;
+          const ext = match ? (match[2] || '') : '';
           let fileMeta = meta.filesMap?.[oldFileId] || null;
           if (!fileMeta && oldFileId.length <= 6) {
             const fullKey = Object.keys(meta.filesMap || {}).find(k => k.slice(0, 4) === oldFileId);
@@ -728,18 +744,33 @@ async function doImportApply(zip, meta, selectedModules, opts = {}) {
 
     // ============ 5b. 再导图片 ============
     if (selectedModules.includes('images')) {
-      const imgFolder = zip.folder('images');
-      if (imgFolder) {
-        const imgFiles = [];
-        imgFolder.forEach((path, f) => { if (!f.dir) imgFiles.push(f); });
+      // 递归扫描 images/ 下全部层级（v13 起按资料库文件夹树 + 原图/标注后图 归档；旧版平铺包照常识别）
+      const imgFiles = Object.keys(zip.files)
+        .filter(p => /^images[\\/]/.test(p) && !zip.files[p].dir)
+        .map(p => zip.files[p]);
+      if (imgFiles.length) {
         const groupedImages = {};
         imgFiles.forEach(f => {
-          const match = f.name.match(/(.+)_([a-zA-Z0-9]{4})_(original|annotated|stroke|paperstroke)\.png$/);
+          const fullPath = String(f.name || '').replace(/\\/g, '/');
+          const match = fullPath.match(/(.+)_([a-zA-Z0-9]{4})_(original|annotated|stroke|paperstroke)\.png$/i);
           if (match) {
             const id = match[2];
             if (!groupedImages[id]) groupedImages[id] = {};
-            groupedImages[id][match[3]] = f;
+            groupedImages[id][match[3].toLowerCase()] = f;
           }
+        });
+        // v13：meta.imagesMap[*].paths 记了精确路径，文件名不匹配时按路径兜底
+        Object.keys(meta.imagesMap || {}).forEach(id => {
+          const paths = meta.imagesMap[id] && meta.imagesMap[id].paths;
+          if (!paths) return;
+          Object.keys(paths).forEach(kind => {
+            const rel = String(paths[kind] || '').replace(/\\/g, '/');
+            const f = rel && zip.file(rel);
+            if (f && !f.dir) {
+              if (!groupedImages[id]) groupedImages[id] = {};
+              if (!groupedImages[id][kind]) groupedImages[id][kind] = f;
+            }
+          });
         });
 
         for (const id of Object.keys(groupedImages)) {

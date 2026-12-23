@@ -23,6 +23,13 @@ export async function renderResourceOverview() {
     let selectedIds = new Set();
     let fileTags = JSON.parse(localStorage.getItem('kg_file_tags') || '{}');
     let currentTagFilter = 'all';
+    // 树状视图里被收起的文件夹分组（按名路径记忆；默认全展开，旧版收起记忆不再沿用）
+    let collapsedSections = new Set();
+    try { collapsedSections = new Set(JSON.parse(localStorage.getItem('kg_resource_group_collapsed_v2') || '[]')); } catch { collapsedSections = new Set(); }
+    const saveCollapsedSections = () => {
+        try { localStorage.setItem('kg_resource_group_collapsed_v2', JSON.stringify([...collapsedSections])); } catch { /* 忽略存储限制 */ }
+    };
+    let visibleGroupPaths = [];
 
     // 图片懒加载共享 observer（整个页面只建 1 个；每次重绘前断开重建，避免残留旧节点）
     let _sharedImgObserver = null;
@@ -301,17 +308,17 @@ export async function renderResourceOverview() {
     }
 
     // ================= 2. 顶部工具栏 =================
-    const topBar = el('div', { style: { padding: '10px 16px', background: 'var(--card)', borderBottom: '2px solid #8ECAE6', boxShadow: '0 1px 0 rgba(142,202,230,.25)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', position: 'sticky', top: '0', zIndex: '10' } });
+    const topBar = el('div', { class: 'kg-res-bar', style: { padding: '4px 10px', background: 'var(--card)', borderBottom: '2px solid #8ECAE6', boxShadow: '0 1px 0 rgba(142,202,230,.25)', display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center', position: 'sticky', top: '0', zIndex: '10' } });
     view.appendChild(topBar);
 
     const searchInput = el('input', {
         type: 'text', placeholder: '🔍 搜索文件名或知识点内容...',
-        style: { flex: '1', minWidth: '150px', padding: '6px 12px', borderRadius: '20px', border: '1px solid rgba(0,0,0,.1)', fontSize: '13px', outline: 'none' },
+        style: { flex: '1', minWidth: '140px', height: '24px', boxSizing: 'border-box', padding: '2px 10px', borderRadius: '12px', border: '1px solid rgba(0,0,0,.1)', fontSize: '12px', outline: 'none' },
         onInput: (e) => { searchQuery = e.target.value.toLowerCase(); renderContent(); }
     });
     topBar.appendChild(searchInput);
 
-    const filterGroup = el('div', { style: { display: 'flex', gap: '4px', background: 'var(--bg)', padding: '2px', borderRadius: '8px' } }, [
+    const filterGroup = el('div', { style: { display: 'flex', gap: '2px', background: 'var(--bg)', padding: '1px', borderRadius: '6px' } }, [
         el('button', { class: 'btn btn-sm btn-primary', text: '全部', onClick: (e) => { currentFilter = 'all'; updateFilterBtns(e.target); renderContent(); } }),
         el('button', { class: 'btn btn-sm btn-ghost', text: '📄 PDF', onClick: (e) => { currentFilter = 'pdf'; updateFilterBtns(e.target); renderContent(); } }),
         el('button', { class: 'btn btn-sm btn-ghost', text: '🖼 图片', onClick: (e) => { currentFilter = 'img'; updateFilterBtns(e.target); renderContent(); } })
@@ -326,6 +333,28 @@ export async function renderResourceOverview() {
         }
     });
     topBar.appendChild(viewToggle);
+
+    // 总展收：一键收起 / 展开当前所有文件夹分组（双向切换，状态记忆）
+    let collapseAllBtn = null;
+    const updateCollapseAllBtn = () => {
+        if (!collapseAllBtn) return;
+        const anyOpen = visibleGroupPaths.some(p => !collapsedSections.has(p));
+        collapseAllBtn.textContent = anyOpen ? '▸ 全部收起' : '▾ 全部展开';
+        collapseAllBtn.title = anyOpen ? '收起所有文件夹分组' : '展开所有文件夹分组';
+    };
+    collapseAllBtn = el('button', {
+        class: 'btn btn-sm btn-ghost', text: '▸ 全部收起', title: '一键收起 / 展开所有文件夹分组',
+        onClick: () => {
+            if (!visibleGroupPaths.length) return;
+            const anyOpen = visibleGroupPaths.some(p => !collapsedSections.has(p));
+            visibleGroupPaths.forEach(p => {
+                if (anyOpen) collapsedSections.add(p); else collapsedSections.delete(p);
+            });
+            saveCollapsedSections();
+            renderContent();
+        }
+    });
+    topBar.appendChild(collapseAllBtn);
 
     // ===== 文件夹过滤：可切换「按文件所属文件夹 / 按卡片所属文件夹」两个维度 =====
     // groupDim: 'file' = 图片/PDF 自身所属文件夹; 'point' = 卡片(知识点)所属文件夹
@@ -518,6 +547,17 @@ export async function renderResourceOverview() {
                     (f.pointContent || '').toLowerCase().includes(searchQuery)
                 );
             }
+            // 与当前列表口径一致：叠加文件夹筛选
+            if (currentGroupFilter === 'none') {
+                filtered = filtered.filter(f => !groupOf(f));
+            } else if (currentGroupFilter !== 'all') {
+                let node = folderById.get(currentGroupFilter);
+                if (!node) {
+                    const nid = folderIdByPath.get(currentGroupFilter);
+                    if (nid) node = folderById.get(nid);
+                }
+                if (node) filtered = filtered.filter(f => inFolder(groupOf(f), node.namePath));
+            }
             if (currentTagFilter !== 'all') {
                 filtered = filtered.filter(f => fileTags[f.id] && fileTags[f.id].includes(currentTagFilter));
             }
@@ -596,7 +636,7 @@ export async function renderResourceOverview() {
     const batchBar = el('div', { style: { display: 'none', position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', background: 'rgba(43,45,66,.95)', padding: '8px 16px', borderRadius: '24px', zIndex: '9999', alignItems: 'center', gap: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' } });
     view.appendChild(batchBar);
 
-    const contentWrap = el('div', { style: { padding: '16px', paddingBottom: '80px' } });
+    const contentWrap = el('div', { style: { padding: '0 8px 80px' } });
     view.appendChild(contentWrap);
 
     // ================= 3. 核心渲染 =================
@@ -626,6 +666,8 @@ export async function renderResourceOverview() {
         }
 
         if (filtered.length === 0) {
+            visibleGroupPaths = [];
+            collapseAllBtn.style.display = 'none';
             contentWrap.appendChild(el('div', { class: 'empty', style: { padding: '40px', color: 'var(--text-2)', textAlign: 'center' }, text: '没有找到匹配的文件' }));
             updateBatchBar();
             return;
@@ -637,14 +679,20 @@ export async function renderResourceOverview() {
         }
 
         if (filtered.length === 0) {
+            visibleGroupPaths = [];
+            collapseAllBtn.style.display = 'none';
             contentWrap.appendChild(el('div', { class: 'empty', style: { padding: '40px', color: 'var(--text-2)', textAlign: 'center' }, text: '没有找到匹配的文件' }));
             updateBatchBar();
             return;
         }
 
         if (viewMode === 'tree') {
+            collapseAllBtn.style.display = '';
             renderTreeView(filtered);
+            updateCollapseAllBtn();
         } else {
+            collapseAllBtn.style.display = 'none';
+            visibleGroupPaths = [];
             renderFlatView(filtered);
         }
 
@@ -679,29 +727,122 @@ export async function renderResourceOverview() {
 
     function renderTreeView(data) {
         // 分组口径与侧边栏 / 文件夹下拉完全一致：按 kg_tasks 的「任务名路径」(pointFolder) 归类。
-        // 不再使用章节(chapterName)那套数据 —— 章节与任务文件夹是两套 id 空间，
-        // 这正是之前「侧边栏是文件夹树、这里却显示章节」对不上的根因。
-        const groups = {};
-        const order = [];
-        data.forEach(f => {
-            const key = f.pointFolder || '__none__';
-            if (!groups[key]) { groups[key] = { path: f.pointFolder || '未归属', items: [] }; order.push(key); }
-            groups[key].items.push(f);
-        });
+        // 现在按路径拆成真正的层级目录树，每层都能像目录树一样独立展收，
+        // 「全选 / 全不选」也作用于该文件夹及其所有子文件夹。
+        const root = { name: '', path: '', children: new Map(), items: [] };
+        const ensureNode = (pathStr) => {
+            const parts = String(pathStr || '').split('/').map(s => s.trim()).filter(Boolean);
+            let cur = root;
+            parts.forEach((part, i) => {
+                const p = parts.slice(0, i + 1).join('/');
+                if (!cur.children.has(part)) cur.children.set(part, { name: part, path: p, children: new Map(), items: [] });
+                cur = cur.children.get(part);
+            });
+            return cur;
+        };
+        data.forEach(f => ensureNode(f.pointFolder).items.push(f));
 
-        // 按名路径排序，使分组顺序与下拉 / 侧边栏对齐（同层数字感知比较）
-        const sorted = order.map(k => groups[k]).sort((a, b) =>
-            String(a.path).localeCompare(String(b.path), 'zh-CN', { numeric: true }));
+        // 未归属到任何文件夹的资源统一作为一个顶层节点
+        const topNodes = [...root.children.values()];
+        if (root.items.length) {
+            let none = topNodes.find(n => n.path === '__none__');
+            if (!none) {
+                none = { name: '未归属', path: '__none__', children: new Map(), items: [] };
+                topNodes.push(none);
+            }
+            none.items.push(...root.items);
+        }
+        const cmp = (a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN', { numeric: true });
+        const allNodes = [];
+        const collectNodes = (list) => {
+            list.sort(cmp).forEach(n => { allNodes.push(n); collectNodes([...n.children.values()]); });
+        };
+        collectNodes(topNodes);
 
-        sorted.forEach(group => {
-            const section = el('div', { class: 'card', style: { marginBottom: '10px', padding: '10px' } });
-            section.appendChild(el('h3', { style: { color: 'var(--primary-dark)', marginBottom: '7px', fontSize: '13px' }, text: '📁 ' + group.path }));
-
-            const grid = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } });
-            group.items.forEach(item => grid.appendChild(createFileCard(item)));
-            section.appendChild(grid);
-            contentWrap.appendChild(section);
-        });
+        visibleGroupPaths = allNodes.map(n => n.path);
+        updateCollapseAllBtn();
+        const miniBtnStyle = { height: '18px', minHeight: '18px', lineHeight: '18px', padding: '0 5px', fontSize: '10px', borderRadius: '4px', flexShrink: '0' };
+        const subtreeIds = (node) => {
+            const ids = node.items.map(it => it.id);
+            node.children.forEach(child => ids.push(...subtreeIds(child)));
+            return ids;
+        };
+        const enableMulti = () => {
+            if (isMulti) return;
+            isMulti = true;
+            multiBtn.className = 'btn btn-sm btn-danger';
+            multiBtn.textContent = '✕ 退出';
+            topBar.appendChild(selectAllBtn);
+            topBar.appendChild(deselectAllBtn);
+        };
+        const renderNode = (node, depth) => {
+            const collapsed = collapsedSections.has(node.path);
+            const hasKids = node.children.size > 0;
+            const groupIds = subtreeIds(node);
+            const wrap = el('div', {
+                style: {
+                    marginLeft: '0',
+                    paddingLeft: (depth ? 8 : 0) + 'px',
+                    borderLeft: depth ? '1px solid rgba(142,202,230,.55)' : 'none'
+                }
+            });
+            const section = el('div', { class: 'card', style: { marginBottom: '0', padding: '2px 8px', borderRadius: '0', border: 'none', borderBottom: '1px solid #FFD54F', boxShadow: 'none', cursor: 'default', background: 'var(--card)' } });
+            const head = el('div', { style: { display: 'flex', alignItems: 'center', gap: '5px', height: '18px', marginBottom: collapsed || !node.items.length ? '0' : '2px' } });
+            const toggleGroup = () => {
+                if (collapsedSections.has(node.path)) collapsedSections.delete(node.path);
+                else collapsedSections.add(node.path);
+                saveCollapsedSections();
+                renderContent();
+            };
+            head.appendChild(el('button', {
+                class: 'btn btn-sm btn-ghost', text: collapsed ? '▸' : '▾',
+                title: collapsed ? `展开「${node.name}」` : `收起「${node.name}」`,
+                style: Object.assign({}, miniBtnStyle, { padding: '0 4px' }),
+                onClick: (e) => { e.stopPropagation(); toggleGroup(); }
+            }));
+            const titleSpan = el('span', {
+                style: { color: 'var(--primary-dark)', fontSize: '12px', lineHeight: '18px', fontWeight: '700', flex: '1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' },
+                text: (hasKids ? '📂 ' : '📁 ') + node.name + `  (${groupIds.length})`,
+                title: (node.path === '__none__' ? '未归属' : node.path) + (collapsed ? '（点击展开）' : '（点击收起）'),
+                onClick: toggleGroup
+            });
+            head.appendChild(titleSpan);
+            head.appendChild(el('button', {
+                class: 'btn btn-sm btn-ghost', text: '全选',
+                title: `全选「${node.name}」及其子文件夹的 ${groupIds.length} 个文件（不影响其它文件夹）`,
+                style: miniBtnStyle,
+                onClick: (e) => {
+                    e.stopPropagation();
+                    enableMulti();
+                    groupIds.forEach(id => selectedIds.add(id));
+                    renderContent();
+                }
+            }));
+            head.appendChild(el('button', {
+                class: 'btn btn-sm btn-ghost', text: '全不选',
+                title: `取消「${node.name}」及其子文件夹的全选（不影响其它文件夹）`,
+                style: miniBtnStyle,
+                onClick: (e) => {
+                    e.stopPropagation();
+                    groupIds.forEach(id => selectedIds.delete(id));
+                    renderContent();
+                }
+            }));
+            section.appendChild(head);
+            if (!collapsed) {
+                if (node.items.length) {
+                    const grid = el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } });
+                    node.items.forEach(item => grid.appendChild(createFileCard(item)));
+                    section.appendChild(grid);
+                }
+            }
+            wrap.appendChild(section);
+            if (!collapsed && hasKids) {
+                [...node.children.values()].sort(cmp).forEach(child => wrap.appendChild(renderNode(child, depth + 1)));
+            }
+            return wrap;
+        };
+        topNodes.forEach(n => contentWrap.appendChild(renderNode(n, 0)));
     }
 
     // 跳到该资源所属卡片的「真实文件夹页」：路由 #/folder/{taskId}（任务即文件夹）
@@ -739,7 +880,7 @@ export async function renderResourceOverview() {
 
         data.forEach((item, rowIdx) => {
             const row = el('div', {
-                style: { display: 'flex', alignItems: 'center', gap: '7px', padding: '3px 9px', minHeight: '28px', background: 'var(--card)', borderBottom: rowIdx === data.length - 1 ? 'none' : '1px solid rgba(0,0,0,.05)', cursor: 'pointer' },
+                style: { display: 'flex', alignItems: 'center', gap: '7px', padding: '0 8px', minHeight: '22px', background: 'var(--card)', borderBottom: '1px solid #FFE082', cursor: 'pointer' },
                 onClick: () => handleItemClick(item)
             });
 
@@ -1182,24 +1323,51 @@ export async function renderResourceOverview() {
             }));
             batchBar.appendChild(el('button', {
                 class: 'btn btn-sm btn-danger', text: '🗑 批量删除', onClick: async () => {
-                    if (!confirm(`确定彻底删除选中的 ${selectedIds.size} 个文件吗？（不可恢复）`)) return;
+                    const picked = allFiles.filter(f => selectedIds.has(f.id));
+                    const allLost = picked.length > 0 && picked.every(f => f.rec && f.rec.lost);
+                    if (!confirm(allLost
+                        ? `确定清除选中的 ${picked.length} 个失效关联吗？（只移除卡片里指向不存在图片的引用，不影响正文文字）`
+                        : `确定彻底删除选中的 ${selectedIds.size} 个文件吗？（不可恢复）`)) return;
                     toastSuccess('正在删除...');
-                    for (const id of Array.from(selectedIds)) {
-                        await dbDelete('images', id);
-                        await dbDelete('pdfs', id);
-                    }
                     const killSet = new Set(selectedIds);
+                    const count = killSet.size;
+                    // 只删实际存在的记录；灰色占位（失效引用）本来就没有实体，关键是清掉卡片里的引用
+                    for (const id of killSet) {
+                        if (imgMap.has(id)) await dbDelete('images', id);
+                        if (pdfMap.has(id)) await dbDelete('pdfs', id);
+                    }
+                    // 清理正文富文本里的 data-img-id 引用：<img> 整标签删除，其它元素只去掉该属性，
+                    // 否则重绘时扫正文又会把「灰色数据丢失占位」重新生成，表现为「已删除但没反应」
+                    const cleanHtmlRefs = (html) => {
+                        if (typeof html !== 'string' || html.indexOf('data-img-id') < 0) return html;
+                        return html
+                            .replace(/<img\b[^>]*>/gi, tag => {
+                                const m = tag.match(/data-img-id=["']([^"']+)["']/i);
+                                return m && killSet.has(m[1]) ? '' : tag;
+                            })
+                            .replace(/\sdata-img-id=["']([^"']+)["']/gi, (full, id) => killSet.has(id) ? '' : full);
+                    };
+                    let cleanedPoints = 0;
                     store.getPoints().forEach(p => {
                         const patch = {};
                         if (Array.isArray(p.imageIds) && p.imageIds.some(i => killSet.has(i))) patch.imageIds = p.imageIds.filter(i => !killSet.has(i));
                         if (Array.isArray(p.compositeImageIds) && p.compositeImageIds.some(i => killSet.has(i))) patch.compositeImageIds = p.compositeImageIds.filter(i => !killSet.has(i));
                         if (Array.isArray(p.pdfFiles) && p.pdfFiles.some(pf => pf && killSet.has(pf.id))) patch.pdfFiles = p.pdfFiles.filter(pf => !(pf && killSet.has(pf.id)));
-                        if (Object.keys(patch).length) store.updatePoint(p.id, patch);
+                        const newContent = cleanHtmlRefs(p.content);
+                        const newExplain = cleanHtmlRefs(p.explanation);
+                        if (newContent !== p.content) patch.content = newContent;
+                        if (newExplain !== p.explanation) patch.explanation = newExplain;
+                        if (Object.keys(patch).length) { store.updatePoint(p.id, patch); cleanedPoints++; }
                     });
-                    toastSuccess('已删除');
+                    // 顺手清掉被删文件的自定义标签
+                    if (Object.keys(fileTags).some(id => killSet.has(id))) {
+                        Object.keys(fileTags).forEach(id => { if (killSet.has(id)) delete fileTags[id]; });
+                        try { localStorage.setItem('kg_file_tags', JSON.stringify(fileTags)); } catch (_) { }
+                    }
                     selectedIds.clear(); isMulti = false;
                     multiBtn.className = 'btn btn-sm btn-ghost'; multiBtn.textContent = '☑ 多选';
-                    renderResourceOverview();
+                    toastSuccess(`已删除 ${count} 项` + (cleanedPoints ? `，并清理了 ${cleanedPoints} 张卡片的关联` : ''));
+                    await renderResourceOverview();
                 }
             }));
         } else {

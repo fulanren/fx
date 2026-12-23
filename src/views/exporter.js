@@ -396,13 +396,38 @@ export async function exportFullBackup(options = {}) {
   if (includeImages) {
     const images = await dbAll('images');
     const imgFolder = zip.folder('images');
-    for (const img of images) {
-      if (img.annotatedBlob) imgFolder.file(`${img.id}_annotated.png`, img.annotatedBlob);
-      if (img.originalBlob && img.originalBlob !== img.annotatedBlob) {
-        imgFolder.file(`${img.id}_original.png`, img.originalBlob);
+    const safeName = (s, fallback) => {
+      const t = String(s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
+      return t || fallback;
+    };
+    const tasksById = new Map((data.tasks || []).map(t => [t.id, t]));
+    const folderPathOf = (taskId) => {
+      const parts = [];
+      let cur = tasksById.get(taskId), guard = 0;
+      while (cur && guard++ < 12) {
+        parts.unshift(safeName(cur.name, '未命名文件夹'));
+        cur = cur.parentId ? tasksById.get(cur.parentId) : null;
       }
-      if (img.strokeBlob) imgFolder.file(`${img.id}_stroke.png`, img.strokeBlob);
-      if (img.paperStrokeBlob) imgFolder.file(`${img.id}_paperstroke.png`, img.paperStrokeBlob);
+      return parts;
+    };
+    const cardByImage = {};
+    (data.points || []).filter(p => !p.deletedAt).forEach(p => {
+      [...(p.imageIds || []), ...(p.compositeImageIds || [])].forEach(id => {
+        if (!cardByImage[id]) cardByImage[id] = p;
+      });
+    });
+    for (const img of images) {
+      const card = cardByImage[img.id];
+      const parts = card ? folderPathOf(card.taskId || card.chapterId) : [];
+      const dirParts = parts.length ? parts : ['未归类'];
+      const origDir = [...dirParts, '原图'].join('/');
+      const annoDir = [...dirParts, '标注后图'].join('/');
+      if (img.annotatedBlob) imgFolder.file(`${annoDir}/${img.id}_annotated.png`, img.annotatedBlob);
+      if (img.originalBlob && img.originalBlob !== img.annotatedBlob) {
+        imgFolder.file(`${origDir}/${img.id}_original.png`, img.originalBlob);
+      }
+      if (img.strokeBlob) imgFolder.file(`${annoDir}/${img.id}_stroke.png`, img.strokeBlob);
+      if (img.paperStrokeBlob) imgFolder.file(`${annoDir}/${img.id}_paperstroke.png`, img.paperStrokeBlob);
     }
   }
 
@@ -477,8 +502,8 @@ export async function importFullBackup(file, mode = 'merge', onProgress = null) 
   const stats = { tasks: 0, chapters: 0, points: 0, images: 0, audios: 0, skippedPoints: 0 };
 
   const totalCount = (data.tasks?.length || 0) + (data.chapters?.length || 0) + (data.points?.length || 0)
-    + Object.keys(zip.files).filter(f => f.startsWith('images/')).length
-    + Object.keys(zip.files).filter(f => f.startsWith('audios/')).length;
+    + Object.keys(zip.files).filter(f => /^images[\\/]/.test(f) && !zip.files[f].dir).length
+    + Object.keys(zip.files).filter(f => /^audios[\\/]/.test(f) && !zip.files[f].dir).length;
   let doneCount = 0;
   const report = (label) => {
     doneCount++;
@@ -645,11 +670,13 @@ export async function importFullBackup(file, mode = 'merge', onProgress = null) 
   const { putImageCached, getImageCached } = await import('../db.js');
   const imgFolder = zip.folder('images');
   if (imgFolder) {
-    const files = Object.keys(zip.files).filter(f => f.startsWith('images/') && f.endsWith('.png'));
+    // 兼容按资料库文件夹树归档的多级目录，取文件本名识别 original / annotated / stroke / paperstroke
+    const files = Object.keys(zip.files)
+      .filter(f => /^images[\\/]/.test(f) && /\.png$/i.test(f) && !zip.files[f].dir);
     for (const f of files) {
       try {
         const blob = await zip.file(f).async('blob');
-        const name = f.replace('images/', '').replace('.png', '');
+        const name = String(f.split(/[\\/]/).pop() || '').replace(/\.png$/i, '');
         const isOriginal = name.endsWith('_original');
         const isStroke = name.endsWith('_stroke');
         const isPaperStroke = name.endsWith('_paperstroke');
