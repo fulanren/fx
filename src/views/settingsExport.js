@@ -2132,7 +2132,9 @@ export async function doExport(exportType, keysToExport, targetTaskIds, targetCh
     }
 
     // ================= 6. ZIP =================
-    if (!window.JSZip) { toastError('JSZip 未加载'); return; }
+    const { ensureJsZipAsync } = await import('../utils/deps.js');
+    const JSZip = await ensureJsZipAsync();
+    if (!JSZip) { toastError('打包组件加载失败，请检查网络后重试'); return; }
     const zip = new JSZip();
 
     const localData = {};

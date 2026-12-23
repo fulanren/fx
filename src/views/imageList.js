@@ -334,8 +334,9 @@ export function renderImageList(point, onRefresh) {
                 class: 'btn btn-primary', text: '📦 打包导出为 ZIP', onClick: async () => {
                   mask.remove();
                   toastSuccess('正在打包，请稍候...');
-                  const JSZipClass = window.JSZip;
-                  if (!JSZipClass) { toastError('打包组件未加载：请确认 vendor/jszip/jszip.min.js 已就位'); return; }
+                  const { ensureJsZipAsync } = await import('../utils/deps.js');
+                  const JSZipClass = await ensureJsZipAsync();
+                  if (!JSZipClass) { toastError('打包组件加载失败，请检查网络后重试'); return; }
                   const zip = new JSZipClass();
 
                   for (const id of selected) {
@@ -861,7 +862,9 @@ export function renderImageList(point, onRefresh) {
                 openMoveModal(thisGroupSelected, onRefresh);
               });
               addMenuItem('📦 导出整组为 ZIP', false, async () => {
-                if (typeof JSZip === 'undefined') { toastError('JSZip未加载'); return; }
+                const { ensureJsZipAsync } = await import('../utils/deps.js');
+                const JSZip = await ensureJsZipAsync();
+                if (!JSZip) { toastError('打包组件加载失败，请检查网络后重试'); return; }
                 const zip = new JSZip(); const folder = zip.folder(displayName);
                 toastSuccess('打包中，请稍候...');
                 for (let i = 0; i < groupFiles.length; i++) {

@@ -2772,7 +2772,10 @@ export async function renderPdfViewer({ params, query }) {
                 else if (choice === 'img-zip') {
                     // 打包 ZIP
                     toastSuccess('正在生成图片压缩包，请稍候…');
-                    const zip = new window.JSZip();
+                    const { ensureJsZipAsync } = await import('../utils/deps.js');
+                    const JSZip = await ensureJsZipAsync();
+                    if (!JSZip) { toastError('打包组件加载失败，请检查网络后重试'); return; }
+                    const zip = new JSZip();
                     const imgFolder = zip.folder('images');
 
                     for (let i = 0; i < pagesToExport.length; i++) {

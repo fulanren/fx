@@ -74,7 +74,7 @@ export function requirePdfJs() {
 const LIBS = {
   pdfjsLib: ['PDF 引擎', 'CDN'],
   PDFLib: ['PDF 编辑引擎', 'CDN'],
-  JSZip: ['打包组件', 'CDN'],
+  JSZip: ['打包组件', '自托管/CDN'],
   Tesseract: ['OCR 识别引擎', 'CDN'],
   mammoth: ['Word 解析器', 'CDN'],
   html2canvas: ['截图组件', 'CDN'],
@@ -96,6 +96,56 @@ export function checkLib(winName) {
 /** 断网 / 依赖缺失的统一提示文案 */
 export function missingLibMsg(winName) {
   return checkLib(winName).hint || '依赖缺失';
+}
+
+// ============ JSZip 按需补载（导入备份 / ZIP 导出 / xlsx 解析共用） ============
+// index.html 里 JSZip 走「首屏让路 + 空闲后加载」，用户一进设置就点「导入备份」时可能还没下完；
+// 且以前只挂 cdnjs，弱网或被墙时 window.JSZip 一直是空的。
+// 自托管一份在 ocr-assets/jszip/（同源、可进 SW 离线缓存），调用侧统一 await ensureJsZipAsync()：
+// 已加载直接返回，未加载立即按「本地 → npmmirror → cdnjs → jsdelivr」补载，幂等不重复注入。
+const JSZIP_URLS = [
+  vendorUrl('ocr-assets/jszip/jszip.min.js'),
+  'https://registry.npmmirror.com/jszip/3.10.1/files/dist/jszip.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+  'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
+];
+let __jszipLoadPromise = null;
+
+function loadScriptForJsZip(src, timeout = 8000) {
+  return new Promise((resolve) => {
+    if (window.JSZip) return resolve(true);
+    const s = document.createElement('script');
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!ok && s.parentNode) s.parentNode.removeChild(s);
+      resolve(!!ok && !!window.JSZip);
+    };
+    const timer = setTimeout(() => finish(false), timeout);
+    s.src = src;
+    s.async = true;
+    s.onload = () => finish(true);
+    s.onerror = () => finish(false);
+    (document.head || document.documentElement).appendChild(s);
+  });
+}
+
+/** 返回 window.JSZip；全部源都失败时返回 null（调用方给中文提示） */
+export function ensureJsZipAsync() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (!__jszipLoadPromise) {
+    __jszipLoadPromise = (async () => {
+      for (const url of JSZIP_URLS) {
+        try {
+          if (await loadScriptForJsZip(url)) return window.JSZip;
+        } catch (_) { }
+      }
+      return null;
+    })().finally(() => { __jszipLoadPromise = null; });
+  }
+  return __jszipLoadPromise;
 }
 
 // ============ OCR 离线包装 ============

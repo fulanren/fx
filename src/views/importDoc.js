@@ -435,7 +435,8 @@ function confirmFileImport(file, modeLabel, targetName) {
     } else if (ext === 'xlsx') {
       (async () => {
         try {
-          if (!window.JSZip) throw new Error('JSZip 未加载');
+          const { ensureJsZipAsync } = await import('../utils/deps.js');
+          if (!await ensureJsZipAsync()) throw new Error('打包组件未加载，请检查网络后重试');
           const rows = await parseXlsxFile(file);
           if (!previewBox.isConnected) return;
           const lines = rows.slice(0, 6).map((cells, i) => {
@@ -560,11 +561,13 @@ async function parseOutlineToDB(text, onProgress) {
 
 
 // ============ 方案1：xlsx 文件直导入（用 JSZip 解析 Office Open XML，完整保留样式） ============
-// 项目已引入 JSZip（index.html 第 77 行），无需额外依赖。
+// 项目自托管 JSZip（ocr-assets/jszip/jszip.min.js），按需补载，无需外部 CDN 也能解析。
 // 只读取当前激活工作表第一张，按行拆分；第1列=内容，第2列=解释，整行样式内联化。
 async function parseXlsxFile(file, onProgress) {
-  if (!window.JSZip) throw new Error('JSZip 未加载，请刷新页面重试');
-  const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+  const { ensureJsZipAsync } = await import('../utils/deps.js');
+  const JSZip = await ensureJsZipAsync();
+  if (!JSZip) throw new Error('打包组件未加载，请检查网络后重试');
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const readTxt = async (name) => {
     const f = zip.file(name);
     return f ? await f.async('string') : '';

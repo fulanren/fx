@@ -914,8 +914,10 @@ export function renderComposer({ params, query }) {
                 class: 'btn btn-ghost', text: '🗂 打包为图片 ZIP',
                 onClick: async () => {
                   try {
-                    if (!window.JSZip) { toastError('JSZip 未加载'); return; }
-                    const zip = new window.JSZip();
+                    const { ensureJsZipAsync } = await import('../utils/deps.js');
+                    const JSZip = await ensureJsZipAsync();
+                    if (!JSZip) { toastError('打包组件加载失败，请检查网络后重试'); return; }
+                    const zip = new JSZip();
                     zip.file('合并.png', blob);
                     const zipBlob = await zip.generateAsync({ type: 'blob' });
                     await downloadWithPicker(zipBlob, `合并_${Date.now()}.zip`, 'application/zip', ['.zip']);

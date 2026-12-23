@@ -51,6 +51,7 @@ const SHELL = [
   './src/utils/ocrFilter.js',
   './ocr-assets/tesseract/tesseract.min.js',
   './ocr-assets/tesseract/worker.min.js',
+  './ocr-assets/jszip/jszip.min.js',     // 导入备份 / ZIP 导出 / xlsx 解析必需，自托管免 CDN 502
   './src/utils/dom.js',
   './src/utils/id.js',
   './src/utils/date.js',

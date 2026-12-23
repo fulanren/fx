@@ -3,6 +3,7 @@ import * as store from '../store.js';
 import { getImageCached } from '../db.js';
 import { fmtDate } from '../utils/date.js';
 import { GRAPH_EXPORT_CSS } from '../utils/richimg.js';
+import { ensureJsZipAsync } from '../utils/deps.js';
 
 // ============ 收集数据 ============
 // 章节层已废弃：导出仍沿用内部的「分组」结构，但分组单元就是文件夹本身。
@@ -309,8 +310,9 @@ export async function exportContent(scope, id, options = {}) {
     return;
   }
   if (format === 'zip') {
-    if (!window.JSZip) throw new Error('JSZip 未加载');
-    const zip = new window.JSZip();
+    const JSZip = await ensureJsZipAsync();
+    if (!JSZip) throw new Error('打包组件未加载：请检查网络后重试');
+    const zip = new JSZip();
     zip.file('content.md', md);
     zip.file('content.html', html);
 
@@ -351,8 +353,9 @@ export async function exportFullBackup(options = {}) {
     pdf: includePdf = true,
   } = options;
 
-  if (!window.JSZip) throw new Error('JSZip 未加载');
-  const zip = new window.JSZip();
+  const JSZip = await ensureJsZipAsync();
+  if (!JSZip) throw new Error('打包组件未加载：请检查网络后重试');
+  const zip = new JSZip();
 
   const data = {
     tasks: JSON.parse(localStorage.getItem('kg_tasks') || '[]'),
@@ -464,8 +467,9 @@ export async function exportFullBackup(options = {}) {
 
 // ============ 导入 ============
 export async function importFullBackup(file, mode = 'merge', onProgress = null) {
-  if (!window.JSZip) throw new Error('JSZip 未加载');
-  const zip = await window.JSZip.loadAsync(file);
+  const JSZip = await ensureJsZipAsync();
+  if (!JSZip) throw new Error('打包组件未加载：请检查网络后重试');
+  const zip = await JSZip.loadAsync(file);
   const dataFile = zip.file('data.json');
   if (!dataFile) throw new Error('不是有效的备份文件');
   const data = JSON.parse(await dataFile.async('string'));

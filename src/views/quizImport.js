@@ -66,6 +66,8 @@ const MAMMOTH_URLS = [
   'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js',
 ];
 const JSZIP_URLS = [
+  new URL('../../ocr-assets/jszip/jszip.min.js', import.meta.url).href,
+  'https://registry.npmmirror.com/jszip/3.10.1/files/dist/jszip.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
   'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
 ];

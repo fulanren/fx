@@ -186,7 +186,10 @@ export function openImportModal() {
 }
 
 async function doImportParse(file, mask) {
-  if (!window.JSZip) { toastError('JSZip 未加载'); return; }
+  // JSZip 自托管优先 + 按需补载：即使首屏空闲加载还没跑完、或外部 CDN 不通也能导入备份
+  const { ensureJsZipAsync } = await import('../utils/deps.js');
+  const JSZip = await ensureJsZipAsync();
+  if (!JSZip) { toastError('打包组件加载失败，请检查网络后重试'); return; }
   toastSuccess('正在解析备份文件…');
 
   try {

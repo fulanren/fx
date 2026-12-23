@@ -412,6 +412,7 @@ export function renderHelp() {
     <div style="margin-bottom: 8px; margin-top: 16px; border-top: 1px dashed rgba(0,0,0,.1); padding-top: 16px;">
       <b>👉 离线使用说明（重要，请先看一遍）：</b><br>
       系统用 Service Worker（SW）把<b>页面、代码、样式</b>缓存到本地，联网打开过一次后，断网也能正常打开、录卡片、做标注、导入导出。<br>
+      <span style="color:var(--text-2)">备份 ZIP 所需的打包组件（JSZip）已随应用自托管并预缓存，不再依赖外部 CDN；断网或 cdnjs 不通时也能正常「导入备份 / 导出数据」。</span><br>
       1. <b>首次必须联网打开一次并刷新一次</b>，SW 才完成安装和预缓存；F12 → Application → Service Workers 显示 <code>Activated</code> 即成功。<br>
       2. <b>⚠️ OCR 是唯一例外：</b>拍照识别用的<b>识别引擎与中英文语言包不预缓存</b>（引擎约 3.9MB、中文包约 2MB、英文包约 3MB），为避免安装失败和设备存储吃紧，SW <b>故意不预缓存</b>它们。所以<b>联网状态下先成功用一次 OCR</b>（拍一张图识别一次），让它下载并存入本地缓存，之后断网才能正常识别。换设备或清理站点缓存后，同样需要重新联网用一次。<br><b>📴 要不要离线缓存由你决定：</b>「设置 → 存储用量与瘦身 → 离线缓存」可以一键关闭并清空（注销 SW + 删除 Cache Storage）。<b>关闭后必须联网才能打开</b>，断网打不开、OCR 也不能用；缓存本身通常只有 1–2MB，关掉省不了多少，别指望靠它回收大空间。<br><b>🧹 存储数字虚高怎么办：</b>IndexedDB 删记录后空间不会立刻归还，反复改图片/标注会留下「已删除未回收」区。到「设置 → 存储用量与瘦身 → 🗜 压缩回收」重建一次数据库即可真正释放（先导出备份，并关掉其它标签页）。<br>
       <span style="color:var(--text-2)">这些资源已固定到国内可直连的源（引擎脚本走 cdnjs、wasm 走 npmmirror、语言包走 jsdelivr 的 gcore 节点），不需要翻墙。若仍提示「识别引擎没有返回错误信息」，基本就是这个网络连不上上述域名，换个网络再试即可。</span><br>

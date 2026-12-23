@@ -68,11 +68,23 @@
   <script>
     (function () {
       var PDF_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      // JSZip 是「导入备份 / 导出 ZIP / 解析 xlsx」的必需组件：自托管优先（同源 + 离线缓存），
+      // CDN 只作为本地文件缺失时的兜底。此前只走 cdnjs，弱网/CDN 不通时点「导入备份」会直接报「JSZip 未加载」。
+      var JSZIP_LOCAL = './ocr-assets/jszip/jszip.min.js';
+      var JSZIP_FALLBACKS = [
+        'https://registry.npmmirror.com/jszip/3.10.1/files/dist/jszip.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+        'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'
+      ];
+      function loadJsZipFallback(i) {
+        if (window.JSZip || i >= JSZIP_FALLBACKS.length) return;
+        addScript(JSZIP_FALLBACKS[i], null, function () { loadJsZipFallback(i + 1); });
+      }
       var urls = [
         'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
         'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
         './ocr-assets/tesseract/tesseract.min.js',
-        'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+        JSZIP_LOCAL,
         'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js',
         'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
         'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
@@ -93,6 +105,7 @@
       function loadAll() {
         urls.forEach(function (src) {
           if (src.indexOf('pdf.min.js') !== -1) addScript(src, setWorker);
+          else if (src === JSZIP_LOCAL) addScript(src, null, function () { loadJsZipFallback(0); });
           else if (src.indexOf('html-docx') !== -1) {
             addScript(src, null, function () {
               if (!window.htmlDocx) addScript('https://gcore.jsdelivr.net/npm/html-docx-js@0.1.0/dist/html-docx.js');
